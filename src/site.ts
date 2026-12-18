@@ -5,7 +5,7 @@ export const SITE = {
   url: 'https://blog.henry-chiang.com',
   author: { zh: 'Henry', en: 'Henry' },
   // Fill these from https://giscus.app (needs a public GitHub repo with Discussions on). Empty = comments hidden.
-  giscus: { repo: '', repoId: '', category: 'Announcements', categoryId: '' },
+  giscus: { repo: 'zoozxc456/henry-adventure', repoId: 'R_kgDOWYZzXw', category: 'Announcements', categoryId: 'DIC_kwDOWYZzX84DNxxq' },
 };
 
 export const LANGS: Record<Lang, { html: string; prefix: string; label: string; date: string }> = {
