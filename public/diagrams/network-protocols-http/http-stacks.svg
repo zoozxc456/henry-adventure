@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 600 264" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="http-stacks-title http-stacks-desc" id="http-stacks-root">
+        <title id="http-stacks-title">三代 HTTP 的協定堆疊</title>
+        <desc id="http-stacks-desc">HTTP/1.1 與 HTTP/2 跑在 TCP 上，HTTP/3 改跑在 QUIC 上，QUIC 再跑在 UDP 上</desc>
+        <defs>
+      <style>#http-stacks-root { --color-paper: #f6f5ea; --color-ink: #17261f; --color-muted: #4b5a50; --color-accent: #1f5c8f; --font-sans: 'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', 'Noto Serif TC', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #http-stacks-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #http-stacks-root .diagram-container { width: 100%; overflow-x: auto; }
+      @media print {
+#http-stacks-root .diagram-container { overflow-x: visible; }
+}</style>
+          <marker id="http-stacks-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4b5a50"/></marker>
+          <marker id="http-stacks-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#1f5c8f"/></marker>
+          <marker id="http-stacks-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2f6b4f"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#f6f5ea"/>
+        
+        <text x="120" y="56" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">HTTP/1.1</text>
+        <text x="300" y="56" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">HTTP/2</text>
+        <text x="480" y="56" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">HTTP/3</text>
+        <rect x="40" y="72" width="160" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="40" y="72" width="160" height="48" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="120" y="95" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">HTTP/1.1</text>
+        <text x="120" y="109" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">文字協定</text>
+        <rect x="40" y="128" width="160" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="40" y="128" width="160" height="48" rx="6" fill="#17261f" stroke="#17261f" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+        <text x="120" y="151" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">TLS</text>
+        <text x="120" y="165" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">選用</text>
+        <rect x="40" y="184" width="160" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="40" y="184" width="160" height="48" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="120" y="212" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">TCP</text>
+        <rect x="220" y="72" width="160" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="220" y="72" width="160" height="48" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="300" y="95" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">HTTP/2</text>
+        <text x="300" y="109" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">二進位分幀 · HPACK</text>
+        <rect x="220" y="128" width="160" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="220" y="128" width="160" height="48" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="300" y="156" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">TLS 1.2+</text>
+        <rect x="220" y="184" width="160" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="220" y="184" width="160" height="48" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="300" y="212" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">TCP</text>
+        <rect x="400" y="72" width="160" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="400" y="72" width="160" height="48" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="480" y="95" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">HTTP/3</text>
+        <text x="480" y="109" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">QPACK</text>
+        <rect x="400" y="128" width="160" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="400" y="128" width="160" height="48" rx="6" fill="#1f5c8f" stroke="#1f5c8f" stroke-width="1.2" fill-opacity="0.08"/>
+        <text x="480" y="151" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">QUIC</text>
+        <text x="480" y="165" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">內建 TLS 1.3</text>
+        <rect x="400" y="184" width="160" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="400" y="184" width="160" height="48" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="480" y="212" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">UDP</text>
+      </svg>

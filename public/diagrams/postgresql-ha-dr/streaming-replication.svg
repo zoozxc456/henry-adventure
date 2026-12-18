@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 600 328" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="streaming-replication-title streaming-replication-desc" id="streaming-replication-root">
+        <title id="streaming-replication-title">Streaming Replication</title>
+        <desc id="streaming-replication-desc">Primary 的 walsender 把 WAL 串流給 Standby 的 walreceiver，startup 程序重放並提供唯讀查詢</desc>
+        <defs>
+      <style>#streaming-replication-root { --color-paper: #f6f5ea; --color-ink: #17261f; --color-muted: #4b5a50; --color-accent: #1f5c8f; --font-sans: 'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', 'Noto Serif TC', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #streaming-replication-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #streaming-replication-root .diagram-container { width: 100%; overflow-x: auto; }
+      @media print {
+#streaming-replication-root .diagram-container { overflow-x: visible; }
+}</style>
+          <marker id="streaming-replication-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4b5a50"/></marker>
+          <marker id="streaming-replication-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#1f5c8f"/></marker>
+          <marker id="streaming-replication-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2f6b4f"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#f6f5ea"/>
+        <rect x="40" y="40" width="230" height="248" rx="6" fill="#17261f" stroke="#17261f" stroke-width="0.8" stroke-dasharray="4,3" fill-opacity="0.025" stroke-opacity="0.18"/>
+        <text x="50" y="54" fill="#4b5a50" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.08em">PRIMARY</text>
+        <rect x="330" y="40" width="230" height="248" rx="6" fill="#17261f" stroke="#17261f" stroke-width="0.8" stroke-dasharray="4,3" fill-opacity="0.025" stroke-opacity="0.18"/>
+        <text x="340" y="54" fill="#4b5a50" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.08em">STANDBY · HOT STANDBY</text>
+        <line x1="155" y1="120" x2="155" y2="144" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#streaming-replication-arrow)"/>
+        <line x1="155" y1="192" x2="155" y2="216" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#streaming-replication-arrow)"/>
+        <line x1="445" y1="216" x2="445" y2="192" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#streaming-replication-arrow)"/>
+        <line x1="445" y1="144" x2="445" y2="120" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#streaming-replication-arrow)"/>
+        <line x1="250" y1="228" x2="350" y2="228" stroke="#1f5c8f" stroke-width="1.2" marker-end="url(#streaming-replication-arrow-accent)"/>
+        <rect x="268" y="210" width="64" height="12" rx="2" fill="#f6f5ea"/>
+        <text x="300" y="219" fill="#56645a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">WAL STREAM</text>
+        <line x1="350" y1="252" x2="250" y2="252" stroke="#4b5a50" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#streaming-replication-arrow)"/>
+        <rect x="276" y="258" width="48" height="12" rx="2" fill="#f6f5ea"/>
+        <text x="300" y="267" fill="#56645a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">ACK LSN</text>
+        <rect x="60" y="72" width="190" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="60" y="72" width="190" height="48" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="155" y="95" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">backend</text>
+        <text x="155" y="109" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">commit 寫入交易</text>
+        <rect x="60" y="144" width="190" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="60" y="144" width="190" height="48" rx="6" fill="#17261f" stroke="#17261f" stroke-width="1" fill-opacity="0.06" stroke-opacity="0.45"/>
+        <text x="155" y="167" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">pg_wal</text>
+        <text x="155" y="181" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">WAL 先寫</text>
+        <rect x="60" y="216" width="190" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="60" y="216" width="190" height="48" rx="6" fill="#1f5c8f" stroke="#1f5c8f" stroke-width="1.2" fill-opacity="0.08"/>
+        <text x="155" y="239" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">walsender</text>
+        <text x="155" y="253" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">streams WAL</text>
+        <rect x="350" y="72" width="190" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="350" y="72" width="190" height="48" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="445" y="95" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">startup</text>
+        <text x="445" y="109" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">replay → 資料檔 · 唯讀查詢</text>
+        <rect x="350" y="144" width="190" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="350" y="144" width="190" height="48" rx="6" fill="#17261f" stroke="#17261f" stroke-width="1" fill-opacity="0.06" stroke-opacity="0.45"/>
+        <text x="445" y="167" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">pg_wal</text>
+        <text x="445" y="181" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">本機 WAL</text>
+        <rect x="350" y="216" width="190" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="350" y="216" width="190" height="48" rx="6" fill="#1f5c8f" stroke="#1f5c8f" stroke-width="1.2" fill-opacity="0.08"/>
+        <text x="445" y="239" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">walreceiver</text>
+        <text x="445" y="253" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">write → flush</text>
+      </svg>

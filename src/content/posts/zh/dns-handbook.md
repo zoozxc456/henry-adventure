@@ -32,7 +32,7 @@ DNS 不是一台巨大的伺服器，而是分散式的樹狀階層：
 7. **回傳並快取**：遞迴解析器把答案交給你的電腦，並依 TTL 快取
 
 <figure class="diagram" tabindex="0">
-  <img src="/diagrams/dns-handbook/resolution-flow.svg" alt="DNS 查詢流程：客戶端對遞迴解析器發出一次遞迴查詢，解析器再依序向根伺服器、TLD 伺服器、權威伺服器做迭代查詢，最後把 IP 回傳並依 TTL 快取" width="600" height="356" loading="lazy" decoding="async">
+  <img src="/diagrams/dns-handbook/resolution-flow.svg" alt="DNS 查詢流程：客戶端對遞迴解析器發出一次遞迴查詢，解析器再依序向根伺服器、TLD 伺服器、權威伺服器做迭代查詢，最後把 IP 回傳並依 TTL 快取" width="600" height="352" loading="lazy" decoding="async">
   <figcaption>客戶端只做一次遞迴查詢，遞迴解析器負責後面的迭代查詢</figcaption>
 </figure>
 

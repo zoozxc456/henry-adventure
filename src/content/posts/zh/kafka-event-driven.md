@@ -32,7 +32,7 @@ Kafka 本質是一個**分散式、可重播的 Commit Log**，寫磁碟還這�
 ## What：Broker、Controller 與 KRaft
 
 <figure class="diagram" tabindex="0">
-  <img src="/diagrams/kafka-event-driven/cluster-overview.svg" alt="Kafka KRaft 叢集：訂單服務與會員服務寫入三台 Broker，Controller Quorum 管理 Partition Leader 與 ISR，orders 的三個 Partition 的 Leader 分散在三台 Broker，inventory-service 群組的兩個 Consumer 分攤 Partition，analytics 群組的一個 Consumer 讀全部 Partition" width="600" height="400" loading="lazy" decoding="async">
+  <img src="/diagrams/kafka-event-driven/cluster-overview.svg" alt="Kafka KRaft 叢集：訂單服務與會員服務寫入三台 Broker，Controller Quorum 管理 Partition Leader 與 ISR，orders 的三個 Partition 的 Leader 分散在三台 Broker，inventory-service 群組的兩個 Consumer 分攤 Partition，analytics 群組的一個 Consumer 讀全部 Partition" width="600" height="364" loading="lazy" decoding="async">
   <figcaption>Leader 分散在不同 Broker，兩個 Consumer Group 各自獨立讀同一份資料</figcaption>
 </figure>
 

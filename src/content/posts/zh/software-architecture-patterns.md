@@ -152,7 +152,7 @@ public sealed class PlaceOrderHandler(IOrderRepository orders, INotifier notifie
 
 Hexagonal（Alistair Cockburn 提出）用「內外」取代「上下」：應用核心在六角形中間，所有與外界的互動都透過 **Port（介面）**，由 **Adapter（實作）** 接上具體技術
 
-<figure class="diagram" tabindex="0"><img src="/diagrams/software-architecture-patterns/hexagonal.svg" alt="六角形架構：左側的 REST Controller、排程 Job 與單元測試呼叫 Inbound Port，核心內有領域模型，右側的 PostgreSQL、金流 API 與 Kafka Adapter 實作 Outbound Port" width="600" height="340" loading="lazy" decoding="async"><figcaption>Driving Adapter 呼叫 Inbound Port，Driven Adapter 實作 Outbound Port，依賴全部指向核心</figcaption></figure>
+<figure class="diagram" tabindex="0"><img src="/diagrams/software-architecture-patterns/hexagonal.svg" alt="六角形架構：左側的 REST Controller、排程 Job 與單元測試呼叫 Inbound Port，核心內有領域模型，右側的 PostgreSQL、金流 API 與 Kafka Adapter 實作 Outbound Port" width="600" height="316" loading="lazy" decoding="async"><figcaption>Driving Adapter 呼叫 Inbound Port，Driven Adapter 實作 Outbound Port，依賴全部指向核心</figcaption></figure>
 
 - **Driving Adapter（主動端）**：驅動應用的一方，例如 HTTP Controller、訊息消費者、測試程式，呼叫 Inbound Port
 - **Driven Adapter（被動端）**：被應用驅動的一方，例如資料庫、金流、Email，實作 Outbound Port
@@ -253,7 +253,7 @@ Retry 一定要加 Jitter：如果一千個客戶端同時失敗、又都在「1
 
 Circuit Breaker 是一個三態的狀態機：
 
-<figure class="diagram" tabindex="0"><img src="/diagrams/software-architecture-patterns/circuit-breaker.svg" alt="熔斷器狀態機：Closed 在失敗比例超過門檻時進入 Open，Open 在斷路時間到期後進入 Half-Open，Half-Open 試探成功回到 Closed、失敗則回到 Open" width="600" height="240" loading="lazy" decoding="async"><figcaption>Closed 放行並統計失敗比例，Open 直接拒絕，Half-Open 放少量請求試探</figcaption></figure>
+<figure class="diagram" tabindex="0"><img src="/diagrams/software-architecture-patterns/circuit-breaker.svg" alt="熔斷器狀態機：Closed 在失敗比例超過門檻時進入 Open，Open 在斷路時間到期後進入 Half-Open，Half-Open 試探成功回到 Closed、失敗則回到 Open" width="600" height="292" loading="lazy" decoding="async"><figcaption>Closed 放行並統計失敗比例，Open 直接拒絕，Half-Open 放少量請求試探</figcaption></figure>
 
 - **Closed**：請求正常通過，同時統計失敗比例
 - **Open**：直接拒絕請求（Polly 會丟出 `BrokenCircuitException`），不打下游，讓它有喘息時間

@@ -65,7 +65,7 @@ pg_restore -U postgres -d app_restore -t orders app_2026-11-06.dump
 PostgreSQL 的每筆變更都先寫 WAL（原理在 [記憶體調優那篇](/posts/postgresql-memory-tuning/)），只要保留某個時間點的完整資料目錄副本（Base Backup）加上之後所有的 WAL，就能重放到之後任意一個時間點
 
 <figure class="diagram" tabindex="0">
-  <img src="/diagrams/postgresql-ha-dr/pitr-timeline.svg" alt="PITR 時間軸：週日 02:00 的 Base Backup 之後是連續的 WAL 檔，重放到週三 14:05:30 誤刪資料前一刻就停止，還原出的資料庫進入新的 Timeline 開始接受寫入" width="600" height="212" loading="lazy" decoding="async">
+  <img src="/diagrams/postgresql-ha-dr/pitr-timeline.svg" alt="PITR 時間軸：週日 02:00 的 Base Backup 之後是連續的 WAL 檔，重放到週三 14:05:30 誤刪資料前一刻就停止，還原出的資料庫進入新的 Timeline 開始接受寫入" width="600" height="188" loading="lazy" decoding="async">
   <figcaption>Base Backup 加連續的 WAL，可以停在任意一個時間點</figcaption>
 </figure>
 
@@ -169,7 +169,7 @@ recovery_target_action = 'promote'
 Standby 的 **walreceiver** 主動連到 Primary，Primary 為它啟動 **walsender** 把新產生的 WAL 即時串流過去，Standby 的 **startup** 程序再把 WAL 重放到資料檔，Standby 預設開 `hot_standby`，可以承接唯讀查詢
 
 <figure class="diagram" tabindex="0">
-  <img src="/diagrams/postgresql-ha-dr/streaming-replication.svg" alt="Streaming Replication：Primary 的 backend 寫入交易並寫進 WAL，walsender 透過 TCP 5432 串流到 Standby 的 walreceiver，walreceiver 寫入本機 pg_wal，startup 程序重放 WAL 到資料檔並提供唯讀查詢，walreceiver 回報 write、flush、replay 位置" width="600" height="300" loading="lazy" decoding="async">
+  <img src="/diagrams/postgresql-ha-dr/streaming-replication.svg" alt="Streaming Replication：Primary 的 backend 寫入交易並寫進 WAL，walsender 透過 TCP 5432 串流到 Standby 的 walreceiver，walreceiver 寫入本機 pg_wal，startup 程序重放 WAL 到資料檔並提供唯讀查詢，walreceiver 回報 write、flush、replay 位置" width="600" height="328" loading="lazy" decoding="async">
   <figcaption>Standby 回報的 write、flush、replay 三個位置，決定同步複製要等到哪一步</figcaption>
 </figure>
 

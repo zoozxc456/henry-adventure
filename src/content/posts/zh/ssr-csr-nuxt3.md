@@ -149,7 +149,7 @@ export default defineNuxtConfig({
 4. **SSR 這條路：伺服器資源和維運預算夠嗎？** 夠就完整 SSR，不夠就 Hybrid，核心頁 SSR，其他 CSR
 
 <figure class="diagram" tabindex="0">
-  <img src="/diagrams/ssr-csr-nuxt3/rendering-decision.svg" alt="渲染模式決策樹：不需要 SEO 選 CSR，需要 SEO 且即時性低時看建置時間選 SSG 或 ISR，即時性高時看預算選 SSR 或 Hybrid" width="600" height="440" loading="lazy" decoding="async">
+  <img src="/diagrams/ssr-csr-nuxt3/rendering-decision.svg" alt="渲染模式決策樹：不需要 SEO 選 CSR，需要 SEO 且即時性低時看建置時間選 SSG 或 ISR，即時性高時看預算選 SSR 或 Hybrid" width="600" height="436" loading="lazy" decoding="async">
   <figcaption>從 SEO 需求開始問，四個問題走到五種渲染模式</figcaption>
 </figure>
 

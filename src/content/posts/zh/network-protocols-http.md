@@ -189,7 +189,7 @@ HTTP 是無狀態的，每個請求彼此獨立，狀態靠 Cookie、Session 或
 非對稱加密（ECDHE 金鑰交換、RSA / ECDSA 簽章）只在握手時用，目的是安全地協商出一把對稱金鑰，之後真正傳資料都用快很多的對稱加密
 
 <figure class="diagram" tabindex="0">
-  <img src="/diagrams/network-protocols-http/tls13-handshake.svg" alt="TLS 1.3 握手時序：TCP 三次交握一個 RTT 之後，ClientHello 帶著 key_share、SNI、ALPN，ServerHello 回 key_share 並加密送出憑證與 Finished，客戶端回 Finished 同時送出第一個加密的 HTTP 請求" width="600" height="412" loading="lazy" decoding="async">
+  <img src="/diagrams/network-protocols-http/tls13-handshake.svg" alt="TLS 1.3 握手時序：TCP 三次交握一個 RTT 之後，ClientHello 帶著 key_share、SNI、ALPN，ServerHello 回 key_share 並加密送出憑證與 Finished，客戶端回 Finished 同時送出第一個加密的 HTTP 請求" width="600" height="460" loading="lazy" decoding="async">
   <figcaption>TCP 一個 RTT，TLS 1.3 再一個 RTT，第二趟就能帶上 HTTP 請求</figcaption>
 </figure>
 
@@ -232,7 +232,7 @@ HTTP 是無狀態的，每個請求彼此獨立，狀態靠 Cookie、Session 或
 三代協定最根本的差異在堆疊：
 
 <figure class="diagram" tabindex="0">
-  <img src="/diagrams/network-protocols-http/http-stacks.svg" alt="三代 HTTP 的協定堆疊：HTTP/1.1 是文字協定、選用 TLS、跑在 TCP 上，HTTP/2 是二進位分幀加 HPACK、TLS 1.2 以上、跑在 TCP 上，HTTP/3 用 QPACK、跑在內建 TLS 1.3 的 QUIC 上，QUIC 再跑在 UDP 上" width="600" height="300" loading="lazy" decoding="async">
+  <img src="/diagrams/network-protocols-http/http-stacks.svg" alt="三代 HTTP 的協定堆疊：HTTP/1.1 是文字協定、選用 TLS、跑在 TCP 上，HTTP/2 是二進位分幀加 HPACK、TLS 1.2 以上、跑在 TCP 上，HTTP/3 用 QPACK、跑在內建 TLS 1.3 的 QUIC 上，QUIC 再跑在 UDP 上" width="600" height="264" loading="lazy" decoding="async">
   <figcaption>HTTP/3 把可靠傳輸和加密一起搬進 QUIC，底下換成 UDP</figcaption>
 </figure>
 

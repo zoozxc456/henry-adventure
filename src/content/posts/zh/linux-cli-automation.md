@@ -442,7 +442,7 @@ journalctl -u backup-app.service --since today
 接到「服務連不上」，不要直覺重開機，由內而外一層一層確認，每一步都能排除一大類原因：
 
 <figure class="diagram" tabindex="0">
-  <img src="/diagrams/linux-cli-automation/troubleshooting-sop.svg" alt="分層排錯 SOP：依序確認服務是否 active、Port 是否 LISTEN、本機 curl 是否正常、外部 curl 是否正常，每一關失敗分別去查 journalctl、設定檔、應用日誌與防火牆，全部正常再用 dig 查 DNS" width="600" height="520" loading="lazy" decoding="async">
+  <img src="/diagrams/linux-cli-automation/troubleshooting-sop.svg" alt="分層排錯 SOP：依序確認服務是否 active、Port 是否 LISTEN、本機 curl 是否正常、外部 curl 是否正常，每一關失敗分別去查 journalctl、設定檔、應用日誌與防火牆，全部正常再用 dig 查 DNS" width="600" height="480" loading="lazy" decoding="async">
   <figcaption>由內而外：服務、Port、本機 HTTP、外部網路、DNS</figcaption>
 </figure>
 

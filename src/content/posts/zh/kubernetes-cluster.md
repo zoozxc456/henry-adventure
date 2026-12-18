@@ -14,7 +14,7 @@ seriesOrder: 12
 Kubernetes 是一套**宣告式**系統：你只描述期望狀態（Desired State），各個 Controller 不斷比對實際狀態並修正，這個「觀察、比對、修正」的無限迴圈叫 **Reconcile Loop**，是理解 K8s 一切行為的鑰匙，對照命令式的「建立 3 個容器」做完就結束、壞了沒人管，宣告式的「我要 3 個副本」會在容器掛掉或 Node 掛掉時自動補回
 
 <figure class="diagram" tabindex="0">
-  <img src="/diagrams/kubernetes-cluster/architecture.svg" alt="Kubernetes 架構：使用者與 CI 透過 kubectl 連到 Control Plane 的 kube-apiserver，apiserver 是唯一讀寫 etcd 的元件，scheduler、controller-manager、cloud-controller-manager 都只和 apiserver 溝通，Worker Node 上的 kubelet 與 kube-proxy 也只連 apiserver，kubelet 透過 CRI 讓 containerd 啟動 Pod" width="600" height="380" loading="lazy" decoding="async">
+  <img src="/diagrams/kubernetes-cluster/architecture.svg" alt="Kubernetes 架構：使用者與 CI 透過 kubectl 連到 Control Plane 的 kube-apiserver，apiserver 是唯一讀寫 etcd 的元件，scheduler、controller-manager、cloud-controller-manager 都只和 apiserver 溝通，Worker Node 上的 kubelet 與 kube-proxy 也只連 apiserver，kubelet 透過 CRI 讓 containerd 啟動 Pod" width="600" height="404" loading="lazy" decoding="async">
   <figcaption>所有元件都只和 API Server 說話，彼此之間沒有直接呼叫</figcaption>
 </figure>
 
