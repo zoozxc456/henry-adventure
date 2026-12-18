@@ -18,7 +18,14 @@ function factRow(li) {
 }
 
 function walk(node) {
-  for (const c of node.children ?? []) {
+  const kids = node.children ?? [];
+  for (const [i, c] of kids.entries()) {
+    // Wide tables scroll inside their own focusable box instead of the page.
+    if (isEl(c, 'table')) {
+      for (const th of c.children.filter((n) => isEl(n, 'thead')).flatMap((h) => h.children.filter((r) => isEl(r, 'tr')).flatMap((r) => r.children.filter((n) => isEl(n, 'th'))))) th.properties.scope = 'col';
+      kids[i] = { ...el('div', ['table-wrap'], [c]), properties: { className: ['table-wrap'], tabIndex: 0 } };
+      continue;
+    }
     if (isEl(c, 'li')) factRow(c);
     if (isEl(c, 'p')) {
       const kids = c.children.filter((n) => !blank(n));
