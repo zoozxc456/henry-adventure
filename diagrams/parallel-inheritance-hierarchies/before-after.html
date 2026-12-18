@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>平行繼承體系：兩棵樹合併成一棵</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f6f5ea;
+      --color-ink:     #17261f;
+      --color-muted:   #4b5a50;
+      --color-accent:  #1f5c8f;
+      --font-sans:     'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', 'Noto Serif TC', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+    body { font-family: var(--font-sans); background: var(--color-paper); color: var(--color-ink); min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 3rem 2rem; }
+    .frame { max-width: 1200px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    .eyebrow { font-family: var(--font-mono); font-size: 0.66rem; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; color: var(--color-muted); margin-bottom: 0.5rem; }
+    h1 { font-family: var(--font-serif); font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem); font-weight: 400; line-height: 1.15; color: var(--color-ink); margin-bottom: 1.5rem; }
+    svg { width: 100%; min-width: 600px; max-width: 600px; display: block; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Tree · Diagram Design</p>
+    <h1>平行繼承體系：兩棵樹合併成一棵</h1>
+    <div class="diagram-container">
+      <svg viewBox="0 0 600 576" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="before-after-title before-after-desc">
+        <title id="before-after-title">平行繼承體系：兩棵樹合併成一棵</title>
+        <desc id="before-after-desc">重構前 Employee 和 PayCalculator 兩棵繼承樹一一對應，Engineer 對應 EngineerPayCalculator，Manager 對應 ManagerPayCalculator，重構後 CalculatePay 搬進 Employee 的子類別，PayCalculator 整棵樹被刪除</desc>
+        <rect width="100%" height="100%" fill="#f6f5ea"/>
+        <text x="24" y="36" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">BEFORE · 兩棵互相對應的樹</text>
+        <path d="M 48,100 V 138 Q 48,146 56,146" fill="none" stroke="#4b5a50" stroke-width="1.2"/>
+        <path d="M 36,100 V 206 Q 36,214 44,214 H 56" fill="none" stroke="#4b5a50" stroke-width="1.2"/>
+        <path d="M 392,100 V 138 Q 392,146 400,146" fill="none" stroke="#4b5a50" stroke-width="1.2"/>
+        <path d="M 380,100 V 206 Q 380,214 388,214 H 400" fill="none" stroke="#4b5a50" stroke-width="1.2"/>
+        <line x1="232" y1="146" x2="400" y2="146" stroke="#1f5c8f" stroke-width="1.2" stroke-dasharray="5,4"/>
+        <rect x="300" y="128" width="32" height="12" rx="2" fill="#f6f5ea"/>
+        <text x="316" y="137" fill="#1f5c8f" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">1 : 1</text>
+        <line x1="232" y1="214" x2="400" y2="214" stroke="#1f5c8f" stroke-width="1.2" stroke-dasharray="5,4"/>
+        <rect x="300" y="196" width="32" height="12" rx="2" fill="#f6f5ea"/>
+        <text x="316" y="205" fill="#1f5c8f" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">1 : 1</text>
+        <rect x="24" y="56" width="176" height="44" rx="6" fill="#f6f5ea"/>
+        <rect x="24" y="56" width="176" height="44" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="112" y="76" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">Employee</text>
+        <text x="112" y="90" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">abstract</text>
+        <rect x="56" y="124" width="176" height="44" rx="6" fill="#f6f5ea"/>
+        <rect x="56" y="124" width="176" height="44" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="144" y="144" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">Engineer</text>
+        <text x="144" y="158" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Grade</text>
+        <rect x="56" y="192" width="176" height="44" rx="6" fill="#f6f5ea"/>
+        <rect x="56" y="192" width="176" height="44" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="144" y="212" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">Manager</text>
+        <text x="144" y="226" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">TeamSize</text>
+        <rect x="368" y="56" width="176" height="44" rx="6" fill="#f6f5ea"/>
+        <rect x="368" y="56" width="176" height="44" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="456" y="76" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">PayCalculator</text>
+        <text x="456" y="90" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">abstract CalculatePay()</text>
+        <rect x="400" y="124" width="176" height="44" rx="6" fill="#f6f5ea"/>
+        <rect x="400" y="124" width="176" height="44" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="488" y="144" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">EngineerPayCalculator</text>
+        <text x="488" y="158" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">CalculatePay()</text>
+        <rect x="400" y="192" width="176" height="44" rx="6" fill="#f6f5ea"/>
+        <rect x="400" y="192" width="176" height="44" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="488" y="212" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">ManagerPayCalculator</text>
+        <text x="488" y="226" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">CalculatePay()</text>
+        <line x1="24" y1="264" x2="576" y2="264" stroke="rgba(23,38,31,0.10)" stroke-width="0.8"/>
+        <text x="24" y="292" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">AFTER · 只剩一棵樹</text>
+        <path d="M 48,356 V 394 Q 48,402 56,402" fill="none" stroke="#4b5a50" stroke-width="1.2"/>
+        <path d="M 36,356 V 462 Q 36,470 44,470 H 56" fill="none" stroke="#4b5a50" stroke-width="1.2"/>
+        <rect x="24" y="312" width="176" height="44" rx="6" fill="#f6f5ea"/>
+        <rect x="24" y="312" width="176" height="44" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="112" y="332" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">Employee</text>
+        <text x="112" y="346" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">abstract CalculatePay()</text>
+        <rect x="56" y="380" width="176" height="44" rx="6" fill="#f6f5ea"/>
+        <rect x="56" y="380" width="176" height="44" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="144" y="400" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">Engineer</text>
+        <text x="144" y="414" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">override CalculatePay()</text>
+        <rect x="56" y="448" width="176" height="44" rx="6" fill="#f6f5ea"/>
+        <rect x="56" y="448" width="176" height="44" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="144" y="468" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">Manager</text>
+        <text x="144" y="482" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">override CalculatePay()</text>
+        <text x="296" y="408" fill="#4b5a50" font-size="15" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', 'Noto Serif TC', serif">CalculatePay() 搬進各個子類別</text>
+        <text x="296" y="430" fill="#4b5a50" font-size="15" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', 'Noto Serif TC', serif">PayCalculator 整棵樹刪除</text>
+        <line x1="24" y1="520" x2="576" y2="520" stroke="rgba(23,38,31,0.10)" stroke-width="0.8"/>
+        <line x1="24" y1="548" x2="56" y2="548" stroke="#4b5a50" stroke-width="1.2"/>
+        <text x="64" y="552" fill="#4b5a50" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif">繼承</text>
+        <line x1="136" y1="548" x2="168" y2="548" stroke="#1f5c8f" stroke-width="1.2" stroke-dasharray="5,4"/>
+        <text x="176" y="552" fill="#4b5a50" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif">一對一對應，新增類型時兩邊都要改</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>
