@@ -18,7 +18,7 @@ Bridge 是 GoF 裡名字最抽象的一個，「把抽象和實作分離」這�
 這裡的「抽象」和「實作」不是 C# 的 `abstract` 和介面實作，而是「業務上要做什麼」和「底層怎麼做到」兩個維度
 
 <figure class="diagram" tabindex="0">
-  <img src="/diagrams/bridge/participants.svg" alt="Bridge 類別圖：Notification 持有 IMessageSender，OrderShippedNotification 與 PaymentFailedNotification 繼承 Notification，EmailSender、SmsSender、SlackSender 實作 IMessageSender" width="600" height="360" loading="lazy" decoding="async">
+  <img src="/diagrams/bridge/participants.svg" alt="Bridge 類別圖：Notification 持有 IMessageSender，OrderShippedNotification 與 PaymentFailedNotification 繼承 Notification，EmailSender、SmsSender、SlackSender 實作 IMessageSender" width="600" height="336" loading="lazy" decoding="async">
   <figcaption>左邊是「要通知什麼」，右邊是「從哪個管道送」，中間的欄位就是橋</figcaption>
 </figure>
 

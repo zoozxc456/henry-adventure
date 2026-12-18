@@ -16,7 +16,7 @@ seriesOrder: 20
 - **三個角色**：Context（持有目前狀態的物件，把行為委派給狀態物件）、State（狀態介面，宣告各狀態下的操作）、Concrete State（每個狀態一個類別，實作該狀態下的行為，也決定下一個狀態是誰）
 
 <figure class="diagram" tabindex="0">
-  <img src="/diagrams/state/participants.svg" alt="State 類別圖：Order 持有 IOrderState，PendingState、PaidState、ShippedState 實作 IOrderState，每個狀態類別決定轉換到下一個狀態" width="600" height="360" loading="lazy" decoding="async">
+  <img src="/diagrams/state/participants.svg" alt="State 類別圖：Order 持有 IOrderState，PendingState、PaidState、ShippedState 實作 IOrderState，每個狀態類別決定轉換到下一個狀態" width="600" height="348" loading="lazy" decoding="async">
   <figcaption>Order 把行為交給目前的狀態物件，狀態物件決定下一個狀態是誰</figcaption>
 </figure>
 

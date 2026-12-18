@@ -16,8 +16,8 @@ seriesOrder: 3
 - **四個角色**：Abstract Product（每種產品的介面）、Concrete Product（某個家族的具體產品）、Abstract Factory（宣告每種產品的建立方法）、Concrete Factory（某個家族的具體工廠）
 
 <figure class="diagram" tabindex="0">
-  <img src="/diagrams/abstract-factory/participants.svg" alt="Abstract Factory 類別圖：IGUIFactory 宣告 CreateButton 與 CreateCheckbox，WinFactory 與 MacFactory 實作它，各自只建立同家族的 Button 與 Checkbox" width="600" height="400" loading="lazy" decoding="async">
-  <figcaption>工廠是一列，產品是一行，每個具體工廠只會產出自己那一列的產品</figcaption>
+  <img src="/diagrams/abstract-factory/participants.svg" alt="Abstract Factory 類別圖：IGUIFactory 宣告 CreateButton 與 CreateCheckbox，WinFactory 與 MacFactory 實作它，各自只建立同家族的 Button 與 Checkbox" width="600" height="384" loading="lazy" decoding="async">
+  <figcaption>每個具體工廠只會建立自己家族的產品，虛線箭頭是「建立」</figcaption>
 </figure>
 
 ## Why：為什麼？

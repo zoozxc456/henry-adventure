@@ -16,7 +16,7 @@ Visitor 是 22 個模式裡最燒腦的一個，也是最常被說「現代語�
 - **四個角色**：Visitor（為每種元素宣告一個 `Visit` 方法）、Concrete Visitor（一種操作）、Element（宣告 `Accept(visitor)`）、Concrete Element（呼叫 `visitor.Visit(this)`）
 
 <figure class="diagram" tabindex="0">
-  <img src="/diagrams/visitor/participants.svg" alt="Visitor 類別圖：IExpr 宣告 Accept，NumberExpr 與 AddExpr 實作它並呼叫 visitor.Visit(this)，IExprVisitor 宣告對每種節點的 Visit，EvaluateVisitor 與 PrintVisitor 實作它" width="600" height="400" loading="lazy" decoding="async">
+  <img src="/diagrams/visitor/participants.svg" alt="Visitor 類別圖：IExpr 宣告 Accept，NumberExpr 與 AddExpr 實作它並呼叫 visitor.Visit(this)，IExprVisitor 宣告對每種節點的 Visit，EvaluateVisitor 與 PrintVisitor 實作它" width="600" height="304" loading="lazy" decoding="async">
   <figcaption>元素用 Accept 把自己交給 Visitor，Visitor 依元素的真實型別進入對應的 Visit</figcaption>
 </figure>
 

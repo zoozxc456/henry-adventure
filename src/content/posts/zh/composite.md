@@ -16,7 +16,7 @@ seriesOrder: 9
 - **三個角色**：Component（共同介面）、Leaf（沒有子節點的單一物件）、Composite（持有子節點集合的容器，本身也是 Component）
 
 <figure class="diagram" tabindex="0">
-  <img src="/diagrams/composite/participants.svg" alt="Composite 類別圖：Product 與 Bundle 都實作 ICartItem，Bundle 持有多個 ICartItem 子節點，形成遞迴結構" width="600" height="320" loading="lazy" decoding="async">
+  <img src="/diagrams/composite/participants.svg" alt="Composite 類別圖：Product 與 Bundle 都實作 ICartItem，Bundle 持有多個 ICartItem 子節點，形成遞迴結構" width="600" height="360" loading="lazy" decoding="async">
   <figcaption>Bundle 既是一個 ICartItem，又裝著一群 ICartItem，遞迴就從這裡來</figcaption>
 </figure>
 
