@@ -32,7 +32,7 @@ const ratio = parts.length / info.total;
           </li>
         );
       })}
-      <li class="step upcoming" aria-hidden="true"><span class="dot">…</span><span>{info.total - parts.length} {lang === 'zh' ? '篇撰寫中' : 'more in progress'}</span></li>
+      {info.total > parts.length && <li class="step upcoming" aria-hidden="true"><span class="dot">…</span><span>{info.total - parts.length} {lang === 'zh' ? '篇撰寫中' : 'more in progress'}</span></li>}
     </ol>
 
     {!currentSlug && parts[0] && (

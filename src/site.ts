@@ -22,6 +22,30 @@ export const SERIES: Record<string, { total: number; title: Record<Lang, string>
       en: '23 code smells, each broken down with What, Why, When, Where, Who and How, ending in concrete refactorings.',
     },
   },
+  ddd: {
+    total: 6,
+    title: { zh: '領域驅動設計 DDD 實戰', en: 'Domain-Driven Design in Practice' },
+    blurb: {
+      zh: '沿著同一個 C# 訂單系統，從 Bounded Context 的邊界切分，一路寫到 Aggregate、Domain Event 與 Outbox',
+      en: 'One C# ordering system, from drawing Bounded Context lines to Aggregates, Domain Events and the Outbox.',
+    },
+  },
+  'design-patterns': {
+    total: 23,
+    title: { zh: '用 5W1H 探索 Design Patterns', en: 'Design Patterns through 5W1H' },
+    blurb: {
+      zh: 'GoF 22 種設計模式，每種都從一段會痛的 C# 程式碼出發，用 5W1H 講清楚它解決什麼、什麼時候不該用',
+      en: 'The 22 GoF patterns, each starting from C# code that hurts and broken down with 5W1H, including when not to use it.',
+    },
+  },
+  'architect-handbook': {
+    total: 19,
+    title: { zh: '全棧與 DevOps 架構師修煉手冊', en: 'Full-Stack & DevOps Architect Handbook' },
+    blurb: {
+      zh: '從 Vue 3、Linux、Docker、Kafka、PostgreSQL、Kubernetes 一路到 CI/CD、資安與系統架構，八個關卡的實戰筆記',
+      en: 'Field notes across eight levels: Vue 3, Linux, Docker, Kafka, PostgreSQL, Kubernetes, CI/CD, security and architecture.',
+    },
+  },
 };
 
 export const t = {

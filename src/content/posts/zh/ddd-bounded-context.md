@@ -1,0 +1,224 @@
+---
+title: 統一語言與 Bounded Context：怎麼找到邊界
+description: "邊界切錯，類別寫得再漂亮也救不回來，從一個「取消訂單」的 bug 出發，用統一語言、Event Storming 找出 Bounded Context，再落到 .NET 模組化單體的專案結構"
+pubDate: 2026-12-18
+tags: [ddd, architecture, csharp]
+series: ddd
+seriesOrder: 2
+---
+
+[上一篇](/posts/ddd-strategic-tactical/)說過，戰略設計的價值往往大於戰術，這篇就專心處理戰略那一半：詞彙怎麼對齊、邊界怎麼找、找到之後在 .NET 專案裡長什麼樣子
+
+## Why：詞彙不一致會變成 bug
+
+某天客服反映：「客戶取消訂單後，倉庫還是把貨寄出去了」，追下去發現三個部門講的「取消」根本不是同一件事：
+
+- **客服的取消**：客戶還沒付款就反悔，訂單直接作廢
+- **倉儲的取消**：貨已經揀出來了，要退回貨架
+- **帳務的取消**：發票已經開了，要開折讓單
+
+而程式碼裡只有一個萬用方法：
+
+```cs
+public async Task UpdateOrderStatusAsync(Guid orderId, int status)
+{
+    var order = await _db.Orders.FindAsync(orderId);
+    order.Status = status;            // 5 是取消？還是退貨？要去翻 Wiki
+    await _db.SaveChangesAsync();
+}
+```
+
+`Status = 5` 對工程師來說是「取消」，但它沒有說是哪一種取消，倉儲的程式只看到狀態變了，不知道貨要不要攔下來，這不是誰寫錯，而是**模型裡根本沒有這些詞**
+
+## What：統一語言要長在程式碼裡
+
+Ubiquitous Language 不是一份放在 Confluence 上的詞彙表，而是**業務講的詞，直接就是類別和方法的名字**：
+
+```cs
+namespace Sales
+{
+    public sealed class Order
+    {
+        public void CancelBeforePayment(CancellationReason reason) { /* 作廢，不需要退款 */ }
+    }
+}
+
+namespace Warehouse
+{
+    public sealed class PickingList
+    {
+        public void ReturnToShelf() { /* 已揀貨品退回貨架 */ }
+    }
+}
+
+namespace Billing
+{
+    public sealed class Invoice
+    {
+        public void IssueAllowance(Money amount) { /* 開折讓單 */ }
+    }
+}
+```
+
+業務在會議上說「這張單要開折讓」，工程師打開程式碼就能找到 `IssueAllowance`，中間不需要翻譯
+
+**對齊詞彙的三個習慣**
+
+- **詞彙表跟著 Context 走**：同一個詞在不同 Context 可以有不同定義，詞彙表要註明是哪個 Context 的
+- **程式碼命名照抄業務用語**：業務說「下單」就是 `Place`，不要自己發明 `Submit`、`Commit`、`Process`
+- **新詞出現就是訊號**：討論中冒出模型裡沒有的詞，代表模型缺了一塊，或是碰到另一個 Context 的邊界了
+
+**看到這些名字要警覺**
+
+- **`Manager`、`Helper`、`Processor`**：業務不會這樣說話，通常代表職責沒想清楚
+- **`UpdateXxx`、`SetStatus`**：CRUD 動詞遮住了真正的業務意圖，要問「為什麼要改？」
+- **`Data`、`Info`、`Item`**：太泛用的名字，往往裝了好幾個 Context 的東西
+
+## How：用 Event Storming 找出邊界
+
+詞彙對齊之後，下一步是把邊界畫出來，Henry 最常用的方法是 Event Storming，找業務、PM、工程師一起，拿便利貼在白板上把整個流程貼出來：
+
+1. **橘色：領域事件**：每個人寫下流程中「已經發生」的事，用過去式，例如「訂單已成立」、「貨品已揀出」、「款項已收到」
+2. **排出時間軸**：把事件由左到右排好，重複的合併，順序有爭議的地方特別標出來
+3. **藍色：命令**：是什麼動作觸發這個事件，例如「下單」觸發「訂單已成立」
+4. **黃色：參與者與聚合**：誰下的命令、哪個東西負責處理它
+5. **紫色：政策**：「當 X 發生，就做 Y」的自動化規則，例如「訂單成立後，就產生揀貨單」
+6. **畫邊界**：找出詞彙改變的地方、負責的人改變的地方，那裡通常就是 Bounded Context 的邊界
+
+貼完之後，整理成文字長這樣：
+
+```txt
+[銷售]  下單 ──▶ 訂單已成立 ──▶ 訂單已取消
+                    │
+                    │ 政策：訂單成立後產生揀貨單
+                    ▼
+[倉儲]  指派揀貨員 ──▶ 貨品已揀出 ──▶ 貨品已出庫
+                    │
+                    │ 政策：出庫後開立發票
+                    ▼
+[帳務]  開立發票 ──▶ 發票已開立 ──▶ 款項已收到
+```
+
+「訂單」這個詞在銷售之後就消失了，倉儲講的是「揀貨單」、帳務講的是「發票」，詞彙換掉的那一刻就是邊界，想深入 Event Storming 的流程，推薦這篇 [Event Storming Part 1：簡介與事前準備](https://ithelp.ithome.com.tw/articles/10219177)
+
+**其他找邊界的訊號**
+
+- **同一個詞有不同定義**：會議中常出現「你說的訂單是哪一種？」
+- **同一個類別被不同部門輪流修改**：這也是 Divergent Change 這個 Code Smell 的根源
+- **變更節奏不同**：促銷規則每週改，帳務規則一年改一次，硬放在一起只會互相拖累
+- **一致性需求不同**：庫存數量要即時正確，銷售報表晚五分鐘沒關係
+- **團隊不同**：Conway's Law，系統結構最後會長得像組織的溝通結構
+
+## Where：Bounded Context 在 .NET 專案裡長什麼樣子
+
+找到邊界之後，Henry 不建議一開始就拆成微服務，而是先做**模組化單體（Modular Monolith）**：一次部署，但每個 Context 是一組獨立的專案
+
+```txt
+Shop/
+├── src/
+│   ├── Shop.Api/                        # 組裝根，唯一同時認識所有模組的地方
+│   └── Modules/
+│       ├── Sales/
+│       │   ├── Sales.Domain/
+│       │   ├── Sales.Application/
+│       │   ├── Sales.Infrastructure/    # 只碰 sales schema
+│       │   └── Sales.Contracts/         # 對外公開的事件與查詢介面
+│       ├── Warehouse/
+│       │   ├── Warehouse.Domain/
+│       │   ├── Warehouse.Application/
+│       │   ├── Warehouse.Infrastructure/
+│       │   └── Warehouse.Contracts/
+│       └── Billing/
+│           └── ...
+└── tests/
+    └── Shop.ArchitectureTests/
+```
+
+**模組之間的三條規矩**
+
+- **只能引用別人的 Contracts**：Warehouse 可以引用 `Sales.Contracts`，但不能碰 `Sales.Domain`
+- **資料各管各的**：同一個資料庫沒關係，但每個模組有自己的 schema，不准跨 schema JOIN
+- **溝通靠事件或公開查詢**：不直接呼叫別人的 Repository
+
+Contracts 專案只放「對外承諾」的東西，而且都是簡單的資料型別：
+
+```cs
+namespace Sales.Contracts;
+
+public sealed record OrderPlacedIntegrationEvent(
+    Guid EventId,
+    Guid OrderId,
+    IReadOnlyList<OrderPlacedLine> Lines,
+    DateTime OccurredAt);
+
+public sealed record OrderPlacedLine(string Sku, int Quantity);
+
+public interface ISalesQueries
+{
+    Task<OrderSnapshot?> GetOrderAsync(Guid orderId, CancellationToken ct);
+}
+
+public sealed record OrderSnapshot(Guid OrderId, string Status, decimal Total, string Currency);
+```
+
+每個模組的 DbContext 用自己的 schema：
+
+```cs
+public sealed class SalesDbContext(DbContextOptions<SalesDbContext> options) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.HasDefaultSchema("sales");
+        modelBuilder.ApplyConfigurationsFromAssembly(typeof(SalesDbContext).Assembly);
+    }
+}
+```
+
+規矩只靠 Code Review 很容易被一句「先這樣寫比較快」打破，所以要寫成架構測試放進 CI，這裡用 NetArchTest 加 NUnit：
+
+```cs
+[TestFixture]
+public class ModuleBoundaryTests
+{
+    [Test]
+    public void Warehouse_ShouldOnlyDependOnSalesContracts()
+    {
+        var result = Types.InAssembly(typeof(Warehouse.Domain.PickingList).Assembly)
+            .ShouldNot()
+            .HaveDependencyOnAny("Sales.Domain", "Sales.Application", "Sales.Infrastructure")
+            .GetResult();
+
+        Assert.That(result.IsSuccessful, Is.True);
+    }
+}
+```
+
+## Who：Context Map 與團隊關係
+
+Context 之間的關係，其實就是團隊之間的關係，把它畫出來，大家才知道誰要配合誰：
+
+<figure class="diagram" tabindex="0">
+  <img src="/diagrams/ddd-bounded-context/context-map.svg" alt="Context Map：身分以 OHS 提供給銷售，銷售以 Customer / Supplier 供應倉儲與帳務，帳務以防腐層隔離老 ERP，出貨遵循物流商 API" width="600" height="392" loading="lazy" decoding="async">
+  <figcaption>箭頭由上游指向下游，標籤是兩個 Context 之間的關係</figcaption>
+</figure>
+
+- **Customer / Supplier**：Warehouse 是下游客戶，可以向 Sales 提需求，例如事件裡要多帶 SKU，Sales 要排進自己的開發計畫
+- **Open Host Service**：Identity 提供一套穩定、有文件的 API，所有人都用同一份，不為個別 Context 客製
+- **Conformist**：物流商的 API 改不了，Shipping 就直接用它的模型，省下翻譯成本
+- **Anti-Corruption Layer**：老 ERP 的模型太亂，Billing 用一層 Translator 把它擋在外面，[上一篇](/posts/ddd-strategic-tactical/)有完整範例
+- **Shared Kernel**：兩個 Context 共用一小塊程式碼，例如 `Money`，改動要雙方同意，能不用就不用
+
+Shared Kernel 最容易被濫用，一開始只放 `Money`，半年後 `Shop.Shared` 裡面有 `Order`、`Customer`、各種 Helper，邊界就這樣被吃掉了，Henry 的原則是：**寧可重複幾個小型別，也不要共用領域模型**
+
+## When：什麼時候拆成微服務？
+
+模組化單體跑穩了，邊界也經過幾輪需求驗證，才考慮把某個 Context 拆出去：
+
+- **需要獨立部署**：某個模組改得特別頻繁，每次都要整包部署，拖慢其他團隊
+- **擴展需求不同**：搜尋要開 20 台，帳務 2 台就夠
+- **技術需求不同**：某個 Context 需要不同的語言、資料庫或執行環境
+- **團隊規模到了**：一個模組有自己的團隊，跨團隊協調成本已經高過拆分成本
+
+反過來，如果拆完之後服務之間還要同步呼叫成串、共用資料庫、必須一起部署，那就是「分散式單體」，擁有微服務的所有維運成本，卻沒有任何獨立性，判斷標準很簡單：**不能單獨部署某個服務而不通知其他團隊，它就還不是微服務**
+
+邊界畫好之後，[下一篇](/posts/ddd-entity-value-object/)進到 Context 內部，從最小的建構塊 Entity 和 Value Object 開始

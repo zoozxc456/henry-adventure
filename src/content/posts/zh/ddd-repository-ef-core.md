@@ -1,0 +1,323 @@
+---
+title: Repository 與 EF Core：不讓 ORM 綁住領域模型
+description: "泛型 Repository 加 IQueryable 等於沒有邊界，用 EF Core Fluent API 對應私有欄位、Strongly-typed ID 與 Owned Type，讓 Aggregate 原封不動存進資料庫，查詢端則直接繞過領域模型"
+pubDate: 2026-12-18
+tags: [ddd, architecture, csharp, ef-core]
+series: ddd
+seriesOrder: 6
+---
+
+前面五篇寫出來的 `Order` 有私有欄位、唯讀集合、Strongly-typed ID、record 型別的品項，全都是為了保護業務規則，但也全都是 ORM 不太喜歡的東西，系列最後一篇，就來處理怎麼把它存進資料庫，又不讓 EF Core 反過來綁住領域模型
+
+## What：Repository 的職責
+
+- **存取單位**：一個 Aggregate 一個 Repository，有 `IOrderRepository`，沒有 `IOrderLineRepository`
+- **介面歸誰**：介面定義在 Domain，實作放在 Infrastructure，依賴方向由外往內
+- **長得像集合**：對領域層來說，Repository 就像一個放 Aggregate 的集合，`Get`、`Add` 就夠了
+- **不負責查詢畫面**：列表、報表、搜尋這些讀取需求，不走 Repository
+
+```cs
+// Sales.Domain
+public interface IOrderRepository
+{
+    Task<Order?> GetAsync(OrderId id, CancellationToken ct);
+    Task AddAsync(Order order, CancellationToken ct);
+}
+```
+
+沒有 `Update`，因為 EF Core 會追蹤載入的 Aggregate，改完直接存檔就好；也沒有 `Delete`，業務上多半是「取消」而不是真的刪除
+
+## Why：泛型 Repository 為什麼是陷阱
+
+很多專案的第一個 Repository 長這樣：
+
+```cs
+public interface IRepository<T> where T : class
+{
+    IQueryable<T> Query();
+    Task<T?> GetByIdAsync(Guid id);
+    Task AddAsync(T entity);
+    void Update(T entity);
+    void Delete(T entity);
+}
+```
+
+- **`IQueryable<T>` 把 ORM 漏出去**：Application 層開始寫 `.Include()`、`.Where()`，查詢邏輯散落各處，換資料存取方式等於全部重寫
+- **任何東西都能有 Repository**：`IRepository<OrderLine>` 一注入，Aggregate 的邊界就破了
+- **`Update`、`Delete` 沒有業務意義**：真正的意圖是「取消訂單」，不是「刪除一筆資料」
+- **其實就是 DbContext 再包一層**：`DbSet<T>` 本身已經是泛型 Repository 了，再包一次只多了間接層
+
+## How：用 Fluent API 對應 Aggregate
+
+原則是：**領域模型不加任何 EF Core 的 Attribute，所有對應都寫在 Infrastructure 的設定類別裡**
+
+先回顧一下要存的東西：
+
+```cs
+public sealed record Money(decimal Amount, string Currency) { /* 第三篇 */ }
+
+public sealed record OrderLine(string Sku, int Quantity, Money UnitPrice)
+{
+    private OrderLine() : this(default!, default, default!) { }   // 給 EF Core 物化用
+
+    public Money Subtotal => UnitPrice.Multiply(Quantity);
+}
+
+public sealed class Order : AggregateRoot<OrderId>
+{
+    private readonly List<OrderLine> _lines = new();
+    private Order() { }   // 給 EF Core 用
+
+    public CustomerId CustomerId { get; private set; }
+    public OrderStatus Status { get; private set; }
+    public IReadOnlyList<OrderLine> Lines => _lines;
+    public Money Total => _lines.Aggregate(Money.Zero("TWD"), (sum, line) => sum.Add(line.Subtotal));
+    // ... 第四篇的 AddLine、Place、Cancel
+}
+```
+
+為了 EF Core，領域模型只讓步了一件事：`Order` 和 `OrderLine` 各多一個私有的無參數建構子，這是 Henry 可以接受的代價，它對外完全不可見
+
+接著是設定類別，放在 `Sales.Infrastructure`：
+
+```cs
+public sealed class OrderConfiguration : IEntityTypeConfiguration<Order>
+{
+    public void Configure(EntityTypeBuilder<Order> builder)
+    {
+        builder.ToTable("orders");
+        builder.HasKey(o => o.Id);
+
+        // Strongly-typed ID 存成一般的 uuid
+        builder.Property(o => o.Id)
+            .HasConversion(id => id.Value, value => new OrderId(value));
+        builder.Property(o => o.CustomerId)
+            .HasConversion(id => id.Value, value => new CustomerId(value));
+
+        // 狀態存成字串，DBA 查資料時看得懂
+        builder.Property(o => o.Status)
+            .HasConversion<string>()
+            .HasMaxLength(20);
+
+        // 第四篇的樂觀並行控制：Npgsql 會把 uint 的 row version 對應到 PostgreSQL 系統欄位 xmin
+        // SQL Server 則改成 builder.Property<byte[]>("RowVersion").IsRowVersion()
+        builder.Property<uint>("Version").IsRowVersion();
+
+        // 品項是 Aggregate 的一部分，用 Owned Type 跟著訂單一起載入、一起存
+        builder.OwnsMany(o => o.Lines, line =>
+        {
+            line.ToTable("order_lines");
+            line.Property(l => l.Sku).HasMaxLength(50);
+            line.OwnsOne(l => l.UnitPrice, price =>
+            {
+                price.Property(p => p.Amount).HasPrecision(18, 2);
+                price.Property(p => p.Currency).HasMaxLength(3);
+            });
+        });
+
+        // 透過私有欄位 _lines 讀寫，而不是唯讀的 Lines 屬性
+        builder.Navigation(o => o.Lines)
+            .HasField("_lines")
+            .UsePropertyAccessMode(PropertyAccessMode.Field);
+
+        // 算出來的值與記憶體中的事件不存
+        builder.Ignore(o => o.Total);
+        builder.Ignore(o => o.DomainEvents);
+    }
+}
+```
+
+**這份設定在做的事**
+
+- **`HasConversion`**：Strongly-typed ID 與 enum 在資料庫裡是一般型別，進出時自動轉換
+- **`OwnsMany`**：`OrderLine` 沒有自己的 ID，EF Core 會用訂單 ID 加一個影子鍵當主鍵，對領域模型完全透明
+- **`OwnsOne`**：`Money` 攤平成 `order_lines` 上的兩個欄位
+- **`HasField` 加 `PropertyAccessMode.Field`**：EF Core 直接讀寫 `_lines`，不需要公開的 setter 或可變集合
+- **`Ignore`**：`Total` 每次都算，`DomainEvents` 交給[上一篇](/posts/ddd-domain-event-outbox/)的 Interceptor
+
+Owned Type 的另一個好處是**它天生就是 Aggregate 邊界**：Owned 的東西不能有自己的 `DbSet`，也不能單獨查詢，想繞過 `Order` 直接改品項，連 EF Core 都不讓你做
+
+### Repository 實作與 Unit of Work
+
+```cs
+public sealed class EfOrderRepository(SalesDbContext db) : IOrderRepository
+{
+    public Task<Order?> GetAsync(OrderId id, CancellationToken ct) =>
+        db.Orders.SingleOrDefaultAsync(o => o.Id == id, ct);   // Owned 的品項會自動一起載入
+
+    public async Task AddAsync(Order order, CancellationToken ct) =>
+        await db.Orders.AddAsync(order, ct);
+}
+```
+
+存檔的時機交給 Application Service 決定，用一個極薄的 Unit of Work 介面：
+
+```cs
+// Sales.Application
+public interface IUnitOfWork
+{
+    Task<int> SaveChangesAsync(CancellationToken ct = default);
+}
+
+// Sales.Infrastructure：DbContext 本身就是 Unit of Work
+public sealed class SalesDbContext(DbContextOptions<SalesDbContext> options) : DbContext(options), IUnitOfWork
+{
+    public DbSet<Order> Orders => Set<Order>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.HasDefaultSchema("sales");
+        modelBuilder.ApplyConfigurationsFromAssembly(typeof(SalesDbContext).Assembly);
+    }
+}
+```
+
+`DbContext.SaveChangesAsync` 的簽章剛好符合介面，不用多寫任何程式碼，一個請求一個 DbContext，Repository 和 Unit of Work 拿到的是同一個 scoped 實例，所以 `AddAsync` 之後的 `SaveChangesAsync` 會把訂單、品項、Outbox 訊息一起寫進同一個交易
+
+## 另一條路：分開的持久化模型
+
+上面的做法是「領域模型直接給 EF Core 對應」，另一種做法是寫一組長得像資料表的 `OrderRecord`，再手寫 Mapper 在兩者之間轉換：
+
+- **直接對應領域模型**：程式碼少，EF Core 的變更追蹤與並行控制直接可用，代價是領域模型要為 ORM 留私有建構子
+- **分開的持久化模型**：領域模型完全乾淨，但每個欄位都要寫兩次加一個 Mapper，變更追蹤也要自己處理
+
+Henry 的預設是第一種，EF Core 的 Fluent API 已經強到足以對應絕大多數的領域模型，只有在資料表結構是老系統留下來、跟領域模型差太多的時候，才會用第二種，這時候 Mapper 其實就是一層 Anti-Corruption Layer
+
+## Where：查詢端繞過領域模型
+
+列表頁要顯示「客戶的歷史訂單，含總金額」，如果走 Repository，就要把每張訂單的 Aggregate 完整載入、算 `Total`、再轉成 DTO，又慢又浪費，讀取需求沒有要保護的規則，**直接查資料庫、回傳扁平的 DTO 就好**，這就是 CQRS 最輕量的形式：
+
+```cs
+// Sales.Application
+public interface IOrderQueries
+{
+    Task<IReadOnlyList<OrderSummary>> GetByCustomerAsync(Guid customerId, CancellationToken ct);
+}
+
+public sealed record OrderSummary(Guid Id, string Status, decimal Total);
+```
+
+```cs
+// Sales.Infrastructure
+public sealed class OrderQueries(SalesDbContext db) : IOrderQueries
+{
+    public async Task<IReadOnlyList<OrderSummary>> GetByCustomerAsync(Guid customerId, CancellationToken ct)
+    {
+        var connection = db.Database.GetDbConnection();
+
+        const string sql = """
+            SELECT o."Id", o."Status", COALESCE(SUM(l."UnitPrice_Amount" * l."Quantity"), 0) AS "Total"
+            FROM sales.orders o
+            LEFT JOIN sales.order_lines l ON l."OrderId" = o."Id"
+            WHERE o."CustomerId" = @customerId
+            GROUP BY o."Id", o."Status"
+            """;
+
+        var rows = await connection.QueryAsync<OrderSummary>(
+            new CommandDefinition(sql, new { customerId }, cancellationToken: ct));
+
+        return rows.AsList();
+    }
+}
+```
+
+這裡用 Dapper 寫 SQL，欄位名稱是 EF Core 預設的命名方式，實際名稱以你的 Migration 為準，想留在 EF Core 也可以用 `AsNoTracking()` 加 `Select` 投影，重點是**讀取不需要經過 Aggregate**
+
+**寫入端與讀取端的分工**
+
+- **寫入端**：載入 Aggregate、呼叫業務方法、存檔，經過所有不變條件的檢查
+- **讀取端**：直接查、直接投影成畫面需要的形狀，可以 JOIN、可以用 View、可以走唯讀副本
+- **介面分開**：`IOrderRepository` 與 `IOrderQueries` 是兩個介面，報表需求再多，也不會讓 Repository 長出一堆 `FindByXxx`
+
+## How：用測試守住邊界
+
+### 架構測試：Domain 不准認識 EF Core
+
+```cs
+[TestFixture]
+public class ArchitectureTests
+{
+    [Test]
+    public void Domain_ShouldNotDependOnEntityFrameworkCore()
+    {
+        var result = Types.InAssembly(typeof(Order).Assembly)
+            .ShouldNot()
+            .HaveDependencyOn("Microsoft.EntityFrameworkCore")
+            .GetResult();
+
+        Assert.That(result.IsSuccessful, Is.True);
+    }
+}
+```
+
+哪天有人在 Domain 專案裝了 EF Core 套件，在 `Order` 上加了 `[Owned]`、`[Index]` 這類 EF Core 的 Attribute，CI 直接失敗
+
+### 整合測試：真的存進去再讀出來
+
+對應設定寫錯，單元測試抓不到，要用真的資料庫跑一次，用 Testcontainers 開一個 PostgreSQL 容器：
+
+```cs
+[TestFixture]
+public class EfOrderRepositoryTests
+{
+    private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder()
+        .WithImage("postgres:17-alpine")
+        .Build();
+
+    [OneTimeSetUp]
+    public async Task StartDatabase()
+    {
+        await _postgres.StartAsync();
+        await using var db = CreateDbContext();
+        await db.Database.EnsureCreatedAsync();
+    }
+
+    [OneTimeTearDown]
+    public Task StopDatabase() => _postgres.DisposeAsync().AsTask();
+
+    [Test]
+    public async Task GetAsync_AfterSave_ShouldRestoreLinesAndTotal()
+    {
+        // Arrange
+        var order = Order.Create(CustomerId.New());
+        order.AddLine("A001", 2, new Money(100m, "TWD"));
+        order.AddLine("B002", 1, new Money(100m, "TWD"));
+
+        await using (var db = CreateDbContext())
+        {
+            await new EfOrderRepository(db).AddAsync(order, CancellationToken.None);
+            await db.SaveChangesAsync();
+        }
+
+        // Act
+        await using var readDb = CreateDbContext();
+        var loaded = await new EfOrderRepository(readDb).GetAsync(order.Id, CancellationToken.None);
+
+        // Assert
+        Assert.That(loaded, Is.Not.Null);
+        Assert.That(loaded!.Lines, Has.Count.EqualTo(2));
+        Assert.That(loaded.Total, Is.EqualTo(new Money(300m, "TWD")));
+        Assert.That(loaded.Status, Is.EqualTo(OrderStatus.Draft));
+    }
+
+    private SalesDbContext CreateDbContext() =>
+        new(new DbContextOptionsBuilder<SalesDbContext>()
+            .UseNpgsql(_postgres.GetConnectionString())
+            .Options);
+}
+```
+
+用兩個不同的 DbContext 存和讀，才能確定資料真的進了資料庫，而不是從 EF Core 的追蹤快取拿出來的
+
+## 系列總結
+
+六篇走下來，同一個訂單系統從一個塞滿欄位的 `Order` 類別，變成邊界清楚、規則有家的領域模型：
+
+1. [DDD 入門：從戰略到戰術的全貌](/posts/ddd-strategic-tactical/)：DDD 分成戰略和戰術，戰略比較重要
+2. [統一語言與 Bounded Context](/posts/ddd-bounded-context/)：詞彙改變的地方就是邊界，先做模組化單體
+3. [Entity 與 Value Object](/posts/ddd-entity-value-object/)：用型別取代基本型別，讓編譯器幫忙抓錯
+4. [Aggregate 設計](/posts/ddd-aggregate-design/)：Aggregate 是一致性邊界，要小、只用 ID 參照
+5. [Domain Event 與 Transactional Outbox](/posts/ddd-domain-event-outbox/)：事件與資料同一個交易寫入，消費端要冪等
+6. Repository 與 EF Core（本篇）：Repository 以 Aggregate 為單位，查詢端直接繞過
+
+如果只能帶走一句話，Henry 會選這句：**先把邊界切對，再把規則關進模型裡**，CRUD 就讓它是 CRUD，把力氣留給真正有複雜規則的核心領域
