@@ -1,0 +1,107 @@
+---
+import Base from '../../layouts/Base.astro';
+import Icon from '../../components/Icon.astro';
+import { LANGS, SITE, type Lang } from '../../site';
+import { langPaths } from '../../lib/posts';
+
+export const getStaticPaths = langPaths;
+const { lang } = Astro.props as { lang: Lang };
+
+// Draft copy: edit to taste. Keep the FAQ answers factual, they are what AI search engines quote.
+const c = {
+  zh: {
+    title: '關於我',
+    desc: '後端工程師 Henry 的部落格，這裡說明我寫什麼、寫給誰，以及文章怎麼使用',
+    intro: '我是 Henry，主要寫 C# / .NET 後端，也負責伺服器與 Kubernetes 維運，Henry\'s Adventure 是我把工作中整理的筆記，改寫成別人也讀得懂的文章',
+    topicsTitle: '我寫這些主題',
+    topics: [
+      { icon: 'code', name: 'Code Smells 與重構', text: '用 5W1H 拆解 23 種壞味道，附 C# 重構範例' },
+      { icon: 'layers', name: '設計模式', text: '工廠、建造者、轉接器等模式：什麼時候用、什麼時候別用' },
+      { icon: 'gauge', name: '壓測與容量規劃', text: 'k6、Locust、RTO / RPO 與災難復原的實務做法' },
+      { icon: 'server', name: 'Kubernetes 與維運', text: 'RKE2 叢集、部署流程與伺服器管理的紀錄' },
+    ],
+    faqTitle: '常見問題',
+    faq: [
+      { q: 'Henry\'s Adventure 適合誰讀？', a: '想讓程式碼更好讀、更好改的後端工程師，初學者可以建立觀念，資深工程師可以拿來當 Code Review 的共同語言' },
+      { q: '範例程式碼用什麼語言？', a: '重構與設計模式的範例以 C#（.NET）為主，觀念可以套用到 Java、TypeScript 等物件導向語言' },
+      { q: '可以轉載文章嗎？', a: '歡迎附上原文連結並註明作者後引用部分內容；全文轉載請先聯絡我' },
+    ],
+  },
+  en: {
+    title: 'About',
+    desc: 'Henry, backend engineer and author of Henry\'s Adventure: what I write about, who it is for, and how to use it.',
+    intro: 'I am Henry. I mostly write C# / .NET backends and also look after servers and Kubernetes. Henry\'s Adventure is where I turn my working notes into posts other people can follow.',
+    topicsTitle: 'What I write about',
+    topics: [
+      { icon: 'code', name: 'Code smells & refactoring', text: '23 smells broken down with 5W1H, with C# refactoring examples.' },
+      { icon: 'layers', name: 'Design patterns', text: 'Factory, Builder, Adapter and friends: when to use them and when not to.' },
+      { icon: 'gauge', name: 'Load testing & capacity', text: 'k6, Locust, RTO / RPO and disaster recovery in practice.' },
+      { icon: 'server', name: 'Kubernetes & operations', text: 'Notes from running RKE2 clusters, deployments and servers.' },
+    ],
+    faqTitle: 'FAQ',
+    faq: [
+      { q: 'Who is Henry\'s Adventure for?', a: 'Backend developers who want code that is easier to read and change. Juniors can build the right instincts; seniors can use it as a shared vocabulary in code review.' },
+      { q: 'Which language are the examples in?', a: 'Refactoring and design pattern examples are in C# (.NET); the ideas carry over to Java, TypeScript and other object-oriented languages.' },
+      { q: 'Can I republish a post?', a: 'Quoting part of a post with a link and credit is welcome. Please ask before republishing a full post.' },
+    ],
+  },
+}[lang];
+
+const url = new URL(`${LANGS[lang].prefix}/about/`, SITE.url).href;
+const jsonLd = [
+  { '@context': 'https://schema.org', '@type': 'ProfilePage', url, mainEntity: { '@type': 'Person', name: SITE.author[lang], url, jobTitle: lang === 'zh' ? '後端工程師' : 'Backend engineer', knowsAbout: ['C#', '.NET', 'Refactoring', 'Design Patterns', 'Kubernetes', 'Load testing'] } },
+  { '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: c.faq.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })) },
+];
+---
+<Base lang={lang} title={c.title} description={c.desc} alternates={{ zh: '/about/', en: '/en/about/' }} jsonLd={jsonLd} current="about">
+  <section class="sheet intro">
+    <h1 class="enter enter-2">{c.title}</h1>
+    <p class="lead enter enter-3">{c.intro}</p>
+  </section>
+
+  <section class="sheet" aria-labelledby="topics">
+    <h2 id="topics" class="h-section">{c.topicsTitle}</h2>
+    <ul class="topics">
+      {c.topics.map((tp) => (
+        <li class="bezel" data-reveal>
+          <div class="core topic">
+            <span class="topic-icon"><Icon name={tp.icon as any} /></span>
+            <div><h3>{tp.name}</h3><p>{tp.text}</p></div>
+          </div>
+        </li>
+      ))}
+    </ul>
+  </section>
+
+  <section class="sheet" aria-labelledby="faq">
+    <h2 id="faq" class="h-section">{c.faqTitle}</h2>
+    <div class="faq">
+      {c.faq.map((f, i) => (
+        <details open={i === 0} data-reveal>
+          <summary><h3>{f.q}</h3><span class="chev" aria-hidden="true">+</span></summary>
+          <p>{f.a}</p>
+        </details>
+      ))}
+    </div>
+  </section>
+</Base>
+
+<style>
+  h1 { margin: 14px 0 0; font: 900 clamp(2rem, 4vw + 0.6rem, 3rem)/1.3 var(--serif); }
+  .lead { margin: 20px 0 0; font-size: 18px; color: var(--muted); max-width: 36em; }
+  .topics { list-style: none; margin: 22px 0 0; padding: 0; display: grid; gap: 14px; }
+  .topic { display: flex; align-items: flex-start; gap: 18px; padding: 20px 22px; height: 100%; }
+  .topic-icon { width: 44px; height: 44px; flex: none; border-radius: 12px; display: grid; place-items: center; background: rgba(47, 107, 79, 0.1); color: var(--tech); }
+  .topic-icon :global(svg) { width: 22px; height: 22px; }
+  .topic h3 { margin: 0; font: 700 1.1rem/1.5 var(--serif); }
+  .topic p { margin: 4px 0 0; color: var(--muted); font-size: 15.5px; line-height: 1.75; }
+  .faq { margin-top: 16px; }
+  details { border-bottom: 1px solid var(--line); }
+  summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 0; cursor: pointer; list-style: none; min-height: 44px; }
+  summary::-webkit-details-marker { display: none; }
+  summary h3 { margin: 0; font: 700 1.1rem/1.5 var(--serif); }
+  .chev { font: 400 22px/1 var(--mono); color: var(--accent); transition: transform 0.5s var(--ease); }
+  details[open] .chev { transform: rotate(45deg); }
+  details p { margin: 0 0 20px; color: var(--muted); }
+  @media (max-width: 767px) { .lead { font-size: 16.5px; } }
+</style>

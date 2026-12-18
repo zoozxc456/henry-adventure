@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+
+# AI crawlers are welcome (GEO): GPTBot, ClaudeBot, PerplexityBot, Google-Extended are not blocked.
+
+Sitemap: https://blog.henry-chiang.com/sitemap-index.xml

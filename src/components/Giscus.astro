@@ -1,0 +1,33 @@
+---
+import { SITE, t, type Lang } from '../site';
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const g = SITE.giscus;
+---
+{g.repoId && (
+  <section class="sheet comments" aria-labelledby="comments-title">
+    <h2 id="comments-title" class="h-section">{t[lang].comments}</h2>
+    <script
+      is:inline
+      src="https://giscus.app/client.js"
+      data-repo={g.repo}
+      data-repo-id={g.repoId}
+      data-category={g.category}
+      data-category-id={g.categoryId}
+      data-mapping="pathname"
+      data-strict="1"
+      data-reactions-enabled="1"
+      data-emit-metadata="0"
+      data-input-position="top"
+      data-theme="light"
+      data-lang={lang === 'zh' ? 'zh-TW' : 'en'}
+      data-loading="lazy"
+      crossorigin="anonymous"
+      async
+    ></script>
+  </section>
+)}
+
+<style>
+  .comments { display: grid; gap: 20px; }
+</style>

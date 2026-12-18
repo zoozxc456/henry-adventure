@@ -1,0 +1,236 @@
+---
+import { render } from 'astro:content';
+import Base from '../../../layouts/Base.astro';
+import Icon from '../../../components/Icon.astro';
+import SeriesCard from '../../../components/SeriesCard.astro';
+import Giscus from '../../../components/Giscus.astro';
+import { LANGS, SERIES, SITE, t, type Lang } from '../../../site';
+import { formatDate, getPosts, postUrl, readingMinutes, seriesParts, slugOf, tagUrl, type Post } from '../../../lib/posts';
+
+export async function getStaticPaths() {
+  const out = [];
+  for (const lang of ['zh', 'en'] as Lang[]) {
+    const posts = await getPosts(lang);
+    const other = await getPosts(lang === 'zh' ? 'en' : 'zh');
+    for (const post of posts) {
+      const slug = slugOf(post);
+      out.push({
+        params: { lang: lang === 'zh' ? undefined : lang, slug },
+        props: { lang, post, posts, hasTranslation: other.some((o) => slugOf(o) === slug) },
+      });
+    }
+  }
+  return out;
+}
+
+const { lang, post, posts, hasTranslation } = Astro.props as { lang: Lang; post: Post; posts: Post[]; hasTranslation: boolean };
+const s = t[lang];
+const slug = slugOf(post);
+const { Content, headings } = await render(post);
+const toc = headings.filter((h) => h.depth === 2);
+const d = post.data;
+const series = d.series ? SERIES[d.series] : undefined;
+const parts = d.series ? seriesParts(posts, d.series) : [];
+const idx = parts.findIndex((p) => slugOf(p) === slug);
+const prev = idx > 0 ? parts[idx - 1] : undefined;
+const next = idx >= 0 && idx < parts.length - 1 ? parts[idx + 1] : undefined;
+
+const other: Lang = lang === 'zh' ? 'en' : 'zh';
+const alternates: Partial<Record<Lang, string>> = { [lang]: postUrl(lang, slug) };
+if (hasTranslation) alternates[other] = postUrl(other, slug);
+
+const url = new URL(postUrl(lang, slug), SITE.url).href;
+const home = new URL(`${LANGS[lang].prefix}/`, SITE.url).href;
+const jsonLd = [
+  {
+    '@context': 'https://schema.org',
+    '@type': 'BlogPosting',
+    headline: d.title,
+    description: d.description,
+    datePublished: d.pubDate.toISOString(),
+    dateModified: (d.updatedDate ?? d.pubDate).toISOString(),
+    inLanguage: LANGS[lang].html,
+    keywords: d.tags.join(', '),
+    mainEntityOfPage: url,
+    url,
+    image: new URL('/og-default.png', SITE.url).href,
+    author: { '@type': 'Person', name: SITE.author[lang], url: new URL(`${LANGS[lang].prefix}/about/`, SITE.url).href },
+    publisher: { '@type': 'Person', name: SITE.author[lang] },
+    ...(series && { isPartOf: { '@type': 'CreativeWorkSeries', name: series.title[lang] } }),
+  },
+  {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: s.home, item: home },
+      { '@type': 'ListItem', position: 2, name: d.title, item: url },
+    ],
+  },
+];
+---
+<Base lang={lang} title={d.title} description={d.description} type="article" alternates={alternates} jsonLd={jsonLd}>
+  <div class="read-progress" aria-hidden="true"></div>
+
+  <article class="sheet post" data-pagefind-body data-copy={s.copy} data-copied={s.copied}>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href={`${LANGS[lang].prefix}/`}>{s.home}</a>
+      <span aria-hidden="true">/</span>
+      {series ? <span>{series.title[lang]}</span> : <span>{s.posts}</span>}
+    </nav>
+
+    <header class="post-head">
+      {series && (
+        <p class="series-mark enter"><Icon name="book" />{s.part(d.seriesOrder ?? 1, series.total)}</p>
+      )}
+      <h1 class="enter enter-2">{d.title}</h1>
+      <p class="post-desc enter enter-3">{d.description}</p>
+      <div class="enter enter-4">
+        <p class="meta">
+          <time datetime={d.pubDate.toISOString()}><Icon name="calendar" />{formatDate(d.pubDate, lang)}</time>
+          <span><Icon name="clock" />{s.readMin(readingMinutes(post))}</span>
+          {hasTranslation && (
+            <a class="translation" href={postUrl(other, slug)} hreflang={LANGS[other].html} lang={LANGS[other].html}>
+              <Icon name="globe" />{lang === 'zh' ? 'Read in English' : '閱讀中文版'}
+            </a>
+          )}
+        </p>
+        <ul class="post-tags" aria-label={s.tags} data-pagefind-ignore>
+          {d.tags.map((tag) => <li><a class="tag" href={tagUrl(lang, tag)}>#{tag}</a></li>)}
+        </ul>
+      </div>
+    </header>
+
+    <div class="prose">
+      <Content />
+    </div>
+
+    {toc.length > 2 && (
+      <aside class="toc" aria-label={s.toc} data-pagefind-ignore>
+        <div class="toc-inner">
+          <p class="toc-title">{s.toc}</p>
+          <ol>{toc.map((h) => <li><a href={`#${h.slug}`}>{h.text}</a></li>)}</ol>
+        </div>
+      </aside>
+    )}
+  </article>
+
+  {series && <SeriesCard lang={lang} series={d.series!} parts={parts} currentSlug={slug} headingLevel="h2" />}
+
+  {(prev || next) && (
+    <nav class="pager" aria-label={s.series}>
+      {prev ? (
+        <a class="bezel pager-link" href={postUrl(lang, slugOf(prev))} rel="prev" data-reveal>
+          <span class="core pager-core"><span class="pager-dir"><Icon name="arrow-left" />{s.prev}</span><span class="pager-title">{prev.data.title}</span></span>
+        </a>
+      ) : <span />}
+      {next && (
+        <a class="bezel pager-link next" href={postUrl(lang, slugOf(next))} rel="next" data-reveal>
+          <span class="core pager-core"><span class="pager-dir">{s.next}<Icon name="arrow-right" /></span><span class="pager-title">{next.data.title}</span></span>
+        </a>
+      )}
+    </nav>
+  )}
+
+  <Giscus lang={lang} />
+  <p class="sr-only" aria-live="polite" id="copy-status"></p>
+</Base>
+
+<script>
+  const article = document.querySelector<HTMLElement>('.post')!;
+  const status = document.querySelector('#copy-status')!;
+  const icon = (d: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const copyIcon = icon('<rect x="8" y="8" width="11" height="11" rx="2"/><path d="M5 15V6a1 1 0 0 1 1-1h9"/>');
+  const checkIcon = icon('<path d="m5 12.5 4.5 4.5L19 7.5"/>');
+  article.querySelectorAll('.prose pre').forEach((pre) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'code-wrap';
+    const lang = (pre as HTMLElement).dataset.language ?? '';
+    wrap.dataset.lang = ({ cs: 'C#', ts: 'TypeScript', js: 'JavaScript', sh: 'Shell', bash: 'Shell', yaml: 'YAML', json: 'JSON', sql: 'SQL' } as Record<string, string>)[lang] ?? lang.toUpperCase();
+    pre.before(wrap);
+    wrap.append(pre);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'copy-btn';
+    btn.setAttribute('aria-label', article.dataset.copy!);
+    btn.innerHTML = copyIcon;
+    btn.addEventListener('click', async () => {
+      await navigator.clipboard.writeText((pre as HTMLElement).innerText);
+      btn.innerHTML = checkIcon;
+      status.textContent = article.dataset.copied!;
+      setTimeout(() => { btn.innerHTML = copyIcon; status.textContent = ''; }, 1800);
+    });
+    wrap.append(btn);
+  });
+
+  // scroll spy for the table of contents
+  const links = [...document.querySelectorAll<HTMLAnchorElement>('.toc a')];
+  const marks = links.map((a) => {
+    const id = decodeURIComponent(a.hash.slice(1));
+    const h = document.getElementById(id);
+    return { a, el: h?.closest('.stop') ?? h };
+  }).filter((m): m is { a: HTMLAnchorElement; el: Element } => !!m.el);
+  // IntersectionObserver only triggers the update; the current section is the last one whose top passed 30% of the viewport
+  const update = () => {
+    let cur = marks[0];
+    marks.forEach((m) => { if (m.el.getBoundingClientRect().top <= innerHeight * 0.3) cur = m; });
+    marks.forEach((m) => m.a.toggleAttribute('aria-current', m === cur));
+  };
+  const spy = new IntersectionObserver(update, { rootMargin: '-30% 0px -69% 0px' });
+  marks.forEach((m) => spy.observe(m.el));
+  update();
+</script>
+
+<style>
+  .toc { display: none; }
+  @media (min-width: 1260px) {
+    .post { position: relative; }
+    .toc { display: block; position: absolute; left: calc(100% + 28px); top: 0; bottom: 0; width: 200px; }
+    .toc-inner { position: sticky; top: 110px; }
+    .toc-title { margin: 0 0 12px; font: 700 14px/1.4 var(--serif); color: var(--ink); }
+    .toc ol { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 1px dashed rgba(23, 38, 31, 0.3); display: grid; gap: 2px; }
+    .toc a { display: block; position: relative; padding: 4px 0; font: 400 13.5px/1.5 var(--sans); color: var(--muted); text-decoration: none; transition: color 0.4s var(--ease), transform 0.4s var(--ease); }
+    .toc a:hover { color: var(--ink); }
+    .toc a[aria-current] { color: var(--accent); font-weight: 500; transform: translateX(4px); }
+    .toc a[aria-current]::before { content: ''; position: absolute; left: -19px; top: 50%; width: 9px; height: 9px; margin-top: -4.5px; border-radius: 50%; background: var(--compass); box-shadow: 0 0 0 2px var(--card); }
+  }
+
+  .read-progress { display: none; }
+  @supports (animation-timeline: scroll()) {
+    .read-progress {
+      display: block; position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 35;
+      background: var(--accent); transform-origin: 0 50%; transform: scaleX(0);
+      animation: read auto linear both; animation-timeline: scroll(root);
+    }
+    @keyframes read { to { transform: scaleX(1); } }
+  }
+  .crumbs { display: flex; gap: 8px; font: 400 14px/1.6 var(--sans); color: var(--muted); }
+  .post { background: var(--card); border-radius: 24px; padding: 48px 56px 56px; box-shadow: inset 0 0 0 1px var(--line), 0 34px 60px -46px rgba(23, 38, 31, 0.5); }
+  .crumbs a { color: inherit; }
+  .crumbs a:hover { color: var(--accent); }
+  .post-head { margin: 32px 0 40px; padding-bottom: 32px; border-bottom: 1px dashed rgba(23, 38, 31, 0.16); }
+  .series-mark { display: inline-flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; color: var(--accent); font-weight: 500; }
+  .series-mark :global(svg) { width: 17px; height: 17px; }
+  h1 { margin: 14px 0 0; font: 900 clamp(1.9rem, 3.4vw + 0.8rem, 2.8rem)/1.35 var(--serif); }
+  .post-desc { margin: 16px 0 22px; font-size: 18px; color: var(--muted); line-height: 1.85; }
+  .translation { display: inline-flex; align-items: center; gap: 6px; color: var(--tech); text-underline-offset: 4px; min-height: 32px; }
+  .post-tags { display: flex; flex-wrap: wrap; gap: 0 14px; list-style: none; margin: 6px 0 0; padding: 0; }
+
+  .pager { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .pager-link { text-decoration: none; display: block; }
+  .pager-core { display: flex; flex-direction: column; gap: 6px; padding: 20px 24px; height: 100%; }
+  .pager-link.next .pager-core { align-items: flex-end; text-align: right; }
+  .pager-dir { display: inline-flex; align-items: center; gap: 8px; font: 500 14px/1 var(--sans); color: var(--muted); }
+  .pager-dir :global(svg) { width: 16px; height: 16px; transition: transform 0.5s var(--ease); }
+  .pager-title { font: 700 1.1rem/1.5 var(--serif); }
+  .pager-link:hover .pager-core { transform: translateY(-3px); }
+  .pager-link:hover .pager-dir :global(svg) { transform: translateX(3px); }
+  .pager-link:not(.next):hover .pager-dir :global(svg) { transform: translateX(-3px); }
+
+  @media (max-width: 767px) {
+    .post { padding: 30px 20px 36px; border-radius: 20px; margin-inline: -4px; }
+    .post-head { margin: 24px 0 32px; }
+    .post-desc { font-size: 16.5px; }
+    .pager { grid-template-columns: 1fr; }
+    .pager > span:empty { display: none; }
+  }
+</style>

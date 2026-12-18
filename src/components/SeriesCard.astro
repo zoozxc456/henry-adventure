@@ -1,0 +1,74 @@
+---
+import Icon from './Icon.astro';
+import { SERIES, t, type Lang } from '../site';
+import { postUrl, slugOf, type Post } from '../lib/posts';
+interface Props { lang: Lang; series: string; parts: Post[]; currentSlug?: string; headingLevel?: 'h2' | 'h3' }
+const { lang, series, parts, currentSlug, headingLevel = 'h2' } = Astro.props;
+const H = headingLevel;
+const info = SERIES[series];
+const s = t[lang];
+const ratio = parts.length / info.total;
+---
+<section class="bezel series" aria-labelledby={`series-${series}`} data-reveal>
+  <div class="core series-core">
+    <H class="series-title" id={`series-${series}`}>{info.title[lang]}</H>
+    {!currentSlug && <p class="series-blurb">{info.blurb[lang]}</p>}
+
+    <div class="progress">
+      <div class="track" role="progressbar" aria-valuemin="0" aria-valuemax={info.total} aria-valuenow={parts.length} aria-label={s.progress(parts.length, info.total)}>
+        <span class="fill" style={`--ratio:${ratio}`}></span>
+      </div>
+      <span class="progress-label">{s.progress(parts.length, info.total)}</span>
+    </div>
+
+    <ol class="steps">
+      {parts.map((p) => {
+        const slug = slugOf(p);
+        const here = slug === currentSlug;
+        return (
+          <li class:list={['step', { here }]}>
+            <span class="dot" aria-hidden="true">{String(p.data.seriesOrder).padStart(2, '0')}</span>
+            {here ? <span aria-current="page">{p.data.title}</span> : <a href={postUrl(lang, slug)}>{p.data.title}</a>}
+          </li>
+        );
+      })}
+      <li class="step upcoming" aria-hidden="true"><span class="dot">…</span><span>{info.total - parts.length} {lang === 'zh' ? '篇撰寫中' : 'more in progress'}</span></li>
+    </ol>
+
+    {!currentSlug && parts[0] && (
+      <a class="btn" href={postUrl(lang, slugOf(parts[0]))}>
+        {s.startSeries}<span class="btn-icon"><Icon name="arrow-right" /></span>
+      </a>
+    )}
+  </div>
+</section>
+
+<style>
+  .series-core { padding: 32px 32px 30px; }
+  .series-title { margin: 0; font: 700 1.6rem/1.4 var(--serif); }
+  .series-blurb { margin: 8px 0 0; color: var(--muted); }
+  .progress { display: flex; align-items: center; gap: 14px; margin-top: 22px; }
+  .track { flex: 1; height: 8px; border-radius: 8px; background: rgba(23, 38, 31, 0.08); overflow: hidden; }
+  .fill { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--compass)); transform-origin: 0 50%; transform: scaleX(var(--ratio)); }
+  :global(.js) .series:not(.is-in) .fill { transform: scaleX(0); }
+  .series .fill { transition: transform 1.4s var(--ease) 0.3s; }
+  .progress-label { font: 500 14px/1 var(--sans); color: var(--muted); white-space: nowrap; }
+
+  /* timeline */
+  .steps { list-style: none; margin: 24px 0 0; padding: 0; position: relative; }
+  .step { position: relative; display: flex; align-items: center; gap: 16px; padding: 7px 0; }
+  .step + .step::before { content: ''; position: absolute; left: 17px; top: -10px; height: 16px; width: 2px; background: var(--line); }
+  .dot { width: 36px; height: 36px; flex: none; border-radius: 11px; display: grid; place-items: center; font: 500 13px/1 var(--sans); background: var(--sheet); color: var(--tech); box-shadow: inset 0 0 0 1px var(--line); }
+  .step a { text-decoration: none; font-weight: 500; }
+  .step a:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 4px; }
+  .step.here .dot { background: var(--accent); color: var(--card); box-shadow: none; }
+  .step.here span[aria-current] { font-weight: 700; }
+  .step.upcoming { color: var(--muted); font-size: 15px; }
+  .step.upcoming .dot { background: transparent; box-shadow: inset 0 0 0 1px var(--line); color: var(--faint); border: 1px dashed rgba(23, 38, 31, 0.18); }
+  .btn { margin-top: 26px; }
+  @media (max-width: 767px) {
+    .series-core { padding: 26px 20px; }
+    .series-title { font-size: 1.35rem; }
+    .progress { flex-direction: column; align-items: stretch; gap: 8px; }
+  }
+</style>

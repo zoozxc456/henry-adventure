@@ -1,0 +1,31 @@
+---
+import { EXPLORER_SVG } from '../lib/explorer.js';
+interface Props { class?: string }
+const { class: cls } = Astro.props;
+---
+<svg class:list={['explorer', cls]} viewBox="0 0 240 240" aria-hidden="true" focusable="false" set:html={EXPLORER_SVG} />
+
+<style is:global>
+  .explorer { display: block; width: 100%; height: auto; overflow: visible; }
+  .explorer .ex-hat { transform-box: view-box; transform-origin: 124px 101px; animation: ex-tip 7s var(--ease) 1.6s infinite; }
+  .explorer .ex-eyes { transform-box: view-box; transform-origin: 124px 133px; animation: ex-blink 4.6s steps(1) 0.8s infinite; }
+  .explorer .ex-needle { animation: ex-swing 6s var(--ease) 0.4s infinite; }
+  .explorer .ex-trail path:first-child { animation: ex-march 2.4s linear infinite; }
+  /* tip the hat: hello! */
+  @keyframes ex-tip {
+    0%, 70%, 100% { transform: none; }
+    78% { transform: translateY(-7px) rotate(-8deg); }
+    86% { transform: translateY(-4px) rotate(-5deg); }
+    94% { transform: rotate(1.5deg); }
+  }
+  @keyframes ex-blink { 0%, 94%, 100% { transform: none; } 96% { transform: scaleY(0.1); } }
+  /* needle settles toward north */
+  @keyframes ex-swing {
+    0% { transform: rotate(-38deg); } 22% { transform: rotate(24deg); } 40% { transform: rotate(-12deg); }
+    58% { transform: rotate(5deg); } 72%, 100% { transform: rotate(0deg); }
+  }
+  @keyframes ex-march { to { stroke-dashoffset: -20; } }
+  @media (prefers-reduced-motion: reduce) {
+    .explorer .ex-hat, .explorer .ex-eyes, .explorer .ex-needle, .explorer .ex-trail path { animation: none !important; }
+  }
+</style>

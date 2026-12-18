@@ -1,0 +1,49 @@
+---
+import Icon from './Icon.astro';
+import { SERIES, t, type Lang } from '../site';
+import { formatDate, postUrl, readingMinutes, slugOf, tagUrl, type Post } from '../lib/posts';
+interface Props { post: Post; lang: Lang; headingLevel?: 'h2' | 'h3' }
+const { post, lang, headingLevel = 'h3' } = Astro.props;
+const H = headingLevel;
+const s = t[lang];
+const series = post.data.series ? SERIES[post.data.series] : undefined;
+const href = postUrl(lang, slugOf(post));
+---
+<article class="entry" data-reveal>
+  <span class="wp" aria-hidden="true"></span>
+  <div class="entry-body">
+    <p class="meta">
+      <time datetime={post.data.pubDate.toISOString()}><Icon name="calendar" />{formatDate(post.data.pubDate, lang)}</time>
+      <span><Icon name="clock" />{s.readMin(readingMinutes(post))}</span>
+      {series && <span class="series-chip"><Icon name="book" />{series.title[lang]}，{s.part(post.data.seriesOrder ?? 1, series.total)}</span>}
+    </p>
+    <H class="entry-title"><a href={href}>{post.data.title}</a></H>
+    <p class="entry-desc">{post.data.description}</p>
+    <ul class="entry-tags" aria-label={s.tags}>
+      {post.data.tags.map((tag) => <li><a class="tag" href={tagUrl(lang, tag)}>#{tag}</a></li>)}
+    </ul>
+  </div>
+</article>
+
+<style>
+  .entry { position: relative; display: grid; grid-template-columns: 18px minmax(0, 1fr); column-gap: 26px; padding: 0 0 38px; }
+  .entry:last-child { padding-bottom: 6px; }
+  /* waypoint: a map pin that lights up on hover */
+  .wp { width: 18px; height: 18px; margin-top: 6px; border-radius: 50%; background: var(--bg); border: 2px solid var(--ink); position: relative; z-index: 1; transition: background 0.5s var(--ease), transform 0.5s var(--ease); }
+  .entry:hover .wp, .entry:focus-within .wp { background: var(--compass); transform: scale(1.18); }
+  .entry-title { margin: 6px 0 0; font: 700 1.5rem/1.45 var(--serif); }
+  .entry-title a { text-decoration: none; background: linear-gradient(var(--marker), var(--marker)) 0 92% / 0 0.42em no-repeat; transition: background-size 0.6s var(--ease); }
+  .entry:hover .entry-title a, .entry-title a:focus-visible { background-size: 100% 0.42em; }
+  /* whole entry clickable; tags stay above the overlay */
+  .entry-title a::after { content: ''; position: absolute; inset: -6px -10px 0 0; }
+  .entry-title a:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+  .entry-desc { margin: 8px 0 0; color: var(--muted); font-size: 16px; line-height: 1.8; max-width: 38em; }
+  .entry-tags { position: relative; display: flex; flex-wrap: wrap; gap: 0 14px; list-style: none; margin: 6px 0 0; padding: 0; }
+  .series-chip { color: var(--accent); }
+  @media (max-width: 767px) { .series-chip { flex-basis: 100%; } }
+  .entry .meta :global(svg) { width: 15px; height: 15px; }
+  @media (max-width: 767px) {
+    .entry { column-gap: 18px; padding-bottom: 32px; }
+    .entry-title { font-size: 1.3rem; }
+  }
+</style>

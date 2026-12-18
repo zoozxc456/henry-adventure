@@ -1,0 +1,88 @@
+---
+import '../styles/global.css';
+import Nav from '../components/Nav.astro';
+import { LANGS, SITE, t, type Lang } from '../site';
+
+interface Props {
+  lang: Lang;
+  title?: string;
+  description: string;
+  type?: 'website' | 'article';
+  /** Same page in each language; omit a language that has no version. */
+  alternates?: Partial<Record<Lang, string>>;
+  jsonLd?: object[];
+  current?: 'posts' | 'about' | 'search';
+  noindex?: boolean;
+}
+const { lang, title, description, type = 'website', alternates = {}, jsonLd = [], current, noindex } = Astro.props;
+const fullTitle = title ? `${title} | ${SITE.name}` : `${SITE.name}｜${t[lang].tagline}`;
+const abs = (path: string) => new URL(path, SITE.url).href;
+const canonical = abs(Astro.url.pathname);
+const ogImage = abs('/og-default.png');
+const other: Lang = lang === 'zh' ? 'en' : 'zh';
+const switchHref = alternates[other] ?? `${LANGS[other].prefix}/`;
+---
+<!doctype html>
+<html lang={LANGS[lang].html}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{fullTitle}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical} />
+    {noindex && <meta name="robots" content="noindex" />}
+    {(Object.keys(alternates) as Lang[]).map((l) => <link rel="alternate" hreflang={LANGS[l].html} href={abs(alternates[l]!)} />)}
+    {alternates.zh && <link rel="alternate" hreflang="x-default" href={abs(alternates.zh)} />}
+    <link rel="alternate" type="application/rss+xml" title={`${SITE.name} (${LANGS[lang].label})`} href={`${LANGS[lang].prefix}/rss.xml`} />
+    <link rel="sitemap" href="/sitemap-index.xml" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+
+    <meta property="og:type" content={type} />
+    <meta property="og:site_name" content={SITE.name} />
+    <meta property="og:title" content={title ?? SITE.name} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:locale" content={lang === 'zh' ? 'zh_TW' : 'en_US'} />
+    <meta property="og:image" content={ogImage} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={title ?? SITE.name} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={ogImage} />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=LXGW+WenKai+TC:wght@400;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" />
+
+    <script is:inline>document.documentElement.classList.add('js');</script>
+    {jsonLd.map((d) => <script type="application/ld+json" set:html={JSON.stringify(d)} />)}
+    <slot name="head" />
+  </head>
+  <body>
+    <a class="skip" href="#main">{t[lang].skip}</a>
+    <Nav lang={lang} switchHref={switchHref} current={current} />
+    <main id="main" class="wrap">
+      <slot />
+    </main>
+    <footer class="wrap site-footer">
+      <p>© {new Date().getFullYear()} {SITE.author[lang]} · {t[lang].footer}</p>
+    </footer>
+
+    <script>
+      const io = new IntersectionObserver(
+        (entries) => entries.forEach((e) => {
+          if (e.isIntersecting) { e.target.classList.add('is-in'); io.unobserve(e.target); }
+        }),
+        { rootMargin: '0px 0px -8% 0px' },
+      );
+      document.querySelectorAll('[data-reveal]').forEach((el) => io.observe(el));
+    </script>
+  </body>
+</html>
+
+<style>
+  main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; margin-top: 28px; }
+  .site-footer { padding-block: 48px 56px; text-align: center; font: 400 14px/1.7 var(--sans); color: var(--muted); }
+  .site-footer p { margin: 0; }
+</style>

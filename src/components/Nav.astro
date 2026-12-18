@@ -1,0 +1,137 @@
+---
+import Icon from './Icon.astro';
+import HatMark from './HatMark.astro';
+import Explorer from './Explorer.astro';
+import { LANGS, SITE, t, type Lang } from '../site';
+interface Props { lang: Lang; switchHref: string; current?: 'posts' | 'about' | 'search' }
+const { lang, switchHref, current } = Astro.props;
+const s = t[lang];
+const p = LANGS[lang].prefix;
+const other: Lang = lang === 'zh' ? 'en' : 'zh';
+const links = [
+  { key: 'posts', href: `${p}/`, label: s.posts },
+  { key: 'about', href: `${p}/about/`, label: s.about },
+  { key: 'search', href: `${p}/search/`, label: s.search },
+];
+---
+<header class="nav-wrap wrap">
+  <nav class="bezel nav" aria-label={s.navLabel}>
+    <div class="core nav-core">
+      <a class="brand" href={`${p}/`}>
+        <HatMark />
+        <span>{SITE.name}</span>
+      </a>
+      <ul class="nav-links">
+        {links.map((l) => (
+          <li><a href={l.href} aria-current={current === l.key ? 'page' : undefined}>{l.label}</a></li>
+        ))}
+        <li><a class="icon-link" href={`${p}/rss.xml`} aria-label="RSS"><Icon name="rss" /></a></li>
+        <li>
+          <a class="lang-link" href={switchHref} hreflang={LANGS[other].html} lang={LANGS[other].html}>
+            <Icon name="globe" />{LANGS[other].label}
+          </a>
+        </li>
+      </ul>
+      <button class="menu-btn" type="button" aria-label={s.menu} aria-haspopup="dialog" aria-controls="site-menu">
+        <Icon name="menu" />
+      </button>
+    </div>
+  </nav>
+
+  <dialog id="site-menu" class="menu" aria-label={s.navLabel}>
+    <div class="menu-top">
+      <span class="brand"><HatMark />{SITE.name}</span>
+      <button class="menu-close" type="button" aria-label={s.close}><Icon name="close" /></button>
+    </div>
+    <ul class="menu-links">
+      {links.map((l, i) => (
+        <li style={`--i:${i}`} aria-current={current === l.key ? 'page' : undefined}>
+          <a href={l.href} aria-current={current === l.key ? 'page' : undefined}>
+            <span class="menu-title">{l.label}</span>
+            <span class="menu-hint">{s.menuHints[i]}</span>
+          </a>
+        </li>
+      ))}
+    </ul>
+    <div class="menu-more" style="--i:3">
+      <a href={`${p}/rss.xml`}><Icon name="rss" />RSS</a>
+      <a href={switchHref} hreflang={LANGS[other].html} lang={LANGS[other].html}><Icon name="globe" />{LANGS[other].label}</a>
+    </div>
+    <Explorer class="menu-explorer" />
+  </dialog>
+</header>
+
+<script>
+  const dialog = document.querySelector<HTMLDialogElement>('#site-menu')!;
+  document.querySelector('.menu-btn')!.addEventListener('click', () => dialog.showModal());
+  dialog.querySelector('.menu-close')!.addEventListener('click', () => dialog.close());
+</script>
+
+<style>
+  .nav-wrap { position: sticky; top: 14px; z-index: 30; margin-top: 14px; }
+  .nav { border-radius: 20px; }
+  .nav-core {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 6px 6px 6px 18px; border-radius: 14px;
+    background: rgba(246, 245, 234, 0.82); backdrop-filter: blur(14px) saturate(1.2); -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  }
+  .brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; font: 700 18px/1 var(--serif); letter-spacing: 0.01em; }
+  .nav-links { display: flex; align-items: center; gap: 2px; list-style: none; margin: 0; padding: 0; }
+  .nav-links a {
+    display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border-radius: 10px;
+    text-decoration: none; font-size: 15px; color: var(--muted); transition: background 0.4s var(--ease), color 0.4s var(--ease);
+  }
+  .nav-links a:hover { background: rgba(23, 38, 31, 0.05); color: var(--ink); }
+  .nav-links a[aria-current='page'] { color: var(--ink); background: rgba(23, 38, 31, 0.06); }
+  .nav-links .icon-link { width: 44px; justify-content: center; padding: 0; }
+  .nav-links :global(svg) { width: 18px; height: 18px; }
+  .lang-link { font-size: 14px !important; }
+  .menu-btn, .menu-close {
+    display: none; width: 44px; height: 44px; border: 0; border-radius: 10px; cursor: pointer;
+    place-items: center; background: rgba(23, 38, 31, 0.05); color: var(--ink);
+  }
+  .menu-btn:active, .menu-close:active { transform: scale(0.95); }
+
+  .menu {
+    width: 100%; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 20px; border: 0; overflow: hidden;
+    background-color: var(--bg); background-image: var(--contour); background-size: 760px 760px; color: var(--ink);
+  }
+  .menu::backdrop { background: var(--bg); }
+  .menu-top { display: flex; align-items: center; justify-content: space-between; padding: 6px 6px 6px 18px; }
+  .menu-close { display: grid; }
+
+  /* the menu is a route: each destination is a waypoint on the trail */
+  .menu-links { position: relative; list-style: none; margin: 44px 0 0; padding: 0 18px 0 0; }
+  .menu-links::before {
+    content: ''; position: absolute; left: 29px; top: 26px; bottom: 26px; border-left: 2px dashed rgba(23, 38, 31, 0.32);
+    transform-origin: 50% 0;
+  }
+  .menu[open] .menu-links::before { animation: draw-trail 1.1s var(--ease) 0.15s both; }
+  .menu-links li { position: relative; padding-left: 60px; }
+  .menu-links li::before {
+    content: ''; position: absolute; left: 19px; top: 26px; width: 22px; height: 22px; border-radius: 50%;
+    background: var(--bg); box-shadow: inset 0 0 0 2px var(--accent); transition: background 0.5s var(--ease), transform 0.5s var(--ease);
+  }
+  .menu-links li[aria-current='page']::before { background: radial-gradient(circle, var(--compass) 0 36%, var(--bg) 38%); }
+  .menu-links li:has(a:active)::before { transform: scale(1.15); }
+  .menu-links a { display: grid; gap: 2px; padding: 16px 0 18px; text-decoration: none; min-height: 44px; }
+  .menu-title { font: 700 2.1rem/1.3 var(--serif); }
+  .menu-hint { font-size: 15px; line-height: 1.5; color: var(--muted); }
+  .menu-links li[aria-current='page'] .menu-title { color: var(--accent); }
+
+  .menu-more { display: flex; gap: 10px; margin: 28px 18px 0 60px; }
+  .menu-more a {
+    display: inline-flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 18px; border-radius: 14px; text-decoration: none;
+    font-size: 15px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line); transition: transform 0.4s var(--ease);
+  }
+  .menu-more a:active { transform: scale(0.97); }
+  .menu-more :global(svg) { width: 18px; height: 18px; }
+  .menu :global(.menu-explorer) { position: absolute; right: -10px; bottom: -6px; width: 170px; }
+  .menu[open] .menu-links li, .menu[open] .menu-more, .menu[open] :global(.menu-explorer) { animation: rise 0.7s var(--ease) both; animation-delay: calc(80ms + var(--i, 4) * 60ms); }
+  @keyframes rise { from { opacity: 0; transform: translateY(32px); } }
+
+  @media (max-width: 767px) {
+    .nav-links { display: none; }
+    .menu-btn { display: grid; }
+  }
+</style>

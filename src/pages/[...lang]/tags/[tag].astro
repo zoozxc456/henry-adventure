@@ -1,0 +1,47 @@
+---
+import Base from '../../../layouts/Base.astro';
+import PostCard from '../../../components/PostCard.astro';
+import { LANGS, t, type Lang } from '../../../site';
+import { getPosts, tagCounts, tagUrl, type Post } from '../../../lib/posts';
+
+export async function getStaticPaths() {
+  const out = [];
+  const byLang = { zh: await getPosts('zh'), en: await getPosts('en') };
+  for (const lang of ['zh', 'en'] as Lang[]) {
+    const other = lang === 'zh' ? 'en' : 'zh';
+    for (const [tag] of tagCounts(byLang[lang])) {
+      out.push({
+        params: { lang: lang === 'zh' ? undefined : lang, tag },
+        props: {
+          lang, tag,
+          posts: byLang[lang].filter((p) => p.data.tags.includes(tag)),
+          otherHas: byLang[other].some((p) => p.data.tags.includes(tag)),
+        },
+      });
+    }
+  }
+  return out;
+}
+
+const { lang, tag, posts, otherHas } = Astro.props as { lang: Lang; tag: string; posts: Post[]; otherHas: boolean };
+const s = t[lang];
+const other: Lang = lang === 'zh' ? 'en' : 'zh';
+const alternates: Partial<Record<Lang, string>> = { [lang]: tagUrl(lang, tag) };
+if (otherHas) alternates[other] = tagUrl(other, tag);
+---
+<Base lang={lang} title={s.taggedTitle(tag)} description={s.taggedDesc(tag, posts.length)} alternates={alternates}>
+  <section class="sheet head">
+    <p class="eyebrow enter"><a href={`${LANGS[lang].prefix}/`}>{s.home}</a> / {s.tags}</p>
+    <h1 class="enter enter-2"><span class="hash" aria-hidden="true">#</span>{tag}</h1>
+    <p class="desc enter enter-3">{s.taggedDesc(tag, posts.length)}</p>
+    <div class="trail">{posts.map((p) => <PostCard post={p} lang={lang} headingLevel="h2" />)}</div>
+  </section>
+</Base>
+
+<style>
+  .head { display: grid; gap: 4px; }
+  .eyebrow a { color: inherit; }
+  h1 { margin: 14px 0 0; font: 700 clamp(2rem, 4vw + 0.6rem, 3rem)/1.2 var(--serif); }
+  .hash { color: var(--accent); margin-right: 4px; }
+  .desc { margin: 6px 0 36px; color: var(--muted); }
+</style>

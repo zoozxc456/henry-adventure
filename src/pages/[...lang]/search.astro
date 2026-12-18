@@ -1,0 +1,54 @@
+---
+import Base from '../../layouts/Base.astro';
+import { t, type Lang } from '../../site';
+import { langPaths } from '../../lib/posts';
+
+export const getStaticPaths = langPaths;
+const { lang } = Astro.props as { lang: Lang };
+const s = t[lang];
+---
+<Base lang={lang} title={s.searchTitle} description={s.searchDesc} alternates={{ zh: '/search/', en: '/en/search/' }} current="search">
+  <link slot="head" rel="stylesheet" href="/pagefind/pagefind-ui.css" />
+  <section class="sheet">
+    <h1 class="enter enter-2">{s.searchTitle}</h1>
+    <p class="desc enter enter-3">{s.searchDesc}</p>
+    <div id="search" class="search enter enter-4" data-missing={s.searchMissing}></div>
+  </section>
+</Base>
+
+<script is:inline>
+  (() => {
+    const el = document.getElementById('search');
+    const script = document.createElement('script');
+    script.src = '/pagefind/pagefind-ui.js';
+    script.onload = () => {
+      new PagefindUI({ element: '#search', showSubResults: true, showImages: false, resetStyles: false });
+      const input = el.querySelector('input');
+      // Pagefind's default UI ships the input without a label.
+      input?.setAttribute('aria-label', document.querySelector('h1').textContent);
+      input?.focus();
+    };
+    script.onerror = () => { el.innerHTML = `<p role="status">${el.dataset.missing}</p>`; };
+    document.head.append(script);
+  })();
+</script>
+
+<style>
+  h1 { margin: 14px 0 0; font: 900 clamp(2rem, 4vw + 0.6rem, 3rem)/1.3 var(--serif); }
+  .desc { margin: 10px 0 28px; color: var(--muted); }
+  .search {
+    min-height: 64px;
+    --pagefind-ui-scale: 0.9;
+    --pagefind-ui-primary: var(--accent);
+    --pagefind-ui-text: var(--ink);
+    --pagefind-ui-background: var(--card);
+    --pagefind-ui-border: rgba(23, 38, 31, 0.28);
+    --pagefind-ui-tag: var(--sheet);
+    --pagefind-ui-border-width: 1px;
+    --pagefind-ui-border-radius: 14px;
+    --pagefind-ui-font: var(--sans);
+  }
+  .search :global(.pagefind-ui__result-link) { color: var(--ink); font-family: var(--serif); }
+  .search :global(mark) { background: var(--marker); color: inherit; }
+  .search :global(p[role='status']) { color: var(--muted); }
+</style>
