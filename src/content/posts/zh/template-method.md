@@ -145,7 +145,7 @@ public class ExcelProductImporter(
 
 ## 現代 C#：繼承是強耦合，先看有沒有組合的做法
 
-Template Method 有一個根本的代價：**繼承**，子類別和基底類別之間是最緊的耦合，基底類別一改，所有子類別都可能壞，而且 C# 只能單一繼承，一個類別用掉這個名額就沒了，所以 Henry 更常用組合的版本，也就是[策略模式](/posts/strategy/)：
+Template Method 有一個根本的代價：**繼承**，子類別和基底類別之間是最緊的耦合，基底類別一改，所有子類別都可能壞，而且 C# 只能單一繼承，一個類別用掉這個名額就沒了，所以更常用組合的版本，也就是[策略模式](/posts/strategy/)：
 
 ```cs
 public interface IProductParser

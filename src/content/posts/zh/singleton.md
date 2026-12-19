@@ -7,7 +7,7 @@ series: design-patterns
 seriesOrder: 6
 ---
 
-Singleton 大概是最多人會寫、也最常被寫錯的模式，它的結構只有一個類別，難的不是寫出來，而是判斷該不該寫，這篇先把經典寫法講清楚，再說明在有 DI 容器的 .NET 專案裡，為什麼 Henry 幾乎不再手寫它
+Singleton 大概是最多人會寫、也最常被寫錯的模式，它的結構只有一個類別，難的不是寫出來，而是判斷該不該寫，這篇先把經典寫法講清楚，再說明在有 DI 容器的 .NET 專案裡，為什麼幾乎不再手寫它
 
 ## What：是什麼？
 
@@ -119,7 +119,7 @@ public sealed class AppLogger
 
 ## 現代 C#：用 DI 的 AddSingleton 取代手寫
 
-在 ASP.NET Core 專案裡，Henry 的做法是：**類別本身寫成普通類別，「只有一個」交給 DI 容器保證**
+在 ASP.NET Core 專案裡，做法是：**類別本身寫成普通類別，「只有一個」交給 DI 容器保證**
 
 ```cs
 public class ExchangeRateCache

@@ -154,7 +154,7 @@ builder.Services.AddScoped<IDocumentStorage, TenantGuardStorage>();
 
 ## .NET 裡的 Proxy
 
-- **EF Core 延遲載入代理**：`UseLazyLoadingProxies()` 會在執行期替你的 Entity 產生子類別，存取導覽屬性時才去查資料庫，這是典型的虛擬代理，也是 N+1 查詢的常見來源，Henry 的專案一律不開
+- **EF Core 延遲載入代理**：`UseLazyLoadingProxies()` 會在執行期替你的 Entity 產生子類別，存取導覽屬性時才去查資料庫，這是典型的虛擬代理，也是 N+1 查詢的常見來源，一律不開
 - **`Lazy<T>`**：最輕量的虛擬代理，第一次讀 `.Value` 才建立物件
 - **gRPC 與 WCF 的用戶端**：由 `.proto` 或服務合約產生的用戶端類別，呼叫方法就是送出網路請求，這是遠端代理
 - **`System.Reflection.DispatchProxy`**：在執行期替任何介面產生 Proxy，所有方法呼叫都會進到同一個 `Invoke`，適合做通用的攔截

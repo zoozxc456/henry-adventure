@@ -170,7 +170,7 @@ app.Use(async (context, next) =>
 
 ## 現代 C#：用 DI 注入一串處理者就好
 
-GoF 原版用 `_next` 參考把處理者串成鏈結串列，在有 DI 的專案裡，Henry 更常這樣寫：
+GoF 原版用 `_next` 參考把處理者串成鏈結串列，在有 DI 的專案裡，更常這樣寫：
 
 ```cs
 public interface IRefundApprover

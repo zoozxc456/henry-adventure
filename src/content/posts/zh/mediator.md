@@ -167,7 +167,7 @@ public class FulfillmentMediator(
 | 流程邏輯 | 寫在 Mediator 裡 | 沒有，它只負責找到對的 Handler |
 | 解決的問題 | 物件之間的網狀相依 | 讓 Controller 不直接依賴 Handler |
 
-MediatR 比較接近「行程內的訊息分派器」，`Send` 對應一個 Handler，像 [Command](/posts/command/)，`Publish` 對應多個 Handler，像 [Observer](/posts/observer/)，Henry 的看法是：它好用在 Pipeline Behavior 能統一處理驗證、日誌、交易，但如果專案只是把 `service.DoAsync()` 換成 `mediator.Send(new DoCommand())`，換到的只是更難追的呼叫鏈，另外，MediatR 從 2025 年起改為商業授權，新專案採用前要先確認授權條件
+MediatR 比較接近「行程內的訊息分派器」，`Send` 對應一個 Handler，像 [Command](/posts/command/)，`Publish` 對應多個 Handler，像 [Observer](/posts/observer/)，它好用在 Pipeline Behavior 能統一處理驗證、日誌、交易，但如果專案只是把 `service.DoAsync()` 換成 `mediator.Send(new DoCommand())`，換到的只是更難追的呼叫鏈，另外，MediatR 從 2025 年起改為商業授權，新專案採用前要先確認授權條件
 
 ## 現代 C#：用事件取代中介者？
 

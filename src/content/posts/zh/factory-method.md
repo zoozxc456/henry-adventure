@@ -156,7 +156,7 @@ logistics.PlanDelivery();
 
 ## 現代 C#：多數時候 DI 就夠了
 
-GoF 原版要求每種產品配一個 Creator 子類別，在有 DI 容器的 ASP.NET Core 專案裡，這常常是過度設計，Henry 自己比較常用下面兩種寫法：
+GoF 原版要求每種產品配一個 Creator 子類別，在有 DI 容器的 ASP.NET Core 專案裡，這常常是過度設計，比較常用的是下面兩種寫法：
 
 ```cs
 // 1. 註冊時用委派決定要建立什麼

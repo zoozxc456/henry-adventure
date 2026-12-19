@@ -7,7 +7,7 @@ series: design-patterns
 seriesOrder: 10
 ---
 
-如果要選一個 .NET 工程師最該熟的結構型模式，Henry 會選 Decorator，`GZipStream` 包住 `FileStream`、`HttpClient` 的 `DelegatingHandler`，甚至 ASP.NET Core 的 Middleware，背後都是同一個想法：不改原本的類別，在外面包一層，把新行為疊上去
+如果要選一個 .NET 工程師最該熟的結構型模式，會是 Decorator，`GZipStream` 包住 `FileStream`、`HttpClient` 的 `DelegatingHandler`，甚至 ASP.NET Core 的 Middleware，背後都是同一個想法：不改原本的類別，在外面包一層，把新行為疊上去
 
 ## What：是什麼？
 

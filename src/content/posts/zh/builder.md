@@ -171,7 +171,7 @@ Builder 可能是 .NET 裡最常見的建立型模式，你每天都在用：
 - **`DbContextOptionsBuilder`、`ModelBuilder`**：EF Core 的設定和模型對應都是分步驟建構
 - **`UriBuilder`、`SqlConnectionStringBuilder`**：用具名屬性組出一個格式容易寫錯的字串
 
-這些大多是**流暢介面（Fluent Interface）**版本，每個步驟回傳 Builder 自己，讓呼叫可以串起來，Henry 在測試裡最常寫的就是這種 Test Data Builder：
+這些大多是**流暢介面（Fluent Interface）**版本，每個步驟回傳 Builder 自己，讓呼叫可以串起來，測試裡最常寫的就是這種 Test Data Builder：
 
 ```cs
 public class OrderBuilder
