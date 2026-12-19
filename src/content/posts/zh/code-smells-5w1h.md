@@ -41,49 +41,49 @@ seriesOrder: 1
 > 因為體積過大或職責過多而產生的壞味道，最常見也最直觀
 
 1. [過長方法（Long Method）](/posts/long-method/)
-2. 巨大類別（Large Class）
-3. 原始型別執念（Primitive Obsession）
-4. 過長參數列表（Long Parameter List）
-5. 資料泥團（Data Clumps）
+2. [巨大類別（Large Class）](/posts/large-class/)
+3. [原始型別執念（Primitive Obsession）](/posts/primitive-obsession/)
+4. [過長參數列表（Long Parameter List）](/posts/long-parameter-list/)
+5. [資料泥團（Data Clumps）](/posts/data-clumps/)
 
 ### 模組二：物件導向的濫用者（The Object-Orientation Abusers）
 
 > 違反封裝、繼承、多型等物件導向設計原則的壞味道
 
-6. Switch 陳述式（Switch Statements）
-7. 暫時欄位（Temporary Field）
-8. 拒絕的遺贈（Refused Bequest）
-9. 異曲同工的類別（Alternative Classes with Different Interfaces）
-10. 不完整的程式庫類別（Incomplete Library Class）
+6. [Switch 陳述式（Switch Statements）](/posts/switch-statements/)
+7. [暫時欄位（Temporary Field）](/posts/temporary-field/)
+8. [拒絕的遺贈（Refused Bequest）](/posts/refused-bequest/)
+9. [異曲同工的類別（Alternative Classes with Different Interfaces）](/posts/alternative-classes-with-different-interfaces/)
+10. [不完整的程式庫類別（Incomplete Library Class）](/posts/incomplete-library-class/)
 
 ### 模組三：變更的妨礙者（The Change Preventers）
 
 > 讓程式碼變得僵硬，一個小變更就得改很多地方
 
-11. 發散式變更（Divergent Change）
-12. 霰彈式修改（Shotgun Surgery）
-13. 平行繼承體系（Parallel Inheritance Hierarchies）
+11. [發散式變更（Divergent Change）](/posts/divergent-change/)
+12. [霰彈式修改（Shotgun Surgery）](/posts/shotgun-surgery/)
+13. [平行繼承體系（Parallel Inheritance Hierarchies）](/posts/parallel-inheritance-hierarchies/)
 
 ### 模組四：可有可無者（The Dispensables）
 
 > 可以被安全移除或簡化的多餘程式碼
 
-14. 註解（Comments）
-15. 重複的程式碼（Duplicate Code）
-16. 懶惰的類別（Lazy Class）
-17. 純資料類別（Data Class）
-18. 無用的程式碼（Dead Code）
-19. 猜測性通用（Speculative Generality）
+14. [註解（Comments）](/posts/comments/)
+15. [重複的程式碼（Duplicate Code）](/posts/duplicate-code/)
+16. [懶惰的類別（Lazy Class）](/posts/lazy-class/)
+17. [純資料類別（Data Class）](/posts/data-class/)
+18. [無用的程式碼（Dead Code）](/posts/dead-code/)
+19. [猜測性通用（Speculative Generality）](/posts/speculative-generality/)
 
 ### 模組五：過度的耦合者（The Couplers）
 
 > 類別之間過度耦合、或訊息傳遞混亂所產生的壞味道
 
-20. 依戀情結（Feature Envy）
-21. 不適當的親密關係（Inappropriate Intimacy）
-22. 訊息鏈（Message Chains）
-23. 中間人（Middle Man）
+20. [依戀情結（Feature Envy）](/posts/feature-envy/)
+21. [不適當的親密關係（Inappropriate Intimacy）](/posts/inappropriate-intimacy/)
+22. [訊息鏈（Message Chains）](/posts/message-chains/)
+23. [中間人（Middle Man）](/posts/middle-man/)
 
 ### 總結：建立持續改善的文化
 
-24. 回顧 23 種 Code Smells 的共通模式、把 5W1H 內化成日常的思考習慣、用靜態分析工具自動偵測，以及建立團隊 Code Review 與持續重構的文化
+> 回顧 23 種 Code Smells 的共通模式、把 5W1H 內化成日常的思考習慣、用靜態分析工具自動偵測，以及建立團隊 Code Review 與持續重構的文化，簡短的回顧收在[中間人](/posts/middle-man/)的最後

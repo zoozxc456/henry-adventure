@@ -1,0 +1,154 @@
+---
+title: 不適當的親密關係（Inappropriate Intimacy）
+description: "一個類別把手伸進另一個類別的內部細節，兩個類別就變成分不開的連體嬰，用 5W1H 拆解 Inappropriate Intimacy，再用 C# 折扣計算示範把規則搬回它的主人身上"
+pubDate: 2026-12-18
+tags: [code-smells, refactoring, csharp]
+series: code-smells
+seriesOrder: 22
+---
+
+## What：是什麼？
+
+- **定義**：一個類別過度深入另一個類別的**內部實作細節**，例如直接存取它的內部欄位、呼叫它的內部輔助方法，或對它的內部狀態與規則知道得太多
+- **核心問題**：這是極端形式的**耦合**（Coupling），徹底破壞了物件導向設計的基石**封裝**（Encapsulation），兩個類別變得像連體嬰一樣難以分開
+
+> 它和[依戀情結](/posts/feature-envy/)是近親：Feature Envy 是**一個方法**放錯了地方，Inappropriate Intimacy 則是**兩個類別**之間的界線整個糊掉了，常見的情況是 A 知道 B 的內部規則，嚴重時 B 也反過來依賴 A 的內部
+
+## Why：為什麼？
+
+**為什麼會發生（成因）**
+
+一個類別需要的功能依賴另一個類別的內部資料時，走捷徑直接伸手進去拿資料自己處理，而不是請那個類別自己提供這個功能
+
+**為什麼必須重視**
+
+1. **程式碼變得極度脆弱**：最直接的傷害，被「侵犯」的類別完全失去修改自己內部實作的自由，改個欄位名稱或型別，那個過度親密的類別就馬上壞掉，任何重構或最佳化都寸步難行
+2. **封裝蕩然無存**：物件應該像黑盒子，只要知道它的公開介面，不必管內部怎麼運作，過度親密打破了黑盒子，讓內部細節全攤在外面
+3. **維護成本大幅上升**：兩個類別綁得這麼緊，就沒辦法單獨理解或修改其中一個，得同時把兩個都載入腦袋，思考任何改動對另一邊的影響
+4. **這是一個「信任」問題**：好的類別設計就像人際關係，建立在信任和明確的界線上，一個類別應該相信另一個能管好自己的狀態，只透過公開、穩定的介面互動
+
+## When：何時處理？
+
+- **警覺時機**：發現**不看 B 的原始碼，就沒辦法完全理解 A 的行為**
+- **行動訊號**：
+  - A 大量存取 B 的屬性，目的不是單純讀值，而是在外面重現 B 的內部邏輯
+  - 兩個類別之間有複雜的、不成文的互動「協議」，例如「呼叫 X 之前一定要先設定 Y」
+
+## Where：從哪裡下手？
+
+- 職責緊密相關的類別之間，例如 Controller 和 Service、Service 和 Repository
+- 經過多人、長時間維護，邊界逐漸模糊的舊程式碼
+
+## Who：誰該負責？
+
+**每一位珍惜「高內聚、低耦合」的開發者**，要有意識地劃清並尊重類別之間的界線，即使這代表要多寫一點程式碼建立正式的介面
+
+## How：如何解決？
+
+核心思想是**劃清界線，讓每個類別只管自己的事，透過正式的管道溝通**
+
+1. **主要手段：搬移方法（Move Method）和搬移欄位（Move Field）**
+   把過度親密的行為，從侵犯者完整搬到被侵犯的類別裡，讓**資料和操作資料的行為待在一起**
+2. **建立正式關係：提煉類別（Extract Class）和隱藏委派（Hide Delegate）**
+   某個類別的一部分和另一個類別特別親密時，把這部分提煉成新類別，在兩邊之間建立正式、受控的關係
+3. **雙向的親密：把雙向關聯改成單向（Change Bidirectional Association to Unidirectional）**
+   兩個類別**互相**過度親密是**非常危險**的訊號，先試著打斷其中一個方向的依賴
+4. **親密發生在繼承體系裡**
+   子類別和父類別之間的親密通常是允許的，如果目前的設計是用「委派」在模擬這種關係，直接**以繼承取代委派**（Replace Delegation with Inheritance）也許能讓意圖更清楚
+
+## 實戰：知道太多客戶規則的折扣服務
+
+電商系統裡有 `Customer` 存客戶的註冊日期、消費總額等資料，另外有一個 `DiscountService` 專門計算客戶的折扣率
+
+### 重構前
+
+`DiscountService` 為了算折扣，知道了太多 `Customer` 的內部細節和業務規則：
+
+```cs
+public class Customer
+{
+    public string Name { get; set; }
+    public DateTime RegistrationDate { get; set; }
+    public decimal TotalPurchases { get; set; }
+    public DateTime LastPurchaseDate { get; set; }
+}
+
+public class DiscountService
+{
+    public decimal GetDiscountPercentage(Customer customer)
+    {
+        decimal discount = 0;
+
+        // 親密 1：知道「註冊超過兩年算老客戶」
+        if (customer.RegistrationDate < DateTime.Now.AddYears(-2))
+            discount += 5;
+
+        // 親密 2：知道「消費總額」的級距
+        if (customer.TotalPurchases > 5000)
+            discount += 10;
+
+        // 親密 3：知道「最近一個月有消費算活躍」
+        if (customer.LastPurchaseDate > DateTime.Now.AddMonths(-1))
+            discount += 3;
+
+        return discount;
+    }
+}
+```
+
+### 問題點
+
+- **破壞封裝**：`DiscountService` 直接讀 `Customer` 的多個欄位並據此判斷，`Customer` 的內部細節完全暴露
+- **極度耦合**：`Customer` 只要調整任何一個欄位，例如把 `TotalPurchases` 換成更複雜的物件，`DiscountService` 就馬上壞掉
+- **邏輯散落**：「什麼樣的客戶算老客戶、大戶、活躍客戶」是客戶領域的核心規則，現在卻散在外部的服務裡
+- **維護困難**：要改折扣規則時，很可能想不到要去 `DiscountService` 找
+
+### 重構後
+
+用 **Move Method** 把規則「物歸原主」搬回 `Customer`，`DiscountService` 只負責呼叫
+
+**步驟 1：把親密的邏輯搬回它所屬的類別**
+
+順手把每條規則抽成有名字的屬性，讓 `Customer` 自己說清楚「老客戶」、「大戶」、「活躍」各是什麼意思：
+
+```cs
+public class Customer
+{
+    public string Name { get; set; }
+    public DateTime RegistrationDate { get; set; }
+    public decimal TotalPurchases { get; set; }
+    public DateTime LastPurchaseDate { get; set; }
+
+    private bool IsLoyal => RegistrationDate < DateTime.Now.AddYears(-2);
+    private bool IsBigSpender => TotalPurchases > 5000;
+    private bool IsRecentlyActive => LastPurchaseDate > DateTime.Now.AddMonths(-1);
+
+    public decimal CalculateDiscountPercentage()
+    {
+        decimal discount = 0;
+        if (IsLoyal) discount += 5;
+        if (IsBigSpender) discount += 10;
+        if (IsRecentlyActive) discount += 3;
+        return discount;
+    }
+}
+```
+
+**步驟 2：外部類別只呼叫公開方法，不再窺探內部**
+
+```cs
+public class DiscountService
+{
+    public decimal GetDiscountPercentage(Customer customer)
+        => customer.CalculateDiscountPercentage();
+}
+```
+
+> 再往下一步，只剩一行轉發的 `DiscountService` 就是[中間人](/posts/middle-man/)，可以考慮直接移除，讓呼叫端直接 `customer.CalculateDiscountPercentage()`，另外，`DateTime.Now` 寫死在裡面會讓測試很難控制時間，.NET 8 起可以注入 `TimeProvider`，或把「今天」當參數傳進去
+
+### 重構後的好處
+
+- **封裝得到保障**：老客戶、大戶的定義封裝在 `Customer` 裡，外界不需要也無法知道
+- **耦合大幅降低**：`DiscountService` 只依賴公開的 `CalculateDiscountPercentage()`，`Customer` 可以自由調整內部實作
+- **邏輯集中、內聚性高**：客戶折扣相關的規則都在同一個地方
+- **更好維護**：要改折扣規則，大家都會直覺地去 `Customer` 找
