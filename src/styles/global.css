@@ -206,7 +206,8 @@ mark, .ink { background: linear-gradient(transparent 62%, var(--marker) 62%); co
   .prose .stop > h2::before { left: -34px; width: 16px; height: 16px; top: 0.6em; }
   .prose .stop > h2.stop-title::before { top: 1.05em; }
   .prose .stop-key { font-size: 2.1rem; }
-  .prose .fact { grid-template-columns: 1fr; padding: 12px 16px; }
+  .prose .fact { grid-template-columns: 1fr; }
+  .prose ul .fact { padding: 12px 16px; }
   .prose ol > li { padding-left: 44px; }
   .prose ol > li::before { width: 30px; height: 30px; font-size: 0.9rem; line-height: 30px; }
   .code-wrap pre { margin-inline: 0; }
