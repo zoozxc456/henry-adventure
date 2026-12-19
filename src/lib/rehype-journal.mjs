@@ -14,7 +14,11 @@ function factRow(li) {
   const cut = rest.findIndex((n) => isEl(n, 'ul', 'ol', 'p'));
   const inline = cut < 0 ? rest : rest.slice(0, cut);
   li.properties.className = ['fact'];
-  li.children = [el('span', ['fact-term'], strong.children), el('span', ['fact-def'], inline), ...(cut < 0 ? [] : rest.slice(cut))];
+  // "Term（gloss）" -> bold term + quieter gloss, so the eye lands on the term
+  let term = strong.children;
+  const m = term.length === 1 && term[0].type === 'text' && term[0].value.match(/^(.+?)\s*[（(]([^）)]+)[）)]\s*$/);
+  if (m) term = [{ type: 'text', value: m[1] + ' ' }, el('span', ['fact-gloss'], [{ type: 'text', value: m[2] }])];
+  li.children = [el('span', ['fact-term'], term), el('span', ['fact-def'], inline), ...(cut < 0 ? [] : rest.slice(cut))];
 }
 
 function walk(node) {
@@ -32,6 +36,18 @@ function walk(node) {
       if (kids.length === 1 && isEl(kids[0], 'strong')) c.properties.className = ['label'];
     }
     walk(c);
+  }
+  // A bullet list made only of fact rows becomes a row of cards (3 across only when short).
+  if (isEl(node, 'ul')) {
+    const lis = kids.filter((n) => isEl(n, 'li'));
+    if (lis.length && lis.every((li) => li.properties.className?.includes('fact'))) {
+      const longest = Math.max(...lis.map((li) => text(li).length));
+      node.properties.className = ['facts', ...(lis.length === 3 && longest < 90 ? ['facts-3'] : [])];
+      // empty decoration hooks: icon badge slot
+      for (const li of lis) {
+        li.children.unshift({ ...el('span', ['fact-ico'], []), properties: { className: ['fact-ico'], ariaHidden: 'true' } });
+      }
+    }
   }
 }
 
