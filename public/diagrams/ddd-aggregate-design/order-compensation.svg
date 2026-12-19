@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 640 592" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="order-compensation-title order-compensation-desc" id="order-compensation-root">
+      <title id="order-compensation-title">跨 Aggregate 的最終一致：庫存保留失敗後取消訂單</title>
+      <desc id="order-compensation-desc">銷售下單後發出 OrderPlaced，庫存保留成功回傳 StockReserved，失敗回傳 StockReservationFailed，銷售再取消訂單並發出 OrderCancelled 作為補償</desc>
+              <defs>
+      <style>@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500;600&amp;family=Noto+Serif:ital@0;1&amp;family=Noto+Sans+KR:wght@400;500;600&amp;family=Noto+Serif+KR:wght@400&amp;family=Noto+Sans+TC:wght@400;500;600&amp;family=Noto+Serif+TC:wght@400&amp;display=swap');
+      #order-compensation-root { --color-paper:   #f6f5ea;
+      --color-ink:     #17261f;
+      --color-muted:   #4b5a50;
+      --color-accent:  #1f5c8f;
+      --font-sans:     'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', 'Noto Serif TC', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace; }
+      #order-compensation-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #order-compensation-root .diagram-container { width: 100%; overflow-x: auto; }
+      @media print {
+#order-compensation-root .diagram-container { overflow-x: visible; }
+}</style>
+          <marker id="order-compensation-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4b5a50"/></marker>
+          <marker id="order-compensation-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#1f5c8f"/></marker>
+          <marker id="order-compensation-arrow-open" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polyline points="0 0, 8 3, 0 6" fill="none" stroke="#4b5a50" stroke-width="1.2"/></marker>
+          <marker id="order-compensation-arrow-open-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polyline points="0 0, 8 3, 0 6" fill="none" stroke="#1f5c8f" stroke-width="1.2"/></marker>
+        </defs>
+
+      <rect width="100%" height="100%" fill="#f6f5ea"/>
+      <line x1="160" y1="72" x2="160" y2="516" stroke="#17261f" stroke-width="1" stroke-dasharray="3,3" stroke-opacity="0.20"/>
+      <line x1="480" y1="72" x2="480" y2="516" stroke="#17261f" stroke-width="1" stroke-dasharray="3,3" stroke-opacity="0.20"/>
+      <!-- ALT frame -->
+      <rect x="108" y="272" width="424" height="228" rx="4" fill="#17261f" stroke="#17261f" stroke-width="1" fill-opacity="0.02" stroke-opacity="0.22"/>
+      <line x1="116" y1="352" x2="524" y2="352" stroke="#17261f" stroke-width="1" stroke-dasharray="4,3" stroke-opacity="0.20"/>
+      <rect x="156" y="100" width="8" height="80" fill="#17261f" stroke="#4b5a50" stroke-width="0.8" fill-opacity="0.06"/>
+      <rect x="476" y="172" width="8" height="80" fill="#17261f" stroke="#4b5a50" stroke-width="0.8" fill-opacity="0.06"/>
+      <rect x="156" y="412" width="8" height="64" fill="#17261f" stroke="#4b5a50" stroke-width="0.8" fill-opacity="0.06"/>
+      <!-- Messages -->
+      <path d="M 164,108 H 188 Q 196,108 196,116 V 124 Q 196,132 188,132 H 164" fill="none" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#order-compensation-arrow)"/>
+      <path d="M 484,220 H 508 Q 516,220 516,228 V 236 Q 516,244 508,244 H 484" fill="none" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#order-compensation-arrow)"/>
+      <path d="M 164,444 H 188 Q 196,444 196,452 V 460 Q 196,468 188,468 H 164" fill="none" stroke="#1f5c8f" stroke-width="1.2" marker-end="url(#order-compensation-arrow-accent)"/>
+      <line x1="164" y1="172" x2="476" y2="172" stroke="#4b5a50" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#order-compensation-arrow-open)"/>
+      <line x1="476" y1="332" x2="164" y2="332" stroke="#4b5a50" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#order-compensation-arrow-open)"/>
+      <line x1="476" y1="412" x2="164" y2="412" stroke="#1f5c8f" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#order-compensation-arrow-open-accent)"/>
+      <rect x="280" y="153" width="80" height="14" rx="2" fill="#f6f5ea"/><text x="320" y="164" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.02em">OrderPlaced</text>
+      <rect x="276" y="313" width="88" height="14" rx="2" fill="#f6f5ea"/><text x="320" y="324" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.02em">StockReserved</text>
+      <rect x="256" y="393" width="128" height="14" rx="2" fill="#f6f5ea"/><text x="320" y="404" fill="#1f5c8f" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.02em">StockReservationFailed</text>
+      <text x="208" y="124" fill="#17261f" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="start">下單</text>
+      <text x="528" y="236" fill="#17261f" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="start">保留庫存</text>
+      <text x="208" y="458" fill="#1f5c8f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="start">取消訂單（補償）</text>
+      <text x="208" y="472" fill="#1f5c8f" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start" letter-spacing="0.02em">→ OrderCancelled</text>
+      <rect x="108" y="272" width="40" height="16" rx="2" fill="#f6f5ea" stroke="#17261f" stroke-width="1" stroke-opacity="0.22"/>
+      <text x="128" y="284" fill="#4b5a50" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.12em">ALT</text>
+      <text x="120" y="308" fill="#4b5a50" font-size="11" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="start">[庫存足夠]</text>
+      <text x="120" y="372" fill="#4b5a50" font-size="11" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="start">[庫存不足]</text>
+      <!-- Actors -->
+      <rect x="88" y="24" width="144" height="48" rx="6" fill="#f6f5ea"/>
+      <rect x="88" y="24" width="144" height="48" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+      <rect x="96" y="30" width="56" height="12" rx="2" fill="none" stroke="#17261f" stroke-width="0.8" stroke-opacity="0.40"/>
+      <text x="124" y="39" fill="#4b5a50" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CONTEXT</text>
+      <text x="120" y="58" fill="#17261f" font-size="13" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="start">銷售</text>
+      <text x="156" y="58" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">Sales</text>
+      <rect x="408" y="24" width="144" height="48" rx="6" fill="#f6f5ea"/>
+      <rect x="408" y="24" width="144" height="48" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+      <rect x="416" y="30" width="56" height="12" rx="2" fill="none" stroke="#17261f" stroke-width="0.8" stroke-opacity="0.40"/>
+      <text x="444" y="39" fill="#4b5a50" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CONTEXT</text>
+      <text x="440" y="58" fill="#17261f" font-size="13" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="start">庫存</text>
+      <text x="476" y="58" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">Inventory</text>
+      <!-- Legend strip -->
+      <line x1="24" y1="536" x2="616" y2="536" stroke="#17261f" stroke-width="0.8" stroke-opacity="0.10"/>
+      <line x1="24" y1="564" x2="56" y2="564" stroke="#4b5a50" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#order-compensation-arrow-open)"/>
+      <text x="64" y="568" fill="#4b5a50" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="start">領域事件（非同步）</text>
+      <line x1="264" y1="564" x2="296" y2="564" stroke="#1f5c8f" stroke-width="1.2" marker-end="url(#order-compensation-arrow-accent)"/>
+      <text x="304" y="568" fill="#4b5a50" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="start">補償路徑</text>
+      </svg>

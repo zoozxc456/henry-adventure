@@ -195,16 +195,10 @@ await uow.SaveChangesAsync(ct);
 
 它在小系統裡可以跑，但兩個 Aggregate 從此分不開，庫存的鎖也會拖住下單，DDD 的做法是用領域事件串起來，接受「最終一致」：
 
-```txt
-[Sales]      下單 ──▶ OrderPlaced
-                          │
-                          ▼
-[Inventory]  保留庫存 ──▶ 成功：StockReserved
-                     └──▶ 失敗：StockReservationFailed
-                                   │
-                                   ▼
-[Sales]      取消訂單 ──▶ OrderCancelled（補償）
-```
+<figure class="diagram" tabindex="0">
+  <img src="/diagrams/ddd-aggregate-design/order-compensation.svg" alt="銷售下單後發出 OrderPlaced，庫存保留成功回傳 StockReserved，失敗回傳 StockReservationFailed，銷售取消訂單並發出 OrderCancelled 補償" width="640" height="592" loading="lazy" decoding="async">
+  <figcaption>虛線是非同步的領域事件，藍色是失敗時的補償路徑</figcaption>
+</figure>
 
 Sales 這一側的補償 Handler 很單純，只改一個 Aggregate：
 

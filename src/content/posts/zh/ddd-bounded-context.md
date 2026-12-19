@@ -85,19 +85,12 @@ namespace Billing
 5. **紫色：政策**：「當 X 發生，就做 Y」的自動化規則，例如「訂單成立後，就產生揀貨單」
 6. **畫邊界**：找出詞彙改變的地方、負責的人改變的地方，那裡通常就是 Bounded Context 的邊界
 
-貼完之後，整理成文字長這樣：
+貼完之後，整理成這張圖：
 
-```txt
-[銷售]  下單 ──▶ 訂單已成立 ──▶ 訂單已取消
-                    │
-                    │ 政策：訂單成立後產生揀貨單
-                    ▼
-[倉儲]  指派揀貨員 ──▶ 貨品已揀出 ──▶ 貨品已出庫
-                    │
-                    │ 政策：出庫後開立發票
-                    ▼
-[帳務]  開立發票 ──▶ 發票已開立 ──▶ 款項已收到
-```
+<figure class="diagram" style="--w:800px" tabindex="0">
+  <img src="/diagrams/ddd-bounded-context/event-storming-flow.svg" alt="Event Storming 事件流：銷售下單產生訂單已成立，政策觸發倉儲指派揀貨員，貨品已出庫後政策再觸發帳務開立發票，最後款項已收到" width="800" height="448" loading="lazy" decoding="async">
+  <figcaption>每個 Context 一條泳道，詞彙在跨過泳道時換掉</figcaption>
+</figure>
 
 「訂單」這個詞在銷售之後就消失了，倉儲講的是「揀貨單」、帳務講的是「發票」，詞彙換掉的那一刻就是邊界，想深入 Event Storming 的流程，推薦這篇 [Event Storming Part 1：簡介與事前準備](https://ithelp.ithome.com.tw/articles/10219177)
 
