@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 600 188" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="pitr-timeline-title pitr-timeline-desc" id="pitr-timeline-root">
+        <title id="pitr-timeline-title">PITR 時間軸</title>
+        <desc id="pitr-timeline-desc">週日的 Base Backup 加上連續 WAL，重放到週三誤刪前一刻停止，並進入新的 Timeline</desc>
+        <defs>
+      <style>#pitr-timeline-root { --color-paper: #f6f5ea; --color-ink: #17261f; --color-muted: #4b5a50; --color-accent: #1f5c8f; --font-sans: 'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', 'Noto Serif TC', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #pitr-timeline-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #pitr-timeline-root .diagram-container { width: 100%; overflow-x: auto; }
+      @media print {
+#pitr-timeline-root .diagram-container { overflow-x: visible; }
+}</style>
+          <marker id="pitr-timeline-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4b5a50"/></marker>
+          <marker id="pitr-timeline-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#1f5c8f"/></marker>
+          <marker id="pitr-timeline-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2f6b4f"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#f6f5ea"/>
+        <rect x="96" y="132" width="272" height="28" rx="6" fill="#17261f" stroke="#17261f" stroke-width="0.8" stroke-dasharray="4,3" fill-opacity="0.025" stroke-opacity="0.18"/>
+        <line x1="152" y1="84" x2="176" y2="84" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#pitr-timeline-arrow)"/>
+        <line x1="288" y1="84" x2="312" y2="84" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#pitr-timeline-arrow)"/>
+        <line x1="424" y1="84" x2="448" y2="84" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#pitr-timeline-arrow)"/>
+        <rect x="40" y="56" width="112" height="56" rx="6" fill="#f6f5ea"/>
+        <rect x="40" y="56" width="112" height="56" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="96" y="83" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">Base Backup</text>
+        <text x="96" y="97" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">週日 02:00</text>
+        <rect x="176" y="56" width="112" height="56" rx="6" fill="#f6f5ea"/>
+        <rect x="176" y="56" width="112" height="56" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="232" y="83" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">WAL 重放</text>
+        <text x="232" y="97" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">週日 → 週三</text>
+        <rect x="312" y="56" width="112" height="56" rx="6" fill="#f6f5ea"/>
+        <rect x="312" y="56" width="112" height="56" rx="6" fill="#1f5c8f" stroke="#1f5c8f" stroke-width="1.2" fill-opacity="0.08"/>
+        <text x="368" y="83" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">停在誤刪前</text>
+        <text x="368" y="97" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">週三 14:05:30</text>
+        <rect x="448" y="56" width="112" height="56" rx="6" fill="#f6f5ea"/>
+        <rect x="448" y="56" width="112" height="56" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="504" y="83" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">Timeline 2</text>
+        <text x="504" y="97" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">開始接受寫入</text>
+        <text x="232" y="150" fill="#17261f" font-size="10" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">WAL archive 必須連續，缺一個檔就中斷</text>
+      </svg>

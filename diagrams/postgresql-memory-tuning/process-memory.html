@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PostgreSQL 行程與記憶體架構</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root { --color-paper: #f6f5ea; --color-ink: #17261f; --color-muted: #4b5a50; --color-accent: #1f5c8f; --font-sans: 'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', 'Noto Serif TC', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+    body { font-family: var(--font-sans); background: var(--color-paper); color: var(--color-ink); min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 3rem 2rem; }
+    .frame { max-width: 1200px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    .eyebrow { font-family: var(--font-mono); font-size: 0.66rem; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; color: var(--color-muted); margin-bottom: 0.5rem; }
+    h1 { font-family: var(--font-serif); font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem); font-weight: 400; line-height: 1.15; color: var(--color-ink); margin-bottom: 1.5rem; }
+    svg { width: 100%; min-width: 600px; max-width: 600px; display: block; }
+    @media print { .diagram-container { overflow-x: visible; } svg { min-width: 0; } }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Diagram Design</p>
+    <h1>PostgreSQL 行程與記憶體架構</h1>
+    <div class="diagram-container">
+      <svg viewBox="0 0 600 440" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="process-memory-title process-memory-desc">
+        <title id="process-memory-title">PostgreSQL 行程與記憶體架構</title>
+        <desc id="process-memory-desc">postmaster 為每個連線 fork 一個 backend，backend 共用 shared_buffers 與 WAL buffers，背景行程負責寫回與清理</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4b5a50"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#1f5c8f"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2f6b4f"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#f6f5ea"/>
+        <rect x="40" y="216" width="520" height="96" rx="6" fill="rgba(23,38,31,0.025)" stroke="rgba(23,38,31,0.18)" stroke-width="0.8" stroke-dasharray="4,3"/>
+        <text x="50" y="230" fill="#4b5a50" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.08em">SHARED MEMORY</text>
+        <line x1="160" y1="64" x2="220" y2="64" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <rect x="174" y="46" width="32" height="12" rx="2" fill="#f6f5ea"/>
+        <text x="190" y="55" fill="#56645a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">5432</text>
+        <line x1="300" y1="88" x2="300" y2="128" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <rect x="310" y="102" width="32" height="12" rx="2" fill="#f6f5ea"/>
+        <text x="326" y="111" fill="#56645a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">FORK</text>
+        <line x1="300" y1="176" x2="300" y2="240" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <rect x="306" y="194" width="76" height="12" rx="2" fill="#f6f5ea"/>
+        <text x="344" y="203" fill="#56645a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">READ / WRITE</text>
+        <line x1="120" y1="352" x2="120" y2="296" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="300" y1="352" x2="300" y2="296" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="480" y1="352" x2="480" y2="296" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <rect x="40" y="40" width="120" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="40" y="40" width="120" height="48" rx="6" fill="rgba(23,38,31,0.03)" stroke="rgba(23,38,31,0.30)" stroke-width="1"/>
+        <text x="100" y="63" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">客戶端</text>
+        <text x="100" y="77" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">client</text>
+        <rect x="220" y="40" width="160" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="220" y="40" width="160" height="48" rx="6" fill="rgba(31,92,143,0.08)" stroke="#1f5c8f" stroke-width="1.2"/>
+        <text x="300" y="63" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">postmaster</text>
+        <text x="300" y="77" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">listener</text>
+        <rect x="220" y="128" width="160" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="220" y="128" width="160" height="48" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="300" y="151" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">backend</text>
+        <text x="300" y="165" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">work_mem · temp_buffers</text>
+        <rect x="56" y="240" width="280" height="56" rx="6" fill="#f6f5ea"/>
+        <rect x="56" y="240" width="280" height="56" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="196" y="267" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">shared_buffers</text>
+        <text x="196" y="281" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">data pages · 髒頁</text>
+        <rect x="360" y="240" width="184" height="56" rx="6" fill="#f6f5ea"/>
+        <rect x="360" y="240" width="184" height="56" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="452" y="267" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">WAL buffers</text>
+        <text x="452" y="281" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">WAL records</text>
+        <rect x="40" y="352" width="160" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="40" y="352" width="160" height="48" rx="6" fill="rgba(23,38,31,0.03)" stroke="rgba(23,38,31,0.30)" stroke-width="1"/>
+        <text x="120" y="375" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">autovacuum</text>
+        <text x="120" y="389" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">清理 dead tuple</text>
+        <rect x="220" y="352" width="160" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="220" y="352" width="160" height="48" rx="6" fill="rgba(23,38,31,0.03)" stroke="rgba(23,38,31,0.30)" stroke-width="1"/>
+        <text x="300" y="375" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">checkpointer</text>
+        <text x="300" y="389" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">bgwriter → 資料檔</text>
+        <rect x="400" y="352" width="160" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="400" y="352" width="160" height="48" rx="6" fill="rgba(23,38,31,0.03)" stroke="rgba(23,38,31,0.30)" stroke-width="1"/>
+        <text x="480" y="375" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">walwriter</text>
+        <text x="480" y="389" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">archiver → pg_wal</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

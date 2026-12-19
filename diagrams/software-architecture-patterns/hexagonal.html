@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>六角形架構：Ports &amp; Adapters</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root { --color-paper: #f6f5ea; --color-ink: #17261f; --color-muted: #4b5a50; --color-accent: #1f5c8f; --font-sans: 'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', 'Noto Serif TC', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+    body { font-family: var(--font-sans); background: var(--color-paper); color: var(--color-ink); min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 3rem 2rem; }
+    .frame { max-width: 1200px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    .eyebrow { font-family: var(--font-mono); font-size: 0.66rem; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; color: var(--color-muted); margin-bottom: 0.5rem; }
+    h1 { font-family: var(--font-serif); font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem); font-weight: 400; line-height: 1.15; color: var(--color-ink); margin-bottom: 1.5rem; }
+    svg { width: 100%; min-width: 600px; max-width: 600px; display: block; }
+    @media print { .diagram-container { overflow-x: visible; } svg { min-width: 0; } }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Diagram Design</p>
+    <h1>六角形架構：Ports &amp; Adapters</h1>
+    <div class="diagram-container">
+      <svg viewBox="0 0 600 316" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="hexagonal-title hexagonal-desc">
+        <title id="hexagonal-title">六角形架構：Ports &amp; Adapters</title>
+        <desc id="hexagonal-desc">主動端的 Adapter 呼叫 Inbound Port，被動端的 Adapter 實作 Outbound Port，依賴全部指向核心</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4b5a50"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#1f5c8f"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2f6b4f"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#f6f5ea"/>
+        <rect x="164" y="132" width="272" height="96" rx="6" fill="rgba(23,38,31,0.025)" stroke="rgba(23,38,31,0.18)" stroke-width="0.8" stroke-dasharray="4,3"/>
+        <text x="174" y="146" fill="#4b5a50" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.08em">APPLICATION CORE</text>
+        <path d="M 132,108 L 146,108 Q 154,108 154,116 L 154,160 Q 154,168 162,168 L 176,168" fill="none" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="132" y1="180" x2="176" y2="180" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <path d="M 132,252 L 146,252 Q 154,252 154,244 L 154,200 Q 154,192 162,192 L 176,192" fill="none" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="252" y1="180" x2="268" y2="180" stroke="#1f5c8f" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+        <line x1="332" y1="180" x2="348" y2="180" stroke="#1f5c8f" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+        <path d="M 468,108 L 454,108 Q 446,108 446,116 L 446,160 Q 446,168 438,168 L 424,168" fill="none" stroke="#4b5a50" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+        <line x1="468" y1="180" x2="424" y2="180" stroke="#4b5a50" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+        <path d="M 468,252 L 454,252 Q 446,252 446,244 L 446,200 Q 446,192 438,192 L 424,192" fill="none" stroke="#4b5a50" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+        <text x="86" y="64" fill="#4b5a50" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">DRIVING</text>
+        <text x="514" y="64" fill="#4b5a50" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">DRIVEN</text>
+        <rect x="40" y="84" width="92" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="40" y="84" width="92" height="48" rx="6" fill="rgba(23,38,31,0.03)" stroke="rgba(23,38,31,0.30)" stroke-width="1"/>
+        <text x="86" y="107" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">REST</text>
+        <text x="86" y="121" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Controller</text>
+        <rect x="40" y="156" width="92" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="40" y="156" width="92" height="48" rx="6" fill="rgba(23,38,31,0.03)" stroke="rgba(23,38,31,0.30)" stroke-width="1"/>
+        <text x="86" y="184" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">排程 Job</text>
+        <rect x="40" y="228" width="92" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="40" y="228" width="92" height="48" rx="6" fill="rgba(23,38,31,0.03)" stroke="rgba(23,38,31,0.30)" stroke-width="1"/>
+        <text x="86" y="256" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">單元測試</text>
+        <rect x="176" y="156" width="76" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="176" y="156" width="76" height="48" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="214" y="179" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">Inbound</text>
+        <text x="214" y="193" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Port</text>
+        <rect x="268" y="156" width="64" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="268" y="156" width="64" height="48" rx="6" fill="rgba(31,92,143,0.08)" stroke="#1f5c8f" stroke-width="1.2"/>
+        <text x="300" y="179" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">Domain</text>
+        <text x="300" y="193" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Model</text>
+        <rect x="348" y="156" width="76" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="348" y="156" width="76" height="48" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="386" y="179" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">Outbound</text>
+        <text x="386" y="193" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Port</text>
+        <rect x="468" y="84" width="92" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="468" y="84" width="92" height="48" rx="6" fill="rgba(23,38,31,0.03)" stroke="rgba(23,38,31,0.30)" stroke-width="1"/>
+        <text x="514" y="112" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">PostgreSQL</text>
+        <rect x="468" y="156" width="92" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="468" y="156" width="92" height="48" rx="6" fill="rgba(23,38,31,0.03)" stroke="rgba(23,38,31,0.30)" stroke-width="1"/>
+        <text x="514" y="184" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">金流 API</text>
+        <rect x="468" y="228" width="92" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="468" y="228" width="92" height="48" rx="6" fill="rgba(23,38,31,0.03)" stroke="rgba(23,38,31,0.30)" stroke-width="1"/>
+        <text x="514" y="256" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">Kafka</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

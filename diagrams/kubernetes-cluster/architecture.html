@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kubernetes 架構</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root { --color-paper: #f6f5ea; --color-ink: #17261f; --color-muted: #4b5a50; --color-accent: #1f5c8f; --font-sans: 'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', 'Noto Serif TC', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+    body { font-family: var(--font-sans); background: var(--color-paper); color: var(--color-ink); min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 3rem 2rem; }
+    .frame { max-width: 1200px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    .eyebrow { font-family: var(--font-mono); font-size: 0.66rem; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; color: var(--color-muted); margin-bottom: 0.5rem; }
+    h1 { font-family: var(--font-serif); font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem); font-weight: 400; line-height: 1.15; color: var(--color-ink); margin-bottom: 1.5rem; }
+    svg { width: 100%; min-width: 600px; max-width: 600px; display: block; }
+    @media print { .diagram-container { overflow-x: visible; } svg { min-width: 0; } }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Diagram Design</p>
+    <h1>Kubernetes 架構</h1>
+    <div class="diagram-container">
+      <svg viewBox="0 0 600 404" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="architecture-title architecture-desc">
+        <title id="architecture-title">Kubernetes 架構</title>
+        <desc id="architecture-desc">所有元件只和 kube-apiserver 溝通，apiserver 是唯一讀寫 etcd 的元件，kubelet 透過 CRI 讓 containerd 啟動 Pod</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4b5a50"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#1f5c8f"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2f6b4f"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#f6f5ea"/>
+        <rect x="40" y="100" width="520" height="136" rx="6" fill="rgba(23,38,31,0.025)" stroke="rgba(23,38,31,0.18)" stroke-width="0.8" stroke-dasharray="4,3"/>
+        <text x="50" y="114" fill="#4b5a50" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.08em">CONTROL PLANE</text>
+        <rect x="40" y="268" width="520" height="96" rx="6" fill="rgba(23,38,31,0.025)" stroke="rgba(23,38,31,0.18)" stroke-width="0.8" stroke-dasharray="4,3"/>
+        <text x="50" y="282" fill="#4b5a50" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.08em">WORKER NODE</text>
+        <line x1="300" y1="80" x2="300" y2="124" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <rect x="306" y="108" width="36" height="12" rx="2" fill="#f6f5ea"/>
+        <text x="324" y="117" fill="#56645a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">HTTPS</text>
+        <line x1="216" y1="172" x2="168" y2="172" stroke="#1f5c8f" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+        <line x1="432" y1="146" x2="384" y2="146" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="432" y1="198" x2="384" y2="198" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="308" y1="300" x2="308" y2="220" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <path d="M 132,300 L 132,260 Q 132,252 140,252 L 244,252 Q 252,252 252,244 L 252,220" fill="none" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="384" y1="324" x2="408" y2="324" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <rect x="220" y="40" width="160" height="40" rx="6" fill="#f6f5ea"/>
+        <rect x="220" y="40" width="160" height="40" rx="6" fill="rgba(23,38,31,0.03)" stroke="rgba(23,38,31,0.30)" stroke-width="1"/>
+        <text x="300" y="59" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">kubectl · CI</text>
+        <text x="300" y="73" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">client</text>
+        <rect x="216" y="124" width="168" height="96" rx="6" fill="#f6f5ea"/>
+        <rect x="216" y="124" width="168" height="96" rx="6" fill="rgba(31,92,143,0.08)" stroke="#1f5c8f" stroke-width="1.2"/>
+        <text x="300" y="171" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">kube-apiserver</text>
+        <text x="300" y="185" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">REST · AuthN/AuthZ · Admission</text>
+        <rect x="56" y="148" width="112" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="56" y="148" width="112" height="48" rx="6" fill="rgba(23,38,31,0.06)" stroke="rgba(23,38,31,0.45)" stroke-width="1"/>
+        <text x="112" y="171" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">etcd</text>
+        <text x="112" y="185" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">唯一狀態儲存</text>
+        <rect x="432" y="124" width="112" height="44" rx="6" fill="#f6f5ea"/>
+        <rect x="432" y="124" width="112" height="44" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="488" y="145" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">scheduler</text>
+        <text x="488" y="159" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">綁定 Pod → Node</text>
+        <rect x="432" y="176" width="112" height="44" rx="6" fill="#f6f5ea"/>
+        <rect x="432" y="176" width="112" height="44" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="488" y="197" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">controllers</text>
+        <text x="488" y="211" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">controller · cloud</text>
+        <rect x="56" y="300" width="152" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="56" y="300" width="152" height="48" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="132" y="323" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">kube-proxy</text>
+        <text x="132" y="337" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Service 規則</text>
+        <rect x="232" y="300" width="152" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="232" y="300" width="152" height="48" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="308" y="323" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">kubelet</text>
+        <text x="308" y="337" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">管理本機 Pod</text>
+        <rect x="408" y="300" width="136" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="408" y="300" width="136" height="48" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="476" y="323" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">containerd</text>
+        <text x="476" y="337" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">CRI · 啟動 Pod</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

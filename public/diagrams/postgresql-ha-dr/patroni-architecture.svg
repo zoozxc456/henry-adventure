@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 600 400" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="patroni-architecture-title patroni-architecture-desc" id="patroni-architecture-root">
+        <title id="patroni-architecture-title">Patroni 參考架構</title>
+        <desc id="patroni-architecture-desc">HAProxy 依 Patroni 健康檢查把 5000 導向 Primary、5001 導向 Replicas，三節點與 etcd 同步 Leader Key</desc>
+        <defs>
+      <style>#patroni-architecture-root { --color-paper: #f6f5ea; --color-ink: #17261f; --color-muted: #4b5a50; --color-accent: #1f5c8f; --font-sans: 'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', 'Noto Serif TC', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #patroni-architecture-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #patroni-architecture-root .diagram-container { width: 100%; overflow-x: auto; }
+      @media print {
+#patroni-architecture-root .diagram-container { overflow-x: visible; }
+}</style>
+          <marker id="patroni-architecture-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4b5a50"/></marker>
+          <marker id="patroni-architecture-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#1f5c8f"/></marker>
+          <marker id="patroni-architecture-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2f6b4f"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#f6f5ea"/>
+        <line x1="300" y1="80" x2="300" y2="112" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#patroni-architecture-arrow)"/>
+        <path d="M 260,156 L 260,172 Q 260,180 252,180 L 128,180 Q 120,180 120,188 L 120,200" fill="none" stroke="#1f5c8f" stroke-width="1.2" marker-end="url(#patroni-architecture-arrow-accent)"/>
+        <line x1="300" y1="156" x2="300" y2="200" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#patroni-architecture-arrow)"/>
+        <path d="M 340,156 L 340,172 Q 340,180 348,180 L 472,180 Q 480,180 480,188 L 480,200" fill="none" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#patroni-architecture-arrow)"/>
+        <line x1="120" y1="248" x2="120" y2="312" stroke="#4b5a50" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#patroni-architecture-arrow)"/>
+        <line x1="300" y1="248" x2="300" y2="312" stroke="#4b5a50" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#patroni-architecture-arrow)"/>
+        <line x1="480" y1="248" x2="480" y2="312" stroke="#4b5a50" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#patroni-architecture-arrow)"/>
+        <rect x="220" y="40" width="160" height="40" rx="6" fill="#f6f5ea"/>
+        <rect x="220" y="40" width="160" height="40" rx="6" fill="#17261f" stroke="#17261f" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+        <text x="300" y="59" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">應用程式</text>
+        <text x="300" y="73" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Npgsql</text>
+        <rect x="180" y="112" width="240" height="44" rx="6" fill="#f6f5ea"/>
+        <rect x="180" y="112" width="240" height="44" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="300" y="133" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">HAProxy</text>
+        <text x="300" y="147" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">:5000 → Primary · :5001 → Replicas</text>
+        <rect x="40" y="200" width="160" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="40" y="200" width="160" height="48" rx="6" fill="#1f5c8f" stroke="#1f5c8f" stroke-width="1.2" fill-opacity="0.08"/>
+        <rect x="48" y="206" width="48" height="12" rx="2" fill="none" stroke="#1f5c8f" stroke-width="0.8" stroke-opacity="0.5"/>
+        <text x="72" y="215" fill="#1f5c8f" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">PRIMARY</text>
+        <text x="120" y="223" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">Node 1</text>
+        <text x="120" y="237" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Patroni :8008 + PG</text>
+        <rect x="220" y="200" width="160" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="220" y="200" width="160" height="48" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <rect x="228" y="206" width="48" height="12" rx="2" fill="none" stroke="#17261f" stroke-width="0.8" stroke-opacity="0.35"/>
+        <text x="252" y="215" fill="#4b5a50" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">REPLICA</text>
+        <text x="300" y="223" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">Node 2</text>
+        <text x="300" y="237" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Patroni :8008 + PG</text>
+        <rect x="400" y="200" width="160" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="400" y="200" width="160" height="48" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <rect x="408" y="206" width="48" height="12" rx="2" fill="none" stroke="#17261f" stroke-width="0.8" stroke-opacity="0.35"/>
+        <text x="432" y="215" fill="#4b5a50" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">REPLICA</text>
+        <text x="480" y="223" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">Node 3</text>
+        <text x="480" y="237" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Patroni :8008 + PG</text>
+        <rect x="40" y="312" width="520" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="40" y="312" width="520" height="48" rx="6" fill="#17261f" stroke="#17261f" stroke-width="1" fill-opacity="0.06" stroke-opacity="0.45"/>
+        <text x="300" y="335" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">etcd × 3</text>
+        <text x="300" y="349" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">DCS · Leader Key + TTL</text>
+      </svg>

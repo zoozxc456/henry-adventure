@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 600 480" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="troubleshooting-sop-title troubleshooting-sop-desc" id="troubleshooting-sop-root">
+        <title id="troubleshooting-sop-title">分層排錯 SOP</title>
+        <desc id="troubleshooting-sop-desc">服務打不通時由內而外逐層檢查：服務、Port、本機請求、外部請求，最後才查 DNS</desc>
+        <defs>
+      <style>#troubleshooting-sop-root { --color-paper: #f6f5ea; --color-ink: #17261f; --color-muted: #4b5a50; --color-accent: #1f5c8f; --font-sans: 'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', 'Noto Serif TC', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #troubleshooting-sop-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #troubleshooting-sop-root .diagram-container { width: 100%; overflow-x: auto; }
+      @media print {
+#troubleshooting-sop-root .diagram-container { overflow-x: visible; }
+}</style>
+          <marker id="troubleshooting-sop-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4b5a50"/></marker>
+          <marker id="troubleshooting-sop-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#1f5c8f"/></marker>
+          <marker id="troubleshooting-sop-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2f6b4f"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#f6f5ea"/>
+        <line x1="280" y1="64" x2="360" y2="64" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#troubleshooting-sop-arrow)"/>
+        <rect x="304" y="44" width="32" height="12" rx="2" fill="#f6f5ea"/>
+        <text x="320" y="53" fill="#56645a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">FAIL</text>
+        <line x1="160" y1="88" x2="160" y2="128" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#troubleshooting-sop-arrow)"/>
+        <rect x="174" y="102" width="20" height="12" rx="2" fill="#f6f5ea"/>
+        <text x="184" y="111" fill="#56645a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">OK</text>
+        <line x1="280" y1="152" x2="360" y2="152" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#troubleshooting-sop-arrow)"/>
+        <rect x="304" y="132" width="32" height="12" rx="2" fill="#f6f5ea"/>
+        <text x="320" y="141" fill="#56645a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">FAIL</text>
+        <line x1="160" y1="176" x2="160" y2="216" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#troubleshooting-sop-arrow)"/>
+        <rect x="174" y="190" width="20" height="12" rx="2" fill="#f6f5ea"/>
+        <text x="184" y="199" fill="#56645a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">OK</text>
+        <line x1="280" y1="240" x2="360" y2="240" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#troubleshooting-sop-arrow)"/>
+        <rect x="304" y="220" width="32" height="12" rx="2" fill="#f6f5ea"/>
+        <text x="320" y="229" fill="#56645a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">FAIL</text>
+        <line x1="160" y1="264" x2="160" y2="304" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#troubleshooting-sop-arrow)"/>
+        <rect x="174" y="278" width="20" height="12" rx="2" fill="#f6f5ea"/>
+        <text x="184" y="287" fill="#56645a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">OK</text>
+        <line x1="280" y1="328" x2="360" y2="328" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#troubleshooting-sop-arrow)"/>
+        <rect x="304" y="308" width="32" height="12" rx="2" fill="#f6f5ea"/>
+        <text x="320" y="317" fill="#56645a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">FAIL</text>
+        <line x1="160" y1="352" x2="160" y2="392" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#troubleshooting-sop-arrow)"/>
+        <rect x="174" y="366" width="20" height="12" rx="2" fill="#f6f5ea"/>
+        <text x="184" y="375" fill="#56645a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">OK</text>
+        <rect x="40" y="40" width="240" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="40" y="40" width="240" height="48" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="160" y="63" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">服務是否 active？</text>
+        <text x="160" y="77" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">systemctl status</text>
+        <rect x="360" y="40" width="200" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="360" y="40" width="200" height="48" rx="6" fill="#17261f" stroke="#17261f" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+        <text x="460" y="63" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">journalctl</text>
+        <text x="460" y="77" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">服務日誌</text>
+        <rect x="40" y="128" width="240" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="40" y="128" width="240" height="48" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="160" y="151" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">Port 是否 LISTEN？</text>
+        <text x="160" y="165" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ss -tlnp</text>
+        <rect x="360" y="128" width="200" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="360" y="128" width="200" height="48" rx="6" fill="#17261f" stroke="#17261f" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+        <text x="460" y="151" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">設定檔</text>
+        <text x="460" y="165" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">listen 位址</text>
+        <rect x="40" y="216" width="240" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="40" y="216" width="240" height="48" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="160" y="239" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">本機 curl 正常？</text>
+        <text x="160" y="253" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">curl localhost</text>
+        <rect x="360" y="216" width="200" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="360" y="216" width="200" height="48" rx="6" fill="#17261f" stroke="#17261f" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+        <text x="460" y="239" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">應用日誌</text>
+        <text x="460" y="253" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">app log</text>
+        <rect x="40" y="304" width="240" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="40" y="304" width="240" height="48" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="160" y="327" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">外部 curl 正常？</text>
+        <text x="160" y="341" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">curl from remote</text>
+        <rect x="360" y="304" width="200" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="360" y="304" width="200" height="48" rx="6" fill="#17261f" stroke="#17261f" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+        <text x="460" y="327" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">防火牆</text>
+        <text x="460" y="341" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ufw / nftables</text>
+        <rect x="40" y="392" width="240" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="40" y="392" width="240" height="48" rx="6" fill="#1f5c8f" stroke="#1f5c8f" stroke-width="1.2" fill-opacity="0.08"/>
+        <text x="160" y="415" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">DNS 解析正常？</text>
+        <text x="160" y="429" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">dig</text>
+      </svg>
