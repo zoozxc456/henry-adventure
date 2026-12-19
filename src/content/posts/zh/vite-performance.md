@@ -100,7 +100,7 @@ new PerformanceObserver((list) => {
 }).observe({ type: 'largest-contentful-paint', buffered: true })
 ```
 
-實務上 Henry 會直接用 Google 的 `web-vitals` 套件收集三個指標，送到後端或可觀測性平台，跟後端 API 延遲放在同一張儀表板上看，做法可以參考 [可觀測性三要素](/posts/observability-otel/) 那篇
+實務上直接用 Google 的 `web-vitals` 套件收集三個指標，送到後端或可觀測性平台，跟後端 API 延遲放在同一張儀表板上看，做法可以參考 [可觀測性三要素](/posts/observability-otel/) 那篇
 
 ## Where：三個階段的建議
 

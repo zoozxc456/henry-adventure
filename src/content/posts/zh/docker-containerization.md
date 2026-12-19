@@ -197,7 +197,7 @@ ENTRYPOINT ["/app"]
 - **`:nonroot`**：Distroless 內建 UID 65532 的非 root 使用者
 - **標籤會更新**：Distroless 會隨 Debian 新版推出對應映像檔，選用前到官方 Repo 確認目前建議的版本
 
-Henry 日常寫的是 ASP.NET Core，同樣的思路用 SDK 映像檔編譯、用精簡的 runtime 映像檔執行：
+ASP.NET Core 也是同樣的思路，用 SDK 映像檔編譯、用精簡的 runtime 映像檔執行：
 
 ```dockerfile
 # syntax=docker/dockerfile:1

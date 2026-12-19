@@ -179,7 +179,7 @@ htop 常用鍵：`F4` 過濾、`F5` 樹狀、`F6` 選排序欄位、`F9` 送訊�
 
 systemd 是 PID 1，負責開機、服務生命週期、日誌（journald）、排程（timer）和資源限制（cgroups），所有東西都用 Unit 描述：`.service`、`.timer`、`.socket`、`.target`、`.mount`
 
-一個生產級的 service unit 長這樣，Henry 部署 .NET 服務時 `ExecStart` 換成 `dotnet /srv/app/Api.dll` 就能直接用：
+一個生產級的 service unit 長這樣，部署 .NET 服務時 `ExecStart` 換成 `dotnet /srv/app/Api.dll` 就能直接用：
 
 ```ini
 # /etc/systemd/system/app.service

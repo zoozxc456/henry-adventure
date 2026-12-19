@@ -36,7 +36,7 @@ DNS 不是一台巨大的伺服器，而是分散式的樹狀階層：
   <figcaption>客戶端只做一次遞迴查詢，遞迴解析器負責後面的迭代查詢</figcaption>
 </figure>
 
-TTL 是雙面刃：設長了快取命中率高，但換 IP 時舊記錄會留很久，Henry 的習慣是搬機器前一兩天先把 TTL 調到 300 秒，切換完再調回來
+TTL 是雙面刃：設長了快取命中率高，但換 IP 時舊記錄會留很久，做法是搬機器前一兩天先把 TTL 調到 300 秒，切換完再調回來
 
 ## What：常見記錄類型
 
@@ -90,7 +90,7 @@ ECS（EDNS Client Subnet，RFC 7871）讓遞迴解析器把使用者的子網（
 
 ## How：內外網解析不一致怎麼查
 
-Split-Brain 用起來方便，出事時最容易混淆，Henry 的排查順序：
+Split-Brain 用起來方便，出事時最容易混淆，排查順序：
 
 ```bash
 resolvectl status                    # 這台機器實際在問哪台 DNS

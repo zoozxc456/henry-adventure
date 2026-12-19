@@ -566,7 +566,7 @@ kubectl explain deployment.spec.strategy               # 查欄位說明，不�
 kubectl auth can-i list secrets -n shop --as=system:serviceaccount:shop:default   # 驗證 RBAC 權限
 ```
 
-排錯順序建議：**Events、日誌、資源規格、網路**，超過一半的 Pod 問題在 `kubectl describe` 最下方的 Events 就能找到答案，Henry 用 chiseled 映像檔（沒有 shell）時，`kubectl debug` 幾乎是唯一能進去看的辦法
+排錯順序建議：**Events、日誌、資源規格、網路**，超過一半的 Pod 問題在 `kubectl describe` 最下方的 Events 就能找到答案，用 chiseled 映像檔（沒有 shell）時，`kubectl debug` 幾乎是唯一能進去看的辦法
 
 ## Lab：以 k3s 部署完整應用
 

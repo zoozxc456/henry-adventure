@@ -353,7 +353,7 @@ Transaction 模式下，同一個客戶端的兩個交易**可能落在不同的
 
 > PgBouncer 1.21 起 Transaction 模式支援「協定層級」的 Prepared Statement（多數驅動使用的方式），需要把 `max_prepared_statements` 設成大於 0，各版本預設值不同，請以實際安裝版本的官方文件為準，SQL 指令層級的 `PREPARE` 仍不支援
 
-.NET 的坑在這裡：Npgsql 預設就有自己的連線池與自動 Prepare，前面再接 PgBouncer 要想清楚兩層怎麼配合，應用端的池子可以設小一點，避免兩層都在排隊卻找不到瓶頸，Npgsql 搭配 PgBouncer 的相關設定（例如連線重置與 Prepare 行為）請對照 Npgsql 官方文件的 PgBouncer 章節，Henry 不在這裡硬記參數名稱
+.NET 的坑在這裡：Npgsql 預設就有自己的連線池與自動 Prepare，前面再接 PgBouncer 要想清楚兩層怎麼配合，應用端的池子可以設小一點，避免兩層都在排隊卻找不到瓶頸，Npgsql 搭配 PgBouncer 的相關設定（例如連線重置與 Prepare 行為）請對照 Npgsql 官方文件的 PgBouncer 章節，這裡不硬記參數名稱
 
 ```cs
 // 應用端連線池設小，真正的上限交給 PgBouncer

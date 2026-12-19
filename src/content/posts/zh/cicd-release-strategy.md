@@ -410,7 +410,7 @@ spec:
 - 遷移與程式部署分開進行，遷移一律「先加、後刪」
 - 大表加索引用 `CREATE INDEX CONCURRENTLY`，回填分批進行，避免長時間鎖表（PostgreSQL 細節見 [效能調優與連線管理](/posts/postgresql-performance/)）
 - 破壞性變更（刪欄位、改型別）永遠延後到至少一個完整發布週期之後
-- EF Core 的 Migration 預設是一次性套用，要做 Expand-and-Contract 就得把一個 Migration 拆成多個、分別跟著不同版本發布，Henry 的習慣是 Migration 單獨一個 Pipeline Job，且永遠先於程式部署
+- EF Core 的 Migration 預設是一次性套用，要做 Expand-and-Contract 就得把一個 Migration 拆成多個、分別跟著不同版本發布，做法是 Migration 單獨一個 Pipeline Job，且永遠先於程式部署
 
 部署後驗證要看使用者實際感受到的指標，不是「Pod 有沒有起來」：
 

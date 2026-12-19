@@ -128,7 +128,7 @@ export const useUserStore = defineStore('user', () => {
 
 ## How：組件設計三劍客
 
-組件要高內聚、低耦合，Henry 在 Vue 3 專案裡靠三個工具：
+組件要高內聚、低耦合，在 Vue 3 專案裡靠三個工具：
 
 - **Composables**：以 `use` 開頭的函式，把業務邏輯從組件抽出來，概念類似 React Hooks
 - **Provide / Inject**：祖先組件提供、子孫組件注入，避免 props 一層一層往下傳（Prop Drilling）

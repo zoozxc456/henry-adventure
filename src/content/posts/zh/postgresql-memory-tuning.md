@@ -311,7 +311,7 @@ VACUUM 只能回收對**所有**仍在執行的交易都不可見的 Dead Tuple�
 | 廢棄的 Replication Slot | `pg_replication_slots.active = false` | 確認不用後 `pg_drop_replication_slot()` |
 | 未完成的兩階段提交 | `pg_prepared_xacts` | `COMMIT PREPARED` 或 `ROLLBACK PREPARED` |
 
-`idle in transaction` 在 .NET 專案裡最常見的成因，是開了 `BeginTransactionAsync()` 之後在交易裡呼叫外部 API 或做很久的運算，Henry 的規矩是交易內只碰資料庫，外部呼叫一律移到交易外，需要一致性就用 [Outbox](/posts/ddd-domain-event-outbox/)
+`idle in transaction` 在 .NET 專案裡最常見的成因，是開了 `BeginTransactionAsync()` 之後在交易裡呼叫外部 API 或做很久的運算，規矩是交易內只碰資料庫，外部呼叫一律移到交易外，需要一致性就用 [Outbox](/posts/ddd-domain-event-outbox/)
 
 ```sql
 -- 持有最老快照的連線

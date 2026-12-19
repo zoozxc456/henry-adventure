@@ -352,7 +352,7 @@ spec:
 
 > 和 Docker 不同，Kubernetes 預設不會套用 seccomp，除非 kubelet 啟用了 `SeccompDefault`，否則 Pod 的 seccomp 是 `Unconfined`，務必在 Pod 層級設定 `seccompProfile.type: RuntimeDefault`，這也是 Restricted 標準的必要條件
 
-另外 `readOnlyRootFilesystem: true` 對 .NET 應用也要留意：Kestrel、Data Protection 金鑰環、`Path.GetTempPath()` 都可能寫檔，Henry 的做法是掛 `emptyDir` 到 `/tmp`，再用環境變數（如 `DOTNET_BUNDLE_EXTRACT_BASE_DIR`）或設定把其他寫入路徑導過去，哪些路徑會寫以實際跑起來的錯誤訊息為準
+另外 `readOnlyRootFilesystem: true` 對 .NET 應用也要留意：Kestrel、Data Protection 金鑰環、`Path.GetTempPath()` 都可能寫檔，做法是掛 `emptyDir` 到 `/tmp`，再用環境變數（如 `DOTNET_BUNDLE_EXTRACT_BASE_DIR`）或設定把其他寫入路徑導過去，哪些路徑會寫以實際跑起來的錯誤訊息為準
 
 PodSecurityPolicy 已在 Kubernetes 1.25 移除，取而代之的是內建的 **Pod Security Admission（PSA）**，依三種標準檢查 Pod：
 

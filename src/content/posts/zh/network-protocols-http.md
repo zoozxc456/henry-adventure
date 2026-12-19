@@ -291,7 +291,7 @@ HTTP 是無狀態的，每個請求彼此獨立，狀態靠 Cookie、Session 或
 - **微服務之間（gRPC）**：用 HTTP/2，Nginx 改用 `grpc_pass`
 - **淘汰舊優化**：Domain Sharding、大量合併檔案在 HTTP/2 下反而降低快取效率和多工效益
 
-Kestrel 本身也支援 HTTP/3（依賴 MsQuic，各平台與 .NET 版本的支援狀況請查官方文件），不過 Henry 的習慣是讓 Nginx 或 CDN 在入口處理 HTTP/3，後端維持單純的 HTTP/1.1 或 HTTP/2
+Kestrel 本身也支援 HTTP/3（依賴 MsQuic，各平台與 .NET 版本的支援狀況請查官方文件），實務上讓 Nginx 或 CDN 在入口處理 HTTP/3，後端維持單純的 HTTP/1.1 或 HTTP/2
 
 ## Lab：拆解一個 HTTPS 請求
 

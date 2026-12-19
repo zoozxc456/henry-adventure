@@ -130,7 +130,7 @@ Log Compaction 適合「最新狀態」型資料，例如會員資料、商品�
 | `acks=1` | Leader 寫入就回應 | Leader 寫完、Follower 複製前掛掉 | 對延遲極敏感 |
 | `acks=all` | 所有 ISR 寫入才回應 | 搭配 `min.insync.replicas=2` 時要同時失去所有已同步副本 | **生產環境預設** |
 
-Java Client 從 Kafka 3.0 起預設就是 `acks=all` 加 `enable.idempotence=true`，很多舊文章寫「預設 acks=1」是 2.x 以前的行為，其他語言的 Client 預設值不一定相同，Henry 的習慣是在設定裡明寫，不依賴預設
+Java Client 從 Kafka 3.0 起預設就是 `acks=all` 加 `enable.idempotence=true`，很多舊文章寫「預設 acks=1」是 2.x 以前的行為，其他語言的 Client 預設值不一定相同，實務上在設定裡明寫，不依賴預設
 
 **冪等 Producer**
 
@@ -205,7 +205,7 @@ Consumer 的核心是不斷 `poll()` 的迴圈：拉一批、處理、提交 Off
 | At-least-once | 處理成功才提交 | 處理完、提交前當掉，訊息**重複** | **最常見**，搭配冪等消費 |
 | Exactly-once | 把輸出和提交 Offset 綁進同一個 Transaction | 不漏不重，但只限 Kafka 讀寫 Kafka | 金額統計、Kafka Streams |
 
-At-least-once 加冪等消費是 Henry 的預設組合，Confluent.Kafka 的寫法：
+At-least-once 加冪等消費是預設組合，Confluent.Kafka 的寫法：
 
 ```cs
 var config = new ConsumerConfig
