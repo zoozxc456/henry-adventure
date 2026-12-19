@@ -76,7 +76,7 @@ public sealed class Order : AggregateRoot<OrderId>
 }
 ```
 
-為了 EF Core，領域模型只讓步了一件事：`Order` 和 `OrderLine` 各多一個私有的無參數建構子，這是 Henry 可以接受的代價，它對外完全不可見
+為了 EF Core，領域模型只讓步了一件事：`Order` 和 `OrderLine` 各多一個私有的無參數建構子，這是可以接受的代價，它對外完全不可見
 
 接著是設定類別，放在 `Sales.Infrastructure`：
 
@@ -181,7 +181,7 @@ public sealed class SalesDbContext(DbContextOptions<SalesDbContext> options) : D
 - **直接對應領域模型**：程式碼少，EF Core 的變更追蹤與並行控制直接可用，代價是領域模型要為 ORM 留私有建構子
 - **分開的持久化模型**：領域模型完全乾淨，但每個欄位都要寫兩次加一個 Mapper，變更追蹤也要自己處理
 
-Henry 的預設是第一種，EF Core 的 Fluent API 已經強到足以對應絕大多數的領域模型，只有在資料表結構是老系統留下來、跟領域模型差太多的時候，才會用第二種，這時候 Mapper 其實就是一層 Anti-Corruption Layer
+預設選第一種，EF Core 的 Fluent API 已經強到足以對應絕大多數的領域模型，只有在資料表結構是老系統留下來、跟領域模型差太多的時候，才會用第二種，這時候 Mapper 其實就是一層 Anti-Corruption Layer
 
 ## Where：查詢端繞過領域模型
 
@@ -320,4 +320,4 @@ public class EfOrderRepositoryTests
 5. [Domain Event 與 Transactional Outbox](/posts/ddd-domain-event-outbox/)：事件與資料同一個交易寫入，消費端要冪等
 6. Repository 與 EF Core（本篇）：Repository 以 Aggregate 為單位，查詢端直接繞過
 
-如果只能帶走一句話，Henry 會選這句：**先把邊界切對，再把規則關進模型裡**，CRUD 就讓它是 CRUD，把力氣留給真正有複雜規則的核心領域
+如果只能帶走一句話，就是這句：**先把邊界切對，再把規則關進模型裡**，CRUD 就讓它是 CRUD，把力氣留給真正有複雜規則的核心領域

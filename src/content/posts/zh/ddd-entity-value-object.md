@@ -135,7 +135,7 @@ public sealed record Money(decimal Amount, string Currency)
 }
 ```
 
-需要驗證的 Value Object，Henry 習慣用「私有建構子加工廠方法」，確保世界上不存在格式錯誤的 `Email`：
+需要驗證的 Value Object 用「私有建構子加工廠方法」來建立，確保世界上不存在格式錯誤的 `Email`：
 
 ```cs
 public sealed record Email

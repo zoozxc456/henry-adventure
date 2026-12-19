@@ -223,7 +223,7 @@ public sealed class CancelOrderWhenStockUnavailable(IOrderRepository orders, IUn
 }
 ```
 
-> 守則是預設值，不是法律，Inventory 收到 `OrderPlaced` 時，一張訂單有好幾個 SKU，要嘛全部保留、要嘛全部不保留，Henry 實務上會在同一個交易裡改這幾個 `StockItem`，因為它們在同一個 Context、同一個資料庫，而且「全有或全無」本身就是業務規則，破例可以，但要知道自己在破例、為什麼破例
+> 守則是預設值，不是法律，Inventory 收到 `OrderPlaced` 時，一張訂單有好幾個 SKU，要嘛全部保留、要嘛全部不保留，實務上可以在同一個交易裡改這幾個 `StockItem`，因為它們在同一個 Context、同一個資料庫，而且「全有或全無」本身就是業務規則，破例可以，但要知道自己在破例、為什麼破例
 
 ## 規則需要別的 Aggregate 的資料怎麼辦？
 

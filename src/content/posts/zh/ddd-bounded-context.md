@@ -76,7 +76,7 @@ namespace Billing
 
 ## How：用 Event Storming 找出邊界
 
-詞彙對齊之後，下一步是把邊界畫出來，Henry 最常用的方法是 Event Storming，找業務、PM、工程師一起，拿便利貼在白板上把整個流程貼出來：
+詞彙對齊之後，下一步是把邊界畫出來，最實用的方法是 Event Storming，找業務、PM、工程師一起，拿便利貼在白板上把整個流程貼出來：
 
 1. **橘色：領域事件**：每個人寫下流程中「已經發生」的事，用過去式，例如「訂單已成立」、「貨品已揀出」、「款項已收到」
 2. **排出時間軸**：把事件由左到右排好，重複的合併，順序有爭議的地方特別標出來
@@ -111,7 +111,7 @@ namespace Billing
 
 ## Where：Bounded Context 在 .NET 專案裡長什麼樣子
 
-找到邊界之後，Henry 不建議一開始就拆成微服務，而是先做**模組化單體（Modular Monolith）**：一次部署，但每個 Context 是一組獨立的專案
+找到邊界之後，不用急著拆成微服務，先做**模組化單體（Modular Monolith）**：一次部署，但每個 Context 是一組獨立的專案
 
 ```txt
 Shop/
@@ -208,7 +208,7 @@ Context 之間的關係，其實就是團隊之間的關係，把它畫出來，
 - **Anti-Corruption Layer**：老 ERP 的模型太亂，Billing 用一層 Translator 把它擋在外面，[上一篇](/posts/ddd-strategic-tactical/)有完整範例
 - **Shared Kernel**：兩個 Context 共用一小塊程式碼，例如 `Money`，改動要雙方同意，能不用就不用
 
-Shared Kernel 最容易被濫用，一開始只放 `Money`，半年後 `Shop.Shared` 裡面有 `Order`、`Customer`、各種 Helper，邊界就這樣被吃掉了，Henry 的原則是：**寧可重複幾個小型別，也不要共用領域模型**
+Shared Kernel 最容易被濫用，一開始只放 `Money`，半年後 `Shop.Shared` 裡面有 `Order`、`Customer`、各種 Helper，邊界就這樣被吃掉了，原則是：**寧可重複幾個小型別，也不要共用領域模型**
 
 ## When：什麼時候拆成微服務？
 
