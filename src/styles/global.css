@@ -218,3 +218,11 @@ mark, .ink { background: linear-gradient(transparent 62%, var(--marker) 62%); co
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
   .js [data-reveal]:not(.is-in) { transform: none; }
 }
+/* ---------- wide desktop: use the empty side space ---------- */
+@media (min-width: 1260px) {
+  /* leave ~500px for the floating TOC beside the card (see posts/[slug].astro) */
+  :root { --wrap: clamp(760px, calc(100vw - 500px), 1040px); }
+  .prose { font-size: 18px; }
+  .prose figure.diagram img { max-width: 720px; }
+}
+
