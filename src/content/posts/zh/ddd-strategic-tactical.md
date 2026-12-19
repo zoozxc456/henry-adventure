@@ -351,6 +351,13 @@ Ordering/
     └── Ordering.Domain.Tests/      # 不需要資料庫，毫秒內跑完
 ```
 
+依賴方向整理成這張圖：
+
+<figure class="diagram" tabindex="0">
+  <img src="/diagrams/ddd-strategic-tactical/dependency-rings.svg" alt="同心圓由外到內依序是 Api、Infrastructure、Application、Domain，依賴一律由外向內指向 Domain" width="640" height="424" loading="lazy" decoding="async">
+  <figcaption>依賴一律往內指，Infrastructure 是去實作 Domain 定義的介面，不是反過來依賴它</figcaption>
+</figure>
+
 Domain 專案沒有任何 NuGet 套件與專案參照，所以 `Order` 的規則可以直接 `new` 出來測，不需要 Mock 資料庫
 
 ## When：什麼時候不要用 DDD？

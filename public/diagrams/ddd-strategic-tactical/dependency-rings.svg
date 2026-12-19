@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 640 424" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="ddd-rings-title ddd-rings-desc" id="dependency-rings-root">
+        <title id="ddd-rings-title">DDD 專案分層與依賴方向</title>
+        <desc id="ddd-rings-desc">同心圓由外到內為 Api、Infrastructure、Application、Domain，依賴一律由外向內指向 Domain。</desc>
+        <defs>
+      <style>@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500;600&amp;family=Noto+Serif:ital@0;1&amp;family=Noto+Sans+KR:wght@400;500;600&amp;family=Noto+Serif+KR:wght@400&amp;family=Noto+Sans+TC:wght@400;500;600&amp;family=Noto+Serif+TC:wght@400&amp;display=swap');
+      #dependency-rings-root { --color-paper:   #f6f5ea;
+      --color-ink:     #17261f;
+      --color-muted:   #4b5a50;
+      --color-accent:  #1f5c8f;
+      --font-sans:     'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', 'Noto Serif TC', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace; }
+      #dependency-rings-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #dependency-rings-root .diagram-container { width: 100%; overflow-x: auto; }
+      @media print {
+#dependency-rings-root .diagram-container { overflow-x: visible; }
+}</style>
+          <marker id="dependency-rings-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4b5a50"/></marker>
+          <marker id="dependency-rings-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#1f5c8f"/></marker>
+          <marker id="dependency-rings-arrow-open" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polyline points="0 0, 8 3, 0 6" fill="none" stroke="#4b5a50" stroke-width="1.2"/></marker>
+          <marker id="dependency-rings-arrow-open-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polyline points="0 0, 8 3, 0 6" fill="none" stroke="#1f5c8f" stroke-width="1.2"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#f6f5ea"/>
+        <circle cx="200" cy="196" r="176" fill="#f6f5ea"/>
+        <circle cx="200" cy="196" r="176" fill="#4b5a50" stroke="#4b5a50" stroke-width="1.2" fill-opacity="0.16"/>
+        <circle cx="200" cy="196" r="132" fill="#f6f5ea"/>
+        <circle cx="200" cy="196" r="132" fill="#2f6b4f" stroke="#2f6b4f" stroke-width="1.2" fill-opacity="0.16"/>
+        <circle cx="200" cy="196" r="88" fill="#f6f5ea"/>
+        <circle cx="200" cy="196" r="88" fill="#b07a0a" stroke="#9a6a08" stroke-width="1.2" fill-opacity="0.16"/>
+        <circle cx="200" cy="196" r="44" fill="#f6f5ea"/>
+        <circle cx="200" cy="196" r="44" fill="#1f5c8f" stroke="#1f5c8f" stroke-width="1.2" fill-opacity="0.10"/>
+        <text x="200" y="39" fill="#4b5a50" font-size="13" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">Api</text>
+        <text x="200" y="54" fill="#4b5a50" font-size="10" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">組裝</text>
+        <text x="200" y="83" fill="#2f6b4f" font-size="13" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">Infrastructure</text>
+        <text x="200" y="98" fill="#2f6b4f" font-size="10" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">技術實作</text>
+        <text x="200" y="127" fill="#9a6a08" font-size="13" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">Application</text>
+        <text x="200" y="142" fill="#9a6a08" font-size="10" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">流程協調</text>
+        <text x="200" y="195" fill="#1f5c8f" font-size="13" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">Domain</text>
+        <text x="200" y="211" fill="#1f5c8f" font-size="10" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">業務規則</text>
+        <line x1="30" y1="196" x2="62" y2="196" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#dependency-rings-arrow)"/>
+        <line x1="74" y1="196" x2="106" y2="196" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#dependency-rings-arrow)"/>
+        <line x1="118" y1="196" x2="150" y2="196" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#dependency-rings-arrow)"/>
+        <line x1="209" y1="176" x2="408" y2="176" stroke="#1f5c8f" stroke-opacity="0.7" stroke-width="1"/>
+        <circle cx="209" cy="176" r="2.5" fill="#1f5c8f"/>
+        <text x="416" y="180" fill="#17261f" font-size="12" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="start">Order、Money、IOrderRepository</text>
+        <text x="416" y="196" fill="#1f5c8f" font-size="11" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="start">不引用任何專案或套件</text>
+        <line x1="255" y1="232" x2="408" y2="232" stroke="#9a6a08" stroke-opacity="0.7" stroke-width="1"/>
+        <circle cx="255" cy="232" r="2.5" fill="#9a6a08"/>
+        <text x="416" y="236" fill="#17261f" font-size="12" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="start">PlaceOrderHandler</text>
+        <text x="416" y="252" fill="#9a6a08" font-size="11" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="start">IEventPublisher</text>
+        <line x1="260" y1="288" x2="408" y2="288" stroke="#2f6b4f" stroke-opacity="0.7" stroke-width="1"/>
+        <circle cx="260" cy="288" r="2.5" fill="#2f6b4f"/>
+        <text x="416" y="292" fill="#17261f" font-size="12" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="start">EF Core Repository</text>
+        <text x="416" y="308" fill="#2f6b4f" font-size="11" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="start">Outbox、訊息佇列</text>
+        <line x1="243" y1="344" x2="408" y2="344" stroke="#4b5a50" stroke-opacity="0.7" stroke-width="1"/>
+        <circle cx="243" cy="344" r="2.5" fill="#4b5a50"/>
+        <text x="416" y="348" fill="#17261f" font-size="12" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="start">Minimal API</text>
+        <text x="416" y="364" fill="#4b5a50" font-size="11" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="start">DI 組裝</text>
+        <line x1="24" y1="404" x2="52" y2="404" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#dependency-rings-arrow)"/>
+        <text x="62" y="408" fill="#4b5a50" font-size="11" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="start">依賴方向，只能由外向內</text>
+      </svg>
