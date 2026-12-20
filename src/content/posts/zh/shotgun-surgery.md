@@ -1,7 +1,7 @@
 ---
 title: 霰彈式修改（Shotgun Surgery）
 description: "一個小需求要改十個檔案，改了九個就以為做完了，用 5W1H 拆解 Shotgun Surgery，再用 C# 訂單驗證示範 Move Method 把散落的職責收回來"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [code-smells, refactoring, csharp]
 series: code-smells
 seriesOrder: 13

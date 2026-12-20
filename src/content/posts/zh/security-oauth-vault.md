@@ -1,7 +1,7 @@
 ---
 title: 系統與網路安全：OAuth2、OIDC、JWT、RBAC、cert-manager 與 Vault
 description: "三道防線：你是誰與能做什麼（OAuth 2.0 的 PKCE 流程、OIDC、JWT 驗證與常見攻擊、RBAC 與 Kubernetes RBAC）、傳輸有沒有被看到（cert-manager 自動簽發與 HSTS）、密碼放在哪（Kubernetes Secret 靜態加密與 Vault 動態憑證），附 ASP.NET Core 驗證範例與三組 Lab"
-pubDate: 2026-12-18
+pubDate: 2026-11-06
 tags: [security, oauth, vault, kubernetes]
 series: architect-handbook
 seriesOrder: 16

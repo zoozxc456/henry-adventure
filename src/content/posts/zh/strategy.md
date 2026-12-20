@@ -1,7 +1,7 @@
 ---
 title: 策略模式（Strategy）
 description: "運費計算寫成一個 switch，每加一家物流就改一次，用 5W1H 拆解 Strategy：把可替換的演算法抽成獨立的物件，再看 Func 委派、DI 與 Keyed Services 怎麼讓它在現代 C# 裡縮得很小"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [design-patterns, csharp, behavioral]
 series: design-patterns
 seriesOrder: 21

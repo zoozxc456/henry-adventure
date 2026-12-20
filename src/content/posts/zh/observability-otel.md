@@ -1,7 +1,7 @@
 ---
 title: 可觀測性三要素實戰：Prometheus、Loki 與 OpenTelemetry 分散式追蹤
 description: "系統出事時，能多快回答哪裡壞了、為什麼壞：從 RED 與 USE 與 SLO 挑指標，Prometheus 的 Pull 模型與 PromQL 與 Alertmanager，ELK 與 Loki 的日誌取捨與 Grafana Alloy，到 OpenTelemetry 的 Trace Context 與 Collector 與 Sampling，用 trace_id 把三種訊號串起來，並附 .NET 埋點範例與完整 Lab"
-pubDate: 2026-12-18
+pubDate: 2026-11-06
 tags: [observability, opentelemetry, prometheus, devops]
 series: architect-handbook
 seriesOrder: 15

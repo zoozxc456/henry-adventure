@@ -1,7 +1,7 @@
 ---
 title: 責任鏈模式（Chain of Responsibility）
 description: "退款金額不同要不同層級簽核，if-else 一路寫到財務長，用 5W1H 拆解 Chain of Responsibility：讓請求沿著一串處理者傳遞，直到有人處理它，對照 ASP.NET Core 的 Middleware 管線"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [design-patterns, csharp, behavioral]
 series: design-patterns
 seriesOrder: 14

@@ -1,7 +1,7 @@
 ---
 title: 軟體架構與設計模式：SOLID、Clean Architecture、微服務韌性與 Service Mesh
 description: "程式碼為什麼越寫越難改：從 SOLID 與 Code Smell、設計模式在分層架構中的位置、Clean 與 Hexagonal Architecture，到 Modular Monolith、API Gateway、Polly 與 Resilience Handler 的 Timeout、Retry、Circuit Breaker，以及 Istio 流量切分與 mTLS，範例全用 C# 與 .NET，附三組 Lab"
-pubDate: 2026-12-18
+pubDate: 2026-11-06
 tags: [architecture, solid, resilience, service-mesh]
 series: architect-handbook
 seriesOrder: 18

@@ -1,7 +1,7 @@
 ---
 title: 中介者模式（Mediator）
 description: "倉儲、物流、發票、通知四個元件互相呼叫，改一個牽動三個，用 5W1H 拆解 Mediator：讓物件不再直接對話，改由一個中介者協調，也談談 MediatR 到底算不算 Mediator"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [design-patterns, csharp, behavioral]
 series: design-patterns
 seriesOrder: 17

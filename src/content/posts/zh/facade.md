@@ -1,7 +1,7 @@
 ---
 title: 門面模式（Facade）
 description: "Controller 為了結帳要注入庫存、金流、物流、通知四個服務，還得記得呼叫順序，用 5W1H 拆解 Facade：替複雜的子系統開一個簡單的入口，對照 File.ReadAllText 與 DDD 的 Application Service"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [design-patterns, csharp, structural]
 series: design-patterns
 seriesOrder: 11

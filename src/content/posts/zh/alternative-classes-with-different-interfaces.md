@@ -1,7 +1,7 @@
 ---
 title: 異曲同工的類別（Alternative Classes with Different Interfaces）
 description: "兩個類別做的事情一樣，名字和方法卻各說各話，用 5W1H 拆解 Alternative Classes with Different Interfaces，再用 C# 通知系統示範 Extract Interface 統一介面"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [code-smells, refactoring, csharp]
 series: code-smells
 seriesOrder: 10

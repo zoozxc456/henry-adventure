@@ -1,7 +1,7 @@
 ---
 title: Docker 容器化實戰：Namespace、Cgroups、Dockerfile 到 Compose
 description: "容器不是輕量級 VM，而是被隔離的 Linux 進程，這篇從 Namespace 與 Cgroups 講起，拆解映像檔分層與 BuildKit，整理多階段建置、映像檔瘦身、Volume 與 Compose 編排的生產級寫法，最後用一個 Lab 全部串起來"
-pubDate: 2026-12-18
+pubDate: 2026-11-06
 tags: [docker, containers, dotnet, devops]
 series: architect-handbook
 seriesOrder: 7

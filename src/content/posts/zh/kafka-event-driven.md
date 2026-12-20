@@ -1,7 +1,7 @@
 ---
 title: Apache Kafka 事件驅動架構：KRaft、Partition 到流量削峰
 description: "微服務之間需要一條事件高速公路，這篇拆解 Kafka 的 KRaft 架構、Partition 與 Offset、Producer 的 acks 與冪等、Consumer 的投遞語意、ISR 副本與 Rebalance，再落到 Outbox、流量削峰，用 Confluent.Kafka 寫 .NET 範例，最後架一個三節點 KRaft 叢集做故障演練"
-pubDate: 2026-12-18
+pubDate: 2026-11-06
 tags: [kafka, event-driven, dotnet, architecture]
 series: architect-handbook
 seriesOrder: 8

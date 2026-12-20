@@ -1,7 +1,7 @@
 ---
 title: 代理模式（Proxy）
 description: "權限檢查寫進每一個下載檔案的方法裡，漏一個就是資安事件，用 5W1H 拆解 Proxy：用一個長得一模一樣的替身控制對真實物件的存取，對照 EF Core 的延遲載入代理與 DispatchProxy"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [design-patterns, csharp, structural]
 series: design-patterns
 seriesOrder: 13

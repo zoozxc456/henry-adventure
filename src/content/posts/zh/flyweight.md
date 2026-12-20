@@ -1,7 +1,7 @@
 ---
 title: 享元模式（Flyweight）
 description: "一百萬筆物流事件，每筆都帶一份一模一樣的物流商資料，記憶體就這樣被吃光，用 5W1H 拆解 Flyweight：把重複的內在狀態抽出來共用，也說清楚為什麼大多數業務系統根本用不到它"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [design-patterns, csharp, structural]
 series: design-patterns
 seriesOrder: 12

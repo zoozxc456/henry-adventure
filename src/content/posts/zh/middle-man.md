@@ -1,7 +1,7 @@
 ---
 title: 中間人（Middle Man）
 description: "一個類別的方法全都只是一行轉發，它就是公司裡只會轉接電話的總機，用 5W1H 拆解 Middle Man，說清楚它和 Proxy、Facade 的差別，再用 C# 示範 Remove Middle Man"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [code-smells, refactoring, csharp]
 series: code-smells
 seriesOrder: 24

@@ -1,7 +1,7 @@
 ---
 title: 基礎設施即程式碼：Terraform 狀態與模組化 × Ansible 冪等組態管理
 description: "為什麼伺服器不該再手動設定：用 Terraform 把資源建出來、用 Ansible 把機器設定好，涵蓋 Provider 版本鎖定、State 與遠端後端、moved 與 import 區塊、Module 與環境目錄、OpenTofu，以及 Ansible 的 Inventory、Role、Handler 與冪等性，最後用零成本的 Lab 串起來"
-pubDate: 2026-12-18
+pubDate: 2026-11-06
 tags: [terraform, ansible, iac, devops]
 series: architect-handbook
 seriesOrder: 13

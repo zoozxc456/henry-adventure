@@ -1,7 +1,7 @@
 ---
 title: 訊息鏈（Message Chains）
 description: "customer.LastOrder.ShippingAddress.City 這樣一路點下去，呼叫端就和整條物件結構綁死了，用 5W1H 拆解 Message Chains 與迪米特法則，再用 C# 示範 Hide Delegate"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [code-smells, refactoring, csharp]
 series: code-smells
 seriesOrder: 23

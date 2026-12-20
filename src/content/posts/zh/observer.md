@@ -1,7 +1,7 @@
 ---
 title: 觀察者模式（Observer）
 description: "訂單成立後要寄信、扣庫存、算積分，全寫在同一個方法裡，用 5W1H 拆解 Observer：讓發布者不認識訂閱者，對照 C# 的 event、IObservable<T> 與 DDD 的 Domain Event"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [design-patterns, csharp, behavioral]
 series: design-patterns
 seriesOrder: 19

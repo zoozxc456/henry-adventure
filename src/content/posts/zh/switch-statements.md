@@ -1,7 +1,7 @@
 ---
 title: Switch 陳述式（Switch Statements）
 description: "每多一種類型就要回頭改一次 switch，這是在用條件判斷模擬多型，用 5W1H 拆解 Switch Statements，再用 C# 薪資計算示範 Replace Conditional with Polymorphism"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [code-smells, refactoring, csharp]
 series: code-smells
 seriesOrder: 7

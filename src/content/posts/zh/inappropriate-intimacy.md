@@ -1,7 +1,7 @@
 ---
 title: 不適當的親密關係（Inappropriate Intimacy）
 description: "一個類別把手伸進另一個類別的內部細節，兩個類別就變成分不開的連體嬰，用 5W1H 拆解 Inappropriate Intimacy，再用 C# 折扣計算示範把規則搬回它的主人身上"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [code-smells, refactoring, csharp]
 series: code-smells
 seriesOrder: 22

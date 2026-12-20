@@ -1,7 +1,7 @@
 ---
 title: Vue 3 現代化開發：Composition API、Pinia 與組件設計
 description: "後端工程師寫前端，最怕組件越長越大，這篇整理 Vue 3 的 Composition API 響應式原理、Pinia 狀態管理，以及用 Composables、Provide/Inject、Slots 把組件拆乾淨的做法"
-pubDate: 2026-12-18
+pubDate: 2026-11-06
 tags: [vue, frontend, typescript]
 series: architect-handbook
 seriesOrder: 1

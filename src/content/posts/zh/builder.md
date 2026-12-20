@@ -1,7 +1,7 @@
 ---
 title: 建造者模式（Builder）
 description: "new Car(2, true, false, \"V8\") 裡的 true 和 false 到底是什麼？用 5W1H 拆解 Builder：分步驟組出複雜物件，對照 .NET 的 WebApplicationBuilder，也說清楚什麼時候 object initializer 和 required 就夠了"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [design-patterns, csharp, creational]
 series: design-patterns
 seriesOrder: 4

@@ -1,7 +1,7 @@
 ---
 title: 重複的程式碼（Duplicate Code）
 description: "複製貼上最快，修 Bug 時才發現要改五個地方，用 5W1H 拆解 Duplicate Code，整理重複出現在不同位置時各自的重構手法，再用 C# 報表頁首頁尾示範 Extract Method"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [code-smells, refactoring, csharp]
 series: code-smells
 seriesOrder: 16

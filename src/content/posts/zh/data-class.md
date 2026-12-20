@@ -1,7 +1,7 @@
 ---
 title: 純資料類別（Data Class）
 description: "只有屬性和 getter、setter 的類別，讓業務邏輯全流到外面的 Service，用 5W1H 拆解 Data Class 與貧血模型，再用 C# 矩形範例示範把行為物歸原主"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [code-smells, refactoring, csharp]
 series: code-smells
 seriesOrder: 18

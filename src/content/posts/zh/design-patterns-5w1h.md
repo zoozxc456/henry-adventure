@@ -1,7 +1,7 @@
 ---
 title: 用 5W1H 來探索 Design Patterns
 description: "用 What、Why、When、Where、Who、How 六個問題，拆解 GoF 的 22 種設計模式：每種都從一段會痛的 C# 程式碼出發，講清楚它解決什麼、.NET 哪裡用了它，以及什麼時候不該用"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [design-patterns, csharp, architecture]
 series: design-patterns
 seriesOrder: 1

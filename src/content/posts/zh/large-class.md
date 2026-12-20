@@ -1,7 +1,7 @@
 ---
 title: 巨大類別（Large Class）
 description: "一個類別戴了太多頂帽子，就會變成人人都怕碰的上帝類別，用 5W1H 拆解 Large Class，再用 C# 員工類別示範 Extract Class 重構"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [code-smells, refactoring, csharp]
 series: code-smells
 seriesOrder: 3

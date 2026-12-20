@@ -1,7 +1,7 @@
 ---
 title: 命令模式（Command）
 description: "後台的批次調價按下去就改了，想復原、想排程、想留稽核紀錄都做不到，用 5W1H 拆解 Command：把「一個請求」包成物件，就能排隊、記錄、復原，再對照 CQRS 與 MediatR 裡的 Command"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [design-patterns, csharp, behavioral]
 series: design-patterns
 seriesOrder: 15

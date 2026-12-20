@@ -1,7 +1,7 @@
 ---
 title: 抽象工廠模式（Abstract Factory）
 description: "Windows 的按鈕配上 Mac 的核取方塊，介面就崩了，用 5W1H 拆解 Abstract Factory：一次建立一整組彼此相容的產品家族，再對照 .NET 的 DbProviderFactory 與它的最大弱點"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [design-patterns, csharp, creational]
 series: design-patterns
 seriesOrder: 3

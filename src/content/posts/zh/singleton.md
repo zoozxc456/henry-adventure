@@ -1,7 +1,7 @@
 ---
 title: 單例模式（Singleton）
 description: "整個應用程式只該有一個的東西，怎麼保證只有一個？用 5W1H 拆解 Singleton：從 lock、Lazy<T> 到 DI 的 AddSingleton，也講清楚為什麼在 ASP.NET Core 裡，手寫 Singleton 多半是壞味道"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [design-patterns, csharp, creational]
 series: design-patterns
 seriesOrder: 6

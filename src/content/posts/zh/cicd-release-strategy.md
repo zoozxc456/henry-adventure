@@ -1,7 +1,7 @@
 ---
 title: CI/CD 流水線與發布策略：從 GitHub Actions、分支策略到藍綠與金絲雀
 description: "程式碼合併之後，怎麼安全又可重複地送上線：釐清 CI 與 Continuous Delivery 與 Continuous Deployment 的邊界，用 GitHub Actions 與 GitLab CI 寫完整流水線，比較 GitFlow 與 GitHub Flow 與 Trunk-based，深入 Rolling、藍綠、金絲雀、資料庫 Expand-and-Contract 與 DORA 指標"
-pubDate: 2026-12-18
+pubDate: 2026-11-06
 tags: [cicd, github-actions, devops, deployment]
 series: architect-handbook
 seriesOrder: 14

@@ -1,7 +1,7 @@
 ---
 title: 拒絕的遺贈（Refused Bequest）
 description: "子類別繼承了父類別，卻把用不到的方法覆寫成丟例外，這個繼承關係就是一個謊言，用 5W1H 拆解 Refused Bequest，再用 C# 企鵝與鳥的例子修正繼承體系"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [code-smells, refactoring, csharp]
 series: code-smells
 seriesOrder: 9

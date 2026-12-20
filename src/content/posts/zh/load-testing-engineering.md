@@ -1,7 +1,7 @@
 ---
 title: 壓測、容量規劃與工程規範：k6、Little's Law、RTO / RPO 與 Code Review
 description: "系統撐得住多少流量、機房掛了多久能恢復、團隊怎麼持續交付高品質程式碼：壓測類型與 Open Model、k6 與 Locust、USE 與 RED 定位瓶頸、Little's Law 容量估算，到 RTO / RPO 與四種災難復原策略，以及 Conventional Commits、Code Review、CODEOWNERS 與 Technical Spec，附找出延遲拐點的 Lab"
-pubDate: 2026-12-18
+pubDate: 2026-11-06
 tags: [load-testing, capacity, disaster-recovery, engineering]
 series: architect-handbook
 seriesOrder: 19

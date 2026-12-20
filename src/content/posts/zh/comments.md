@@ -1,7 +1,7 @@
 ---
 title: 註解（Comments）
 description: "註解常常是除臭劑，用來蓋住寫得不夠清楚的程式碼，用 5W1H 拆解 Comments 這個壞味道，分清楚好註解與壞註解，再用 C# 產生網址 slug 示範讓程式碼自己說話"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [code-smells, refactoring, csharp]
 series: code-smells
 seriesOrder: 15

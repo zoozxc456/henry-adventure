@@ -1,7 +1,7 @@
 ---
 title: PostgreSQL 核心架構與記憶體調優：shared_buffers、MVCC 到 WAL
 description: "PostgreSQL 調校最常碰的三件事：記憶體參數、MVCC 與 Vacuum、WAL 與 Checkpoint，這篇從行程與記憶體架構講起，拆解 work_mem 的 OOM 陷阱、Dead Tuple 與膨脹、XID Wraparound、Checkpoint 調校與 WAL 歸檔，最後用 Lab 親手製造膨脹再用 pg_repack 收回來"
-pubDate: 2026-12-18
+pubDate: 2026-11-06
 tags: [postgresql, database, performance]
 series: architect-handbook
 seriesOrder: 9

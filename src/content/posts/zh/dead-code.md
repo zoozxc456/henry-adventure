@@ -1,7 +1,7 @@
 ---
 title: 無用的程式碼（Dead Code）
 description: "永遠不會被執行的方法、變數和分支，就像城市裡的廢棄建築，用 5W1H 拆解 Dead Code，再用 C# 範例和 .NET 分析器示範怎麼安心地刪掉它"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [code-smells, refactoring, csharp]
 series: code-smells
 seriesOrder: 19

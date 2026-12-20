@@ -1,7 +1,7 @@
 ---
 title: DevSecOps 應用與容器安全：SAST、DAST、Non-root 容器與 Trivy
 description: "把安全檢查搬到每天用的流程裡：SAST、DAST、SCA、Secret 與 IaC 掃描各抓什麼、怎麼設計不會什麼都擋的 Quality Gate，容器的 Non-root、Capabilities、唯讀檔案系統與 Kubernetes securityContext，最後用 Trivy、SBOM 與 cosign 收尾，附 .NET 映像檔寫法與一個把錯誤示範映像檔強化到可上線的 Lab"
-pubDate: 2026-12-18
+pubDate: 2026-11-06
 tags: [devsecops, container, trivy, security]
 series: architect-handbook
 seriesOrder: 17

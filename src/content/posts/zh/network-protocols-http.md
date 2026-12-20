@@ -1,7 +1,7 @@
 ---
 title: 網路基石與通訊協定：OSI、TLS 握手到 HTTP/3
 description: "一個 HTTPS 請求怎麼穿越網路？這篇從 OSI 與 TCP/IP 分層、TCP 連線生命週期、NAT 與 Port 轉發講起，拆解 TLS 1.3 握手和憑證信任鏈，再比較 HTTP/1.1、HTTP/2、HTTP/3 怎麼一步步解決隊頭阻塞"
-pubDate: 2026-12-18
+pubDate: 2026-11-06
 tags: [network, http, tls, nginx]
 series: architect-handbook
 seriesOrder: 6

@@ -1,7 +1,7 @@
 ---
 title: PostgreSQL 效能調優與連線管理：EXPLAIN、索引、PgBouncer 與分區表
 description: "查詢為什麼慢、連線為什麼爆、表為什麼大到難維護，這篇用量測、解讀、修正、驗證的循環，拆解 EXPLAIN (ANALYZE, BUFFERS) 的讀法、B-Tree 與 GIN 與 GiST 與 BRIN 的選擇、pg_stat_statements、PgBouncer 的 Transaction 模式陷阱，以及分區表的裁剪與歸檔"
-pubDate: 2026-12-18
+pubDate: 2026-11-06
 tags: [postgresql, database, performance, devops]
 series: architect-handbook
 seriesOrder: 11

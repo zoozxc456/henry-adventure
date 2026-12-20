@@ -1,7 +1,7 @@
 ---
 title: 原型模式（Prototype）
 description: "從範本複製一份報價單，改了新單的品項，結果範本也跟著變了，用 5W1H 拆解 Prototype：讓物件自己負責複製自己，看懂 MemberwiseClone、record 的 with 與深淺複製的坑"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [design-patterns, csharp, creational]
 series: design-patterns
 seriesOrder: 5

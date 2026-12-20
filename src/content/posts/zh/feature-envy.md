@@ -1,7 +1,7 @@
 ---
 title: 依戀情結（Feature Envy）
 description: "一個方法老是在用別人的資料，自己的反而很少碰，它多半是住錯了地方，用 5W1H 拆解 Feature Envy，再用 C# 電話號碼格式化示範 Move Method"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [code-smells, refactoring, csharp]
 series: code-smells
 seriesOrder: 21

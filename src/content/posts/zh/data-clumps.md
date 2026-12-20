@@ -1,7 +1,7 @@
 ---
 title: 資料泥團（Data Clumps）
 description: "總是黏在一起出現的那幾個變數，其實是一個還沒被命名的物件，用 5W1H 拆解 Data Clumps，再用 C# DateRange 示範 Extract Class"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [code-smells, refactoring, csharp]
 series: code-smells
 seriesOrder: 6

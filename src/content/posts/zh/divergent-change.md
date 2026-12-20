@@ -1,7 +1,7 @@
 ---
 title: 發散式變更（Divergent Change）
 description: "同一個類別因為好幾種互不相干的理由被改來改去，就是職責沒分清楚，用 5W1H 拆解 Divergent Change，再用 C# 財務報表示範 Extract Class"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [code-smells, refactoring, csharp]
 series: code-smells
 seriesOrder: 12

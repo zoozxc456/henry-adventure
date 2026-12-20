@@ -31,11 +31,11 @@ export const readingMinutes = (p: Post) => {
   return Math.max(1, Math.round(cjk / 450 + words / 220));
 };
 
-// Hidden until posts carry their real written dates (all imported posts share the migration date).
-export const SHOW_DATES = false;
+// Dates are approximate (series were dated by month from Notion last-edit), so show year and month only.
+export const SHOW_DATES = true;
 
 export const formatDate = (d: Date, lang: Lang) =>
-  new Intl.DateTimeFormat(LANGS[lang].date, { year: 'numeric', month: 'short', day: 'numeric' }).format(d);
+  new Intl.DateTimeFormat(LANGS[lang].date, { year: 'numeric', month: 'short' }).format(d);
 
 export const seriesParts = (posts: Post[], series: string) =>
   posts.filter((p) => p.data.series === series).sort((a, b) => (a.data.seriesOrder ?? 0) - (b.data.seriesOrder ?? 0));

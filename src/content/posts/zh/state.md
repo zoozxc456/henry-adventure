@@ -1,7 +1,7 @@
 ---
 title: 狀態模式（State）
 description: "訂單狀態一多，每個方法裡都是 switch (Status)，用 5W1H 拆解 State：把「每個狀態該怎麼反應」拆成獨立的類別，也比較 enum 加規則表、Stateless 套件與 DDD 聚合裡的做法"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [design-patterns, csharp, behavioral]
 series: design-patterns
 seriesOrder: 20

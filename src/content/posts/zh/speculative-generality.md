@@ -1,7 +1,7 @@
 ---
 title: 猜測性通用（Speculative Generality）
 description: "以後可能會用到，所以先抽一層抽象，結果未來長得跟你猜的完全不一樣，用 5W1H 拆解 Speculative Generality 與 YAGNI，再用 C# 報表產生器示範 Collapse Hierarchy"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [code-smells, refactoring, csharp]
 series: code-smells
 seriesOrder: 20

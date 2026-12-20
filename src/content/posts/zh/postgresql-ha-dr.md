@@ -1,7 +1,7 @@
 ---
 title: PostgreSQL 高可用與災難復原：PITR、Streaming Replication 到 Patroni
 description: "資料庫的可靠性只看兩個數字：掉多少資料、多久恢復，這篇整理 PostgreSQL 的三道防線：pg_dump 與 pg_basebackup 備份加 PITR、Streaming 與 Logical Replication、Patroni + etcd 自動 Failover，最後用 Docker 演練同步陷阱、誤刪救援與手動 Failover"
-pubDate: 2026-12-18
+pubDate: 2026-11-06
 tags: [postgresql, database, high-availability, devops]
 series: architect-handbook
 seriesOrder: 10

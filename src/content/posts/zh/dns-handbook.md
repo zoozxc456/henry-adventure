@@ -1,7 +1,7 @@
 ---
 title: DNS 完整技術手冊：從查詢流程、報文到 CoreDNS 實戰
 description: "「是不是 DNS 的問題？」幾乎每次事故都會被問一次，這篇從遞迴與迭代查詢、記錄類型講到報文結構、EDNS0、DNSSEC、K8s 的 ndots 陷阱，最後用 CoreDNS 架一套有快取、DoT 轉發和監控的內部 DNS"
-pubDate: 2026-12-18
+pubDate: 2026-11-06
 tags: [dns, network, kubernetes, devops]
 series: architect-handbook
 seriesOrder: 5

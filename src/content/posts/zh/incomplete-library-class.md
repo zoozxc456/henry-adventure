@@ -1,7 +1,7 @@
 ---
 title: 不完整的程式庫類別（Incomplete Library Class）
 description: "第三方函式庫少了一個你需要的方法，又改不了它的原始碼，與其寫滿 Utils，不如用擴充方法或本地包裝，用 5W1H 拆解 Incomplete Library Class"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [code-smells, refactoring, csharp]
 series: code-smells
 seriesOrder: 11

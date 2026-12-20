@@ -1,7 +1,7 @@
 ---
 title: 平行繼承體系（Parallel Inheritance Hierarchies）
 description: "每新增一個 Xyz 就得再補一個 XyzHandler，兩棵繼承樹像鏡子一樣對應，用 5W1H 拆解 Parallel Inheritance Hierarchies，再用 C# 員工薪資示範把兩棵樹合併"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [code-smells, refactoring, csharp]
 series: code-smells
 seriesOrder: 14

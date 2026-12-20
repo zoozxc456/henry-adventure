@@ -1,7 +1,7 @@
 ---
 title: Linux 系統與 CLI 自動化：權限、systemd 到排錯工具箱
 description: "維運每天只做三件事：搞懂系統怎麼運作、把重複工作自動化、出事時查得出來，這篇從 FHS、權限、進程、systemd 講到生產級 Bash、Cron 與 systemd Timer，最後整理一套分層排錯 SOP 和一個完整 Lab"
-pubDate: 2026-12-18
+pubDate: 2026-11-06
 tags: [linux, bash, systemd, devops]
 series: architect-handbook
 seriesOrder: 4

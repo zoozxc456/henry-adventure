@@ -1,7 +1,7 @@
 ---
 title: 過長參數列表（Long Parameter List）
 description: "參數超過三個就該停下來想想，用 5W1H 拆解 Long Parameter List，再用 C# 航班搜尋範例示範 Introduce Parameter Object"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [code-smells, refactoring, csharp]
 series: code-smells
 seriesOrder: 5

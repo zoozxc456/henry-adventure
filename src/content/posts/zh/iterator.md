@@ -1,7 +1,7 @@
 ---
 title: 迭代器模式（Iterator）
 description: "呼叫外部 API 要自己處理分頁游標，每個用到的地方都寫一次 while 迴圈，用 5W1H 拆解 Iterator：把「怎麼走訪」藏起來，看懂 IEnumerable、yield return 與 IAsyncEnumerable 怎麼把這個模式變成語言內建"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [design-patterns, csharp, behavioral]
 series: design-patterns
 seriesOrder: 16

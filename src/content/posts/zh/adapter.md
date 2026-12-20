@@ -1,7 +1,7 @@
 ---
 title: 轉接器模式（Adapter）
 description: "換了一家簡訊商，結果整個系統都在呼叫舊 SDK 的方法，用 5W1H 拆解 Adapter：把別人的介面轉成你的介面，讓第三方套件和老系統待在邊界外，順便對照 DDD 的防腐層"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [design-patterns, csharp, structural]
 series: design-patterns
 seriesOrder: 7

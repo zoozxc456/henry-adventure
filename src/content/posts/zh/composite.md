@@ -1,7 +1,7 @@
 ---
 title: 組合模式（Composite）
 description: "套組裡有商品，套組裡還有套組，算總價時一路 if (item is Bundle) 判斷下去，用 5W1H 拆解 Composite：讓單一物件和組合物件用同一個介面，樹狀結構一個遞迴就走完"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [design-patterns, csharp, structural]
 series: design-patterns
 seriesOrder: 9

@@ -1,7 +1,7 @@
 ---
 title: 樣板方法模式（Template Method）
 description: "CSV、Excel、JSON 三種匯入器的流程一模一樣，只差解析那一步，卻各寫了一份，用 5W1H 拆解 Template Method：在基底類別固定流程，把會變的步驟留給子類別，對照 BackgroundService 與 ASP.NET Core 的 Handler"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [design-patterns, csharp, behavioral]
 series: design-patterns
 seriesOrder: 22

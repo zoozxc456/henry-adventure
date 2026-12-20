@@ -1,7 +1,7 @@
 ---
 title: 懶惰的類別（Lazy Class）
 description: "一個類別做的事少到不值得維護它，就該把它併回去，用 5W1H 拆解 Lazy Class，再用 C# 聯絡人範例示範 Inline Class，順便說清楚它和 Value Object 的界線"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [code-smells, refactoring, csharp]
 series: code-smells
 seriesOrder: 17

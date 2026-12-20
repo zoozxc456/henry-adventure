@@ -1,7 +1,7 @@
 ---
 title: 橋接模式（Bridge）
 description: "三種通知乘上三種管道，繼承寫出九個子類別，再加一種管道就變十二個，用 5W1H 拆解 Bridge：把兩個會各自變化的維度拆開，用組合取代繼承"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [design-patterns, csharp, structural]
 series: design-patterns
 seriesOrder: 8

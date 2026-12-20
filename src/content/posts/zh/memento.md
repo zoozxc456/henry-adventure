@@ -1,7 +1,7 @@
 ---
 title: 備忘錄模式（Memento）
 description: "為了做「還原上一步」，把類別的私有欄位全部改成 public，封裝就這樣破了，用 5W1H 拆解 Memento：在不破壞封裝的前提下保存與還原物件狀態，對照 EF Core 的 OriginalValues 與事件溯源"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [design-patterns, csharp, behavioral]
 series: design-patterns
 seriesOrder: 18

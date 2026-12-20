@@ -1,7 +1,7 @@
 ---
 title: 工廠方法模式（Factory Method）
 description: "物流系統從只有卡車到要加海運，一路長出 if-else，用 5W1H 拆解 Factory Method：把「要 new 哪個類別」交給子類別決定，再看 .NET 自己哪裡用了它，以及什麼時候 DI 就夠了"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [design-patterns, csharp, creational]
 series: design-patterns
 seriesOrder: 2

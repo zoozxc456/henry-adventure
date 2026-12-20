@@ -1,7 +1,7 @@
 ---
 title: Kubernetes 叢集管理實戰：Control Plane、核心資源、網路路由與儲存
 description: "從 Control Plane 與 Worker Node 的分工、一次 kubectl apply 的完整旅程，到 Pod 的 Probe 與優雅終止、Deployment 與 StatefulSet、Service 與 Ingress 與 Gateway API、NetworkPolicy、ConfigMap 與 Secret 與 PVC，最後用 k3s 做一輪串起所有概念的 Lab"
-pubDate: 2026-12-18
+pubDate: 2026-11-06
 tags: [kubernetes, devops, container, infrastructure]
 series: architect-handbook
 seriesOrder: 12

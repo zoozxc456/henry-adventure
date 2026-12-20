@@ -1,7 +1,7 @@
 ---
 title: 訪問者模式（Visitor）
 description: "運算式樹要加「計算」、「輸出字串」、「最佳化」三種操作，每加一種就得改所有節點類別，用 5W1H 拆解 Visitor：把操作搬出節點，再看 C# 的 switch 模式比對怎麼讓它在多數場合變成多餘"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [design-patterns, csharp, behavioral]
 series: design-patterns
 seriesOrder: 23

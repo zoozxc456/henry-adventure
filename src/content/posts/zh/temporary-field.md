@@ -1,7 +1,7 @@
 ---
 title: 暫時欄位（Temporary Field）
 description: "只有某個方法執行時才有值的欄位，會讓物件狀態變得難以預測，還埋下執行緒安全的地雷，用 5W1H 拆解 Temporary Field，再用 C# 尋路演算法示範 Method Object"
-pubDate: 2026-12-18
+pubDate: 2026-06-07
 tags: [code-smells, refactoring, csharp]
 series: code-smells
 seriesOrder: 8
