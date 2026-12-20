@@ -5,7 +5,7 @@ import Icon from '../../../components/Icon.astro';
 import SeriesCard from '../../../components/SeriesCard.astro';
 import Giscus from '../../../components/Giscus.astro';
 import { LANGS, SERIES, SITE, t, type Lang } from '../../../site';
-import { formatDate, getPosts, postUrl, readingMinutes, seriesParts, slugOf, tagUrl, type Post } from '../../../lib/posts';
+import { SHOW_DATES, formatDate, getPosts, postUrl, readingMinutes, seriesParts, slugOf, tagUrl, type Post } from '../../../lib/posts';
 
 export async function getStaticPaths() {
   const out = [];
@@ -86,7 +86,7 @@ const jsonLd = [
       <p class="post-desc enter enter-3">{d.description}</p>
       <div class="enter enter-4">
         <p class="meta">
-          <time datetime={d.pubDate.toISOString()}><Icon name="calendar" />{formatDate(d.pubDate, lang)}</time>
+          {SHOW_DATES && <time datetime={d.pubDate.toISOString()}><Icon name="calendar" />{formatDate(d.pubDate, lang)}</time>}
           <span><Icon name="clock" />{s.readMin(readingMinutes(post))}</span>
           {hasTranslation && (
             <a class="translation" href={postUrl(other, slug)} hreflang={LANGS[other].html} lang={LANGS[other].html}>

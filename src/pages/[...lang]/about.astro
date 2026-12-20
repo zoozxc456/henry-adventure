@@ -1,68 +1,156 @@
 ---
 import Base from '../../layouts/Base.astro';
 import Icon from '../../components/Icon.astro';
-import { LANGS, SITE, type Lang } from '../../site';
-import { langPaths } from '../../lib/posts';
+import PostCard from '../../components/PostCard.astro';
+import { LANGS, SERIES, SITE, type Lang } from '../../site';
+import { getPosts, langPaths, seriesParts, slugOf } from '../../lib/posts';
 
 export const getStaticPaths = langPaths;
 const { lang } = Astro.props as { lang: Lang };
 
-// Draft copy: edit to taste. Keep the FAQ answers factual, they are what AI search engines quote.
+// Facts only from the author: no company, school, client or product names, no years of experience.
+const github = 'https://github.com/zoozxc456';
+const stacks = [
+  ['GCP', 'GitHub Actions', 'Docker', 'Nginx', 'Cloudflare', 'RKE2', 'Prometheus', 'Grafana', 'Loki', 'GCS'],
+  ['C# / .NET 10', 'Vue 3', 'Nuxt 4', 'Next.js', 'Keycloak'],
+  ['C# / .NET', 'Vue 3'],
+  ['C# / .NET', 'PostgreSQL', 'Docker'],
+  ['Flutter'],
+];
+const seriesIcons = ['code', 'layers', 'layers', 'server'];
 const c = {
   zh: {
     title: '關於我',
-    desc: '後端工程師 Henry 的部落格，這裡說明我寫什麼、寫給誰，以及文章怎麼使用',
-    intro: '我是 Henry，主要寫 C# / .NET 後端，也負責伺服器與 Kubernetes 維運，Henry\'s Adventure 是我把工作中整理的筆記，改寫成別人也讀得懂的文章',
-    topicsTitle: '我寫這些主題',
-    topics: [
-      { icon: 'code', name: 'Code Smells 與重構', text: '用 5W1H 拆解 23 種壞味道，附 C# 重構範例' },
-      { icon: 'layers', name: '設計模式', text: '工廠、建造者、轉接器等模式：什麼時候用、什麼時候別用' },
-      { icon: 'gauge', name: '壓測與容量規劃', text: 'k6、Locust、RTO / RPO 與災難復原的實務做法' },
-      { icon: 'server', name: 'Kubernetes 與維運', text: 'RKE2 叢集、部署流程與伺服器管理的紀錄' },
+    desc: '全端工程師 Henry 的部落格，說明我做什麼、寫什麼、寫給誰，以及怎麼聯絡我',
+    intro: [
+      '我是 Henry，在軟體接案公司擔任全端工程師，也負責 IT DevOps',
+      '平常以 C# / .NET 後端為主，也做 Vue 與 Flutter 前端，從企業內部系統的實習開始，一路做到電商與 POS 系統、品牌形象網站的前後台、ERP 客製化，以及大型企業的 ESG 網站',
+      'Henry\'s Adventure 記錄這些工作裡踩過的坑與整理出的做法，改寫成別人也讀得懂的文章',
     ],
+    featuredTitle: '精選文章',
+    edgeTitle: '我怎麼工作',
+    edge: [
+      ['小團隊全責', '每個設計決策與環節都參與，不只做被切下來的一塊'],
+      ['直接面對客戶', '客戶與終端客戶的疑問，由我在會議裡直接回應'],
+      ['從客戶的角度想', '先想使用的人會卡在哪，像 ESG 網站的多語系文案，客戶原本想用 JSON 修改，我改做成依 i18n key 逐項編輯的後台清單，讓專員不用碰程式碼'],
+    ],
+    workTitle: '我現在做的事',
+    work: [
+      '雲端環境與 DevOps：架設並維運團隊的 GCP 環境，團隊可透過 GitHub Actions 自行建置與部署；以 Grafana、Loki、Prometheus 監控，異常或用量超標時通知團隊群組；資料庫每日差異備份、每週完整備份，並異地存放到 GCS',
+      '企業 ESG 網站：已上線兩個 ESG 網站，擔任技術窗口，親自參加客戶會議釐清需求、回覆終端客戶的疑問\n一案與前端工程師分工，負責後端並支援前端，使用 .NET 10、Vue 3 與 Nuxt 4\n另一案依客戶指定使用 Next.js，前後端都參與，並串接其內部 Keycloak SSO',
+      '品牌形象網站：設計並實作 C# / .NET 後端與 Vue 3 管理後台，讓客戶自行管理內容、商品、訂單與會員，已上線兩個客戶網站，另做 ERP 客製化',
+      '電商平台：在三人工程團隊（前端、後端、全端各一位）中，以全端身分設計並實作 C# / .NET 後端，涵蓋 PostgreSQL 資料庫設計、API 與 Docker 部署，目前有一家餐飲業客戶使用',
+      'POS 點餐前台：以 Flutter 開發，涵蓋桌位、點餐、結帳、發票列印與營業日結，已上線給實體店面使用，操作流程帶入在便利商店與飲料店工讀的第一線經驗，更貼近店員的使用習慣',
+    ],
+    topicsTitle: '我寫這些系列',
+    contactTitle: '聯絡我',
+    contactText: '目前開放新的工作與合作機會，想聊後端、DevOps，或需要有人直接和客戶對接的專案，歡迎來信，也可以在文章下方留言',
     faqTitle: '常見問題',
     faq: [
+      { q: 'Henry 是誰？', a: 'Henry 是全端工程師，也負責 IT DevOps，主要使用 C# / .NET，部落格記錄他在企業內部系統、電商與維運上的實作心得' },
       { q: 'Henry\'s Adventure 適合誰讀？', a: '想讓程式碼更好讀、更好改的後端工程師，初學者可以建立觀念，資深工程師可以拿來當 Code Review 的共同語言' },
       { q: '範例程式碼用什麼語言？', a: '重構與設計模式的範例以 C#（.NET）為主，觀念可以套用到 Java、TypeScript 等物件導向語言' },
-      { q: '可以轉載文章嗎？', a: '歡迎附上原文連結並註明作者後引用部分內容；全文轉載請先聯絡我' },
+      { q: '可以轉載文章嗎？', a: '歡迎附上原文連結並註明作者後引用部分內容；全文轉載請先透過 Email、LinkedIn 或 GitHub 聯絡 Henry' },
+      { q: '怎麼聯絡 Henry？', a: '可以透過 Email、LinkedIn、GitHub，或直接在文章下方留言' },
     ],
   },
   en: {
     title: 'About',
-    desc: 'Henry, backend engineer and author of Henry\'s Adventure: what I write about, who it is for, and how to use it.',
-    intro: 'I am Henry. I mostly write C# / .NET backends and also look after servers and Kubernetes. Henry\'s Adventure is where I turn my working notes into posts other people can follow.',
-    topicsTitle: 'What I write about',
-    topics: [
-      { icon: 'code', name: 'Code smells & refactoring', text: '23 smells broken down with 5W1H, with C# refactoring examples.' },
-      { icon: 'layers', name: 'Design patterns', text: 'Factory, Builder, Adapter and friends: when to use them and when not to.' },
-      { icon: 'gauge', name: 'Load testing & capacity', text: 'k6, Locust, RTO / RPO and disaster recovery in practice.' },
-      { icon: 'server', name: 'Kubernetes & operations', text: 'Notes from running RKE2 clusters, deployments and servers.' },
+    desc: 'Henry, full-stack engineer and author of Henry\'s Adventure: what I do, what I write about, who it is for, and how to reach me.',
+    intro: [
+      'I am Henry, a full-stack engineer at a software consultancy, and I also handle IT DevOps.',
+      'I mostly write C# / .NET backends, plus some Vue and Flutter frontends. Starting from an internship on enterprise internal systems, I have worked my way up to e-commerce and POS systems, front and back office for brand websites, ERP customization and an enterprise ESG website.',
+      'Henry\'s Adventure is where I write down what went wrong and what worked, as posts other people can follow.',
     ],
+    featuredTitle: 'Featured posts',
+    edgeTitle: 'How I work',
+    edge: [
+      ['Ownership in small teams', 'I take part in every design decision, not just a slice handed to me.'],
+      ['Facing clients directly', 'Questions from clients and their end clients are answered by me in the meeting.'],
+      ['Thinking from the client\'s side', 'I start from where users will get stuck. On the ESG website, the client planned to edit copy in a JSON file, so I built an admin list that edits each i18n key item by item, with no code for the staff to touch.'],
+    ],
+    workTitle: 'What I work on',
+    work: [
+      'Cloud and DevOps: built and run the team\'s GCP environment, where the team builds and deploys on its own through GitHub Actions; Grafana, Loki and Prometheus alert the team chat on failures or high usage; databases get daily differential and weekly full backups, stored off-site on GCS',
+      'Enterprise ESG website: both sites are live, and I act as technical point of contact, joining client meetings to clarify requirements and answer end-client questions\nOn one site, I split work with the frontend engineer, owning the backend and supporting the frontend, on .NET 10, Vue 3 and Nuxt 4\nOn the other, the client required Next.js; I worked on both frontend and backend and connected its internal Keycloak SSO',
+      'Brand website: designed and built the C# / .NET backend and a Vue 3 admin that lets the client manage content, products, orders and members, with two client sites live, plus ERP customization',
+      'E-commerce platform: in a three-engineer team (frontend, backend, full-stack), I designed and built the C# / .NET backend as the full-stack engineer, from PostgreSQL schema and APIs to Docker deployment; currently used by one food-service client',
+      'POS front end: built with Flutter, covering tables, ordering, checkout, invoice printing and daily closing; live in physical stores, with a workflow shaped by part-time work in convenience and drink stores so it fits how front-line staff actually work',
+    ],
+    topicsTitle: 'What I write about',
+    contactTitle: 'Get in touch',
+    contactText: 'Open to new roles and collaborations. If you want to talk backend, DevOps or a project that needs someone to work directly with the client, email me, or leave a comment under any post.',
     faqTitle: 'FAQ',
     faq: [
+      { q: 'Who is Henry?', a: 'Henry is a full-stack engineer who also handles IT DevOps, mostly with C# / .NET. The blog collects his practical notes on enterprise internal systems, e-commerce and operations.' },
       { q: 'Who is Henry\'s Adventure for?', a: 'Backend developers who want code that is easier to read and change. Juniors can build the right instincts; seniors can use it as a shared vocabulary in code review.' },
       { q: 'Which language are the examples in?', a: 'Refactoring and design pattern examples are in C# (.NET); the ideas carry over to Java, TypeScript and other object-oriented languages.' },
-      { q: 'Can I republish a post?', a: 'Quoting part of a post with a link and credit is welcome. Please ask before republishing a full post.' },
+      { q: 'Can I republish a post?', a: 'Quoting part of a post with a link and credit is welcome. For a full post, please ask Henry by email, on LinkedIn or on GitHub first.' },
+      { q: 'How can I contact Henry?', a: 'Through email, LinkedIn, GitHub, or a comment under any post.' },
     ],
   },
 }[lang];
+const allPosts = await getPosts(lang);
+// Featured = three DDD posts (intro, aggregate, outbox); hidden in a language that has none of its posts.
+const featured = seriesParts(allPosts, 'ddd').filter((p) => ['ddd-strategic-tactical', 'ddd-aggregate-design', 'ddd-domain-event-outbox'].includes(slugOf(p)));
+const contacts = [
+  ...(SITE.email ? [{ label: 'Email', href: `mailto:${SITE.email}` }] : []),
+  ...(SITE.linkedin ? [{ label: 'LinkedIn', href: SITE.linkedin }] : []),
+  { label: 'GitHub', href: github },
+  { label: 'RSS', href: `${LANGS[lang].prefix}/rss.xml` },
+];
+const topics = Object.values(SERIES).map((s, i) => ({ icon: seriesIcons[i], name: s.title[lang], text: s.blurb[lang] }));
 
 const url = new URL(`${LANGS[lang].prefix}/about/`, SITE.url).href;
 const jsonLd = [
-  { '@context': 'https://schema.org', '@type': 'ProfilePage', url, mainEntity: { '@type': 'Person', name: SITE.author[lang], url, jobTitle: lang === 'zh' ? '後端工程師' : 'Backend engineer', knowsAbout: ['C#', '.NET', 'Refactoring', 'Design Patterns', 'Kubernetes', 'Load testing'] } },
+  { '@context': 'https://schema.org', '@type': 'ProfilePage', url, mainEntity: { '@type': 'Person', name: SITE.author[lang], url, jobTitle: lang === 'zh' ? '全端工程師' : 'Full-stack engineer', sameAs: [github, ...(SITE.linkedin ? [SITE.linkedin] : [])], knowsAbout: ['C#', '.NET', 'ASP.NET Core', 'PostgreSQL', 'Docker', 'Flutter', 'Vue.js', 'Nuxt', 'Next.js', 'Keycloak', 'DevOps', 'ERP', 'Refactoring', 'Design Patterns', 'Kubernetes', 'GCP', 'Nginx', 'Prometheus', 'Grafana'] } },
   { '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: c.faq.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })) },
 ];
 ---
 <Base lang={lang} title={c.title} description={c.desc} alternates={{ zh: '/about/', en: '/en/about/' }} jsonLd={jsonLd} current="about">
   <section class="sheet intro">
     <h1 class="enter enter-2">{c.title}</h1>
-    <p class="lead enter enter-3">{c.intro}</p>
+    {c.intro.map((t, i) => <p class={`lead enter enter-${Math.min(i + 3, 5)}`}>{t}</p>)}
   </section>
+
+  <section class="sheet" aria-labelledby="edge">
+    <h2 id="edge" class="h-section">{c.edgeTitle}</h2>
+    <ul class="ways">
+      {c.edge.map(([k, v]) => (
+        <li data-reveal><h3>{k}</h3><p>{v}</p></li>
+      ))}
+    </ul>
+  </section>
+
+  <section class="sheet" aria-labelledby="work">
+    <h2 id="work" class="h-section">{c.workTitle}</h2>
+    <ul class="projects">
+      {c.work.map((w, i) => {
+        const [name, ...rest] = w.split(/[：:]\s?/);
+        return (
+          <li class="bezel" data-reveal>
+            <article class="core project">
+              <h3>{name}</h3>
+              {rest.join(lang === 'zh' ? '：' : ': ').split('\n').map((t) => <p>{t}</p>)}
+              <ul class="stack" aria-label={lang === 'zh' ? '使用技術' : 'Tech'}>{stacks[i].map((t) => <li>{t}</li>)}</ul>
+            </article>
+          </li>
+        );
+      })}
+    </ul>
+  </section>
+
+  {featured.length > 0 && (
+    <section class="sheet" aria-labelledby="featured">
+      <h2 id="featured" class="h-section">{c.featuredTitle}</h2>
+      <div class="trail">{featured.map((p) => <PostCard post={p} lang={lang} />)}</div>
+    </section>
+  )}
 
   <section class="sheet" aria-labelledby="topics">
     <h2 id="topics" class="h-section">{c.topicsTitle}</h2>
     <ul class="topics">
-      {c.topics.map((tp) => (
+      {topics.map((tp) => (
         <li class="bezel" data-reveal>
           <div class="core topic">
             <span class="topic-icon"><Icon name={tp.icon as any} /></span>
@@ -71,6 +159,12 @@ const jsonLd = [
         </li>
       ))}
     </ul>
+  </section>
+
+  <section class="sheet" aria-labelledby="contact">
+    <h2 id="contact" class="h-section">{c.contactTitle}</h2>
+    <p class="lead">{c.contactText}</p>
+    <ul class="contacts">{contacts.map((x) => <li><a href={x.href} rel="me">{x.label}</a></li>)}</ul>
   </section>
 
   <section class="sheet" aria-labelledby="faq">
@@ -88,7 +182,26 @@ const jsonLd = [
 
 <style>
   h1 { margin: 14px 0 0; font: 900 clamp(2rem, 4vw + 0.6rem, 3rem)/1.3 var(--serif); }
-  .lead { margin: 20px 0 0; font-size: 18px; color: var(--muted); max-width: 36em; }
+  .lead { margin: 14px 0 0; font-size: 18px; color: var(--muted); }
+  .lead, .work, .topic p, details p { text-align: justify; text-justify: inter-character; hyphens: auto; }
+  .work { margin: 16px 0 0; padding-left: 1.2em; color: var(--muted); line-height: 1.9; }
+  .projects { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 14px; }
+  .project { display: flex; flex-direction: column; gap: 6px; padding: 22px 24px; height: 100%; }
+  .project h3 { margin: 0; font: 700 1.15rem/1.5 var(--serif); }
+  .project p { margin: 0; color: var(--muted); font-size: 15.5px; line-height: 1.8; text-align: justify; text-justify: inter-character; hyphens: manual; }
+  .project p:first-of-type::first-letter { text-transform: uppercase; }
+  .stack { list-style: none; margin: auto 0 0; padding: 12px 0 0; display: flex; flex-wrap: wrap; gap: 6px; }
+  .stack li { padding: 3px 10px; border-radius: 999px; background: rgba(47, 107, 79, 0.1); color: var(--tech); font: 500 12.5px/1.6 var(--mono); }
+  @media (min-width: 768px) { .projects { grid-template-columns: 1fr 1fr; } .projects > li:first-child { grid-column: 1 / -1; } }
+  .ways { list-style: none; margin: 18px 0 0; padding: 0; }
+  .ways li { position: relative; padding: 20px 0 20px 26px; border-bottom: 1px solid var(--line); }
+  .ways li:first-child { border-top: 1px solid var(--line); }
+  .ways li::before { content: ''; position: absolute; left: 0; top: 24px; bottom: 24px; width: 4px; border-radius: 4px; background: var(--compass); transition: top 0.6s var(--ease), bottom 0.6s var(--ease), background 0.6s var(--ease); }
+  .ways li:hover::before { top: 14px; bottom: 14px; background: var(--tech); }
+  .ways h3 { margin: 0; font: 700 1.15rem/1.5 var(--serif); }
+  .ways p { margin: 4px 0 0; color: var(--muted); font-size: 15.5px; line-height: 1.8; text-align: justify; text-justify: inter-character; hyphens: auto; }
+  .contacts { list-style: none; margin: 14px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 12px; }
+  .contacts a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 18px; border: 1px solid var(--line); border-radius: 999px; font-weight: 700; }
   .topics { list-style: none; margin: 22px 0 0; padding: 0; display: grid; gap: 14px; }
   .topic { display: flex; align-items: flex-start; gap: 18px; padding: 20px 22px; height: 100%; }
   .topic-icon { width: 44px; height: 44px; flex: none; border-radius: 12px; display: grid; place-items: center; background: rgba(47, 107, 79, 0.1); color: var(--tech); }

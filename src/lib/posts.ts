@@ -31,6 +31,9 @@ export const readingMinutes = (p: Post) => {
   return Math.max(1, Math.round(cjk / 450 + words / 220));
 };
 
+// Hidden until posts carry their real written dates (all imported posts share the migration date).
+export const SHOW_DATES = false;
+
 export const formatDate = (d: Date, lang: Lang) =>
   new Intl.DateTimeFormat(LANGS[lang].date, { year: 'numeric', month: 'short', day: 'numeric' }).format(d);
 

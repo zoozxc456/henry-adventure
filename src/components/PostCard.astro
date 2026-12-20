@@ -1,7 +1,7 @@
 ---
 import Icon from './Icon.astro';
 import { SERIES, t, type Lang } from '../site';
-import { formatDate, postUrl, readingMinutes, slugOf, tagUrl, type Post } from '../lib/posts';
+import { SHOW_DATES, formatDate, postUrl, readingMinutes, slugOf, tagUrl, type Post } from '../lib/posts';
 interface Props { post: Post; lang: Lang; headingLevel?: 'h2' | 'h3' }
 const { post, lang, headingLevel = 'h3' } = Astro.props;
 const H = headingLevel;
@@ -13,7 +13,7 @@ const href = postUrl(lang, slugOf(post));
   <span class="wp" aria-hidden="true"></span>
   <div class="entry-body">
     <p class="meta">
-      <time datetime={post.data.pubDate.toISOString()}><Icon name="calendar" />{formatDate(post.data.pubDate, lang)}</time>
+      {SHOW_DATES && <time datetime={post.data.pubDate.toISOString()}><Icon name="calendar" />{formatDate(post.data.pubDate, lang)}</time>}
       <span><Icon name="clock" />{s.readMin(readingMinutes(post))}</span>
       {series && <span class="series-chip"><Icon name="book" />{series.title[lang]}，{s.part(post.data.seriesOrder ?? 1, series.total)}</span>}
     </p>

@@ -4,6 +4,10 @@ export const SITE = {
   name: 'Henry\'s Adventure',
   url: 'https://blog.henry-chiang.com',
   author: { zh: 'Henry', en: 'Henry' },
+  // Public LinkedIn URL; empty = link hidden on the About page.
+  linkedin: 'https://www.linkedin.com/in/mingyu-chiang/',
+  // Public contact email; empty = hidden on the About page.
+  email: 'zoozxc456@gmail.com',
   // Fill these from https://giscus.app (needs a public GitHub repo with Discussions on). Empty = comments hidden.
   giscus: { repo: 'zoozxc456/henry-adventure', repoId: 'R_kgDOWYZzXw', category: 'Announcements', categoryId: 'DIC_kwDOWYZzX84DNxxq' },
 };
