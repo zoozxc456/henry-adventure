@@ -211,7 +211,16 @@ const jsonLd = [
   .series-mark { display: inline-flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; color: var(--accent); font-weight: 500; }
   .series-mark :global(svg) { width: 17px; height: 17px; }
   h1 { margin: 14px 0 0; font: 900 clamp(1.9rem, 3.4vw + 0.8rem, 2.8rem)/1.35 var(--serif); }
-  .post-desc { margin: 16px 0 22px; font-size: 18px; color: var(--muted); line-height: 1.85; }
+  .post-desc {
+    position: relative; margin: 22px 0 26px; padding: 18px 22px 18px 26px;
+    font: 500 19px/1.9 var(--serif); color: var(--ink); text-wrap: pretty;
+    background: linear-gradient(90deg, rgba(31, 92, 143, 0.07), rgba(47, 107, 79, 0.03) 70%, transparent);
+    border-radius: 4px 16px 16px 4px;
+  }
+  .post-desc::before {
+    content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; border-radius: 4px;
+    background: linear-gradient(var(--accent), var(--tech));
+  }
   .translation { display: inline-flex; align-items: center; gap: 6px; color: var(--tech); text-underline-offset: 4px; min-height: 32px; }
   .post-tags { display: flex; flex-wrap: wrap; gap: 0 14px; list-style: none; margin: 6px 0 0; padding: 0; }
 
@@ -229,7 +238,7 @@ const jsonLd = [
   @media (max-width: 767px) {
     .post { padding: 30px 20px 36px; border-radius: 20px; margin-inline: -4px; }
     .post-head { margin: 24px 0 32px; }
-    .post-desc { font-size: 16.5px; }
+    .post-desc { font-size: 16.5px; padding: 14px 16px 14px 20px; }
     .pager { grid-template-columns: 1fr; }
     .pager > span:empty { display: none; }
   }
