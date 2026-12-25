@@ -19,19 +19,19 @@ export const LANGS: Record<Lang, { html: string; prefix: string; label: string; 
 
 export const SERIES: Record<string, { total: number; title: Record<Lang, string>; blurb: Record<Lang, string> }> = {
   'code-smells': {
-    total: 24,
+    total: 25,
     title: { zh: '用 5W1H 探索 Code Smells', en: 'Code Smells through 5W1H' },
     blurb: {
-      zh: '23 種壞味道，每種都用 What、Why、When、Where、Who、How 六個問題拆解，最後落到具體的重構手法',
-      en: '23 code smells, each broken down with What, Why, When, Where, Who and How, ending in concrete refactorings.',
+      zh: '23 種壞味道，每種都用 What、Why、When、Where、Who、How 六個問題拆解，落到具體的重構手法，最後談怎麼安全地動手',
+      en: '23 code smells, each broken down with What, Why, When, Where, Who and How, ending in concrete refactorings and how to apply them safely.',
     },
   },
   ddd: {
-    total: 6,
+    total: 9,
     title: { zh: '領域驅動設計 DDD 實戰', en: 'Domain-Driven Design in Practice' },
     blurb: {
-      zh: '沿著同一個 C# 訂單系統，從 Bounded Context 的邊界切分，一路寫到 Aggregate、Domain Event 與 Outbox',
-      en: 'One C# ordering system, from drawing Bounded Context lines to Aggregates, Domain Events and the Outbox.',
+      zh: '沿著同一個 C# 訂單系統，從 Bounded Context 的邊界切分，一路寫到 Aggregate、Outbox，再到既有單體怎麼拆、跨 Context 的長流程與讀取模型',
+      en: 'One C# ordering system, from Bounded Context lines to Aggregates and the Outbox, then splitting a monolith, long-running flows and read models.',
     },
   },
   'design-patterns': {
@@ -43,19 +43,19 @@ export const SERIES: Record<string, { total: number; title: Record<Lang, string>
     },
   },
   vue: {
-    total: 12,
+    total: 15,
     title: { zh: 'Vue 從入門到實戰', en: 'Vue from First Steps to Production' },
     blurb: {
-      zh: '從 Vue 是什麼、Vue 2 的 Options API，一路讀到 Vue 3 的響應式原理、Composable、Pinia、效能與測試',
-      en: 'From what Vue is and the Vue 2 Options API to Vue 3 reactivity, composables, Pinia, performance and testing.',
+      zh: '從 Vue 是什麼、Vue 2 的 Options API，一路讀到 Vue 3 的響應式原理、Composable、Pinia、效能與測試，再到元件庫、伺服器資料與後台登入',
+      en: 'From what Vue is and the Vue 2 Options API to Vue 3 reactivity, composables, Pinia, performance and testing, then UI libraries, server state and admin login.',
     },
   },
   'frontend-lang': {
-    total: 5,
+    total: 6,
     title: { zh: 'JavaScript 與 TypeScript', en: 'JavaScript and TypeScript' },
     blurb: {
-      zh: '事件迴圈、非同步、型別收窄、泛型與執行期驗證，把前端語言層面最容易踩的坑一個一個拆開',
-      en: 'The event loop, async patterns, narrowing, generics and runtime validation: the language-level traps of frontend work.',
+      zh: '事件迴圈、非同步、型別收窄、泛型、執行期驗證與 Web Worker，把前端語言層面最容易踩的坑一個一個拆開',
+      en: 'The event loop, async patterns, narrowing, generics, runtime validation and web workers: the language-level traps of frontend work.',
     },
   },
   'frontend-browser': {
@@ -67,35 +67,35 @@ export const SERIES: Record<string, { total: number; title: Record<Lang, string>
     },
   },
   'frontend-performance': {
-    total: 4,
+    total: 5,
     title: { zh: '前端效能與渲染', en: 'Frontend Performance and Rendering' },
     blurb: {
-      zh: 'SSR 與 CSR 的渲染選型、Vite 建構、圖片優化，以及用 DevTools 和 RUM 找出 LCP 與 INP 的瓶頸',
-      en: 'SSR vs CSR, Vite builds, image optimization, and finding LCP and INP bottlenecks with DevTools and RUM.',
+      zh: 'SSR 與 CSR 的渲染選型、Vite 建構與 Webpack 遷移、圖片優化，以及用 DevTools 和 RUM 找出 LCP 與 INP 的瓶頸',
+      en: 'SSR vs CSR, Vite builds, moving off Webpack, image optimization, and finding LCP and INP bottlenecks with DevTools and RUM.',
     },
   },
   'frontend-security-a11y': {
-    total: 4,
+    total: 5,
     title: { zh: '前端安全與無障礙', en: 'Frontend Security and Accessibility' },
     blurb: {
-      zh: 'XSS、CSP、CSRF 與 Cookie 的 SameSite，加上語意化 HTML、鍵盤操作、ARIA 與焦點管理',
-      en: 'XSS, CSP, CSRF and SameSite cookies, plus semantic HTML, keyboard support, ARIA and focus management.',
+      zh: 'XSS、CSP、CSRF 與 Cookie 的 SameSite，加上語意化 HTML、鍵盤操作、ARIA、焦點管理與表單',
+      en: 'XSS, CSP, CSRF and SameSite cookies, plus semantic HTML, keyboard support, ARIA, focus management and forms.',
     },
   },
   'frontend-quality': {
-    total: 4,
+    total: 5,
     title: { zh: '前端套件、測試與部署', en: 'Frontend Packages, Testing and Delivery' },
     blurb: {
-      zh: '套件管理器與依賴安全、測試策略、Playwright 端對端測試，以及靜態資源的快取與 CDN 發布',
-      en: 'Package managers and dependency safety, testing strategy, Playwright end-to-end tests, and caching and CDN delivery.',
+      zh: '套件管理器與依賴安全、測試策略、Playwright 端對端測試，靜態資源的快取與 CDN 發布，以及 pnpm monorepo',
+      en: 'Package managers and dependency safety, testing strategy, Playwright end-to-end tests, caching and CDN delivery, and pnpm monorepos.',
     },
   },
   'architect-handbook': {
-    total: 16,
+    total: 27,
     title: { zh: '全端與 DevOps 架構師修煉手冊', en: 'Full-Stack & DevOps Architect Handbook' },
     blurb: {
-      zh: '從 Linux、Docker、Kafka、PostgreSQL、Kubernetes 一路到 CI/CD、資安、系統架構與壓測的實戰筆記',
-      en: 'Field notes on Linux, Docker, Kafka, PostgreSQL, Kubernetes, CI/CD, security, architecture and load testing.',
+      zh: '從 Linux、Docker、Kafka、PostgreSQL、Kubernetes 一路到 CI/CD、資安、系統架構、壓測與災難復原的實戰筆記',
+      en: 'Field notes on Linux, Docker, Kafka, PostgreSQL, Kubernetes, CI/CD, security, architecture, load testing and disaster recovery.',
     },
   },
 };
