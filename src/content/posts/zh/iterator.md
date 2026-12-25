@@ -46,13 +46,12 @@ Iterator 是 GoF 裡被程式語言「吃掉」最徹底的模式，在 C# 裡�
 ## Where：從哪裡下手？
 
 - **重複的分頁迴圈**：`while (cursor != null) { var page = await api.GetAsync(cursor); ... }` 出現在好幾個地方
-- **回傳 `List<T>` 但呼叫端只是 `foreach`**：可以改成回傳 `IEnumerable<T>` 或 `IAsyncEnumerable<T>`，讓資料串流出去
+- **回傳 `List<T>` 但呼叫端只是 `foreach`**：可以改成回傳 `IEnumerable<T>` 或 `IAsyncEnumerable<T>`，讓資料串流出去，來源是資料庫的話，先看後面的第四個坑
 - **遞迴走訪樹狀結構的程式碼**：[Composite](/posts/composite/) 的節點走訪，很適合包成迭代器
 
 ## Who：誰該負責？
 
-- **提供資料的一方**：API Client、Repository、集合類別的作者，負責提供好走訪的介面，把分頁、游標的細節藏起來
-- **Code Reviewer**：注意 `IEnumerable<T>` 被多次列舉的問題，以及延遲執行在資源釋放之後才被執行的情況
+**提供資料的一方**把分頁和游標的細節藏起來，**Code Reviewer** 注意 `IEnumerable<T>` 有沒有被多次列舉、資源釋放後才開始列舉
 
 ## How：如何實作？
 
@@ -134,11 +133,18 @@ await foreach (var member in memberClient.GetAllAsync(ct))
 - **`IAsyncEnumerable<T>`**（C# 8 起）：非同步版本，EF Core 的 `AsAsyncEnumerable()`、ASP.NET Core 直接回傳串流 JSON 都用到它
 - **`File.ReadLines`**：和 `File.ReadAllLines` 不同，它逐行讀取，不會一次把整個檔案載入
 
-## 現代 C#：三個常見的坑
+## 現代 C#：四個常見的坑
 
 - **多次列舉**：`IEnumerable<T>` 每 `foreach` 一次就重新執行一次，如果來源是資料庫查詢或 API，就是重複查詢，需要多次使用時先 `ToList()`
 - **延遲執行遇上 `using`**：在 `using` 區塊裡回傳一個尚未列舉的查詢，等呼叫端真正列舉時，連線已經被釋放了
 - **例外延後拋出**：用 `yield return` 寫的方法，參數驗證要等到第一次 `MoveNext()` 才會執行，需要立即驗證時，拆成一個一般方法做驗證，再呼叫內部的迭代器方法
+- **`IEnumerable<T>` 和 `IQueryable<T>` 的 `Where` 不一樣**：EF Core 的查詢一旦當成 `IEnumerable<T>` 回傳，呼叫端接的 `Where` 就在記憶體裡執行，整張表會先被讀回來，篩選條件要當成方法參數帶進查詢，也別為了讓外面加條件就露出 `IQueryable<T>`，原因見 [Repository 與 EF Core](/posts/ddd-repository-ef-core/)
+
+## 導入與測試
+
+- **一個呼叫端一個呼叫端換**：先寫好 `GetAllAsync`，只替換 `SyncMembersAsync` 的 `do-while`，確認筆數一致，再換匯出報表和寄送生日券
+- **用假的 `IMemberApi` 測分頁**：準備三頁資料，驗證拿到全部會員、最後一頁之後就停，再測只取第一筆就 `break` 時，`ListAsync` 只被呼叫一次
+- **中途斷線會從頭來**：游標藏在迭代器裡，重跑就是從第一頁開始，`UpsertAsync` 重做沒關係，寄送生日券就會重複寄，需要續傳時，改成一次交出一整頁和下一個游標，由呼叫端處理完再存進度
 
 ## 優缺點
 

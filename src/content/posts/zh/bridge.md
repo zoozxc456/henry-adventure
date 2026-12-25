@@ -53,8 +53,7 @@ Bridge 是 GoF 裡名字最抽象的一個，「把抽象和實作分離」這�
 
 ## Who：誰該負責？
 
-- **架構師**：在設計初期辨認出哪些維度會各自變化，決定哪一邊是抽象、哪一邊是實作
-- **開發者**：擴充時守住邊界，不在抽象端寫死特定實作的細節，例如在 `Notification` 裡判斷 `if (sender is SmsSender)`
+**架構師**辨認哪些維度會各自變化，決定哪邊是抽象、哪邊是實作，**開發者**擴充時守住邊界，不在 `Notification` 裡寫 `if (sender is SmsSender)` 這種判斷
 
 ## How：如何實作？
 
@@ -151,6 +150,14 @@ await new OrderShippedNotification(sender).SendAsync(order, ct);
 - **建構子注入，加上兩邊都會變化，就是橋**：`ReportService(IReportExporter exporter)` 這種寫法，如果 `ReportService` 有自己的子類別，`IReportExporter` 也有 PDF、Excel 各種實作，本質上就是 Bridge
 - **Bridge 是事前的設計**：和 [Adapter](/posts/adapter/) 相反，Bridge 是在一開始就預期兩個維度會各自變化，所以刻意拆開
 - **只有一個維度時不需要**：通知只有一種、管道有好幾種，那就只是一般的介面加 DI，用不著特別叫它 Bridge，硬拆出抽象端的階層只是多一層繼承
+- **通知只差標題和內文時，連子類別都不用**：一個裝著標題和內文的 `record` 交給 `IMessageSender` 就好，文案要讓營運自己改，再搬進資料庫，各通知有自己的流程或依賴時，才需要 `Notification` 這一層
+
+## 導入與測試
+
+- **一次拆一個管道**：先把 `OrderShippedEmail` 和 `PaymentFailedEmail` 裡的寄信邏輯搬進 `EmailSender`，兩個類別改成呼叫它，簡訊也照做，最後才把 `XxxEmail`、`XxxSms` 併成一個 `Notification` 子類別
+- **兩邊分開測**：通知這邊塞一個假的 `IMessageSender`，檢查標題和內文，管道這邊只測送不送得出去，測試數量也跟著從相乘變相加
+- **`ContactOf` 要有專屬的測試**：每加一個管道，它就要多認得一種收件資訊，把所有 `IMessageSender` 實作都跑一遍，漏補的會在這裡先失敗
+- **一次送多個管道時**：各管道的失敗要分開處理和記錄，Slack 送不出去時整批重試，已經寄出的 Email 就會再寄一次
 
 ## 優缺點
 

@@ -48,7 +48,7 @@ seriesOrder: 2
 
 ## Who：誰該負責？
 
-**每一位開發者**，寫程式和維護程式的工程師，都有責任在開發過程中保持程式碼整潔，這不只是為了自己，也是為了之後接手或協作的人。關鍵是改掉「能動就好」的心態
+**每一位開發者**，在既有方法裡多加一兩行之前，先看一眼整個方法還說不說得出它在做什麼
 
 ## How：如何解決？
 
@@ -56,12 +56,19 @@ seriesOrder: 2
    把過長方法中的邏輯片段，提煉成一個個命名良好的小方法。這是最常用、也最核心的解法
 2. **處理複雜參數：簡化傳遞**
    如果抽出來的新方法需要大量參數：
-   - **引入參數物件（Introduce Parameter Object）**：把相關參數封裝成一個物件
+   - **引入參數物件（Introduce Parameter Object）**：把相關參數封裝成一個物件，做法見[過長參數列表](/posts/long-parameter-list/)
    - **保持物件完整（Preserve Whole Object）**：不要傳物件的多個屬性，直接傳整個物件
 3. **處理複雜判斷式：分解條件（Decompose Conditional）**
    把複雜的 `if/else` 拆成多個更小、更清楚的判斷方法
 4. **終極手段：方法物件化（Replace Method with Method Object）**
    如果方法極度複雜，上面的技巧都簡化不了，就把整個方法變成一個類別：把區域變數變成欄位，用方法劃分內部邏輯
+
+**何時可以忽略**
+
+行數只是提醒，真正的判準是「要停下來想，才知道這一段在做什麼」，這些情況可以留著：
+
+- **平鋪直敘的程式碼**：DI 註冊、欄位對應、一長串設定，行數多但沒有分支，從上讀到下就懂
+- **拆出來的名字比內容還難懂**：只用一次、本來就一眼看懂的片段，拆成方法只會讓人多跳一次
 
 ## 實戰：重構訂單處理流程
 
@@ -273,3 +280,9 @@ private void SendNotifications(Order order)
 - **易於維護**：要改折扣規則，只需要進 `ApplyDiscounts`，不必擔心影響其他邏輯
 - **易於複用**：`CalculateTotalAmount` 目前是 `private`，但可以輕易改成 `public`，或移到更合適的類別（例如 `Order` 自己）來複用
 - **可測試性提升**：`ApplyDiscounts`、`CalculateTotalAmount` 的輸入和輸出都很明確，之後移到獨立類別（或改成 `public`），就能各自寫單元測試
+
+## 在 .NET 專案裡
+
+- **接上真的資料庫和信箱之後**：`SaveOrderToDatabase` 和 `SendNotifications` 會變成回傳 `Task` 的非同步方法，`ProcessOrder` 也要跟著改成 `async` 並逐一 `await`，漏掉時編譯器只給警告 CS4014，存檔失敗的例外也不會傳回來
+- **區域變數互相糾纏時**：直接 Extract Method 會得到一長串參數，甚至要用 `out`、`ref` 把值傳回來，先看能不能讓每一段只算出一個結果，真的拆不開再用方法物件，完整的前後對照見[暫時欄位](/posts/temporary-field/)
+- **方法拆完，接著看類別**：`RefactoredOrderProcessor` 的方法都變短了，但驗證、計價、存檔、寄信還是全在同一個類別，接下來可以看[巨大類別](/posts/large-class/)和[發散式變更](/posts/divergent-change/)

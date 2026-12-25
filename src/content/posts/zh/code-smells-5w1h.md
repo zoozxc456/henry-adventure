@@ -20,6 +20,8 @@ seriesOrder: 1
 - **Who**：是誰的責任？（心態與文化）
 - **How**：如何解決？（重構手法）
 
+除了這六個問題，每篇還有兩段固定的內容：「**何時可以忽略**」說明哪些情況不必動手，「**在 .NET 專案裡**」說明套用到 EF Core、DI、JSON 這些真實環境時要注意什麼
+
 ## 適合誰讀
 
 內容適合所有層級的軟體開發人員，但不同經驗的人會有不同收穫：
@@ -60,6 +62,59 @@ seriesOrder: 1
 | Encapsulate Field | Encapsulate Variable |
 | Consolidate Duplicate Conditional Fragments | Slide Statements |
 | Extract Interface、Hide Method、Replace Array with Object、Duplicate Observed Data、Introduce Foreign Method、Introduce Local Extension、Change Bidirectional Association to Unidirectional | 未收錄 |
+
+## 從症狀找文章
+
+還不知道味道的名字時，先從眼前的狀況找：
+
+| 你看到的 | 先讀 |
+| --- | --- |
+| 一個方法要捲好幾頁，中間靠註解分段 | [過長方法](/posts/long-method/)、[註解](/posts/comments/) |
+| 一個類別什麼都管，建構子注入一長串 | [巨大類別](/posts/large-class/) |
+| 同一個類別，這週為了報表改、下週為了計價改 | [發散式變更](/posts/divergent-change/) |
+| 一個小需求要改十個檔案 | [霰彈式修改](/posts/shotgun-surgery/) |
+| 參數順序傳錯，編譯器卻沒說話 | [過長參數列表](/posts/long-parameter-list/)、[原始型別執念](/posts/primitive-obsession/) |
+| 同樣幾個欄位到處一起出現 | [資料泥團](/posts/data-clumps/) |
+| 多一種類型，就要找出每個 `switch` | [Switch 陳述式](/posts/switch-statements/) |
+| 新增一個子類別，另一邊也要跟著加一個 | [平行繼承體系](/posts/parallel-inheritance-hierarchies/) |
+| 有些欄位平常是 `null`，某個方法跑的時候才有值 | [暫時欄位](/posts/temporary-field/) |
+| 子類別把方法覆寫成丟例外 | [拒絕的遺贈](/posts/refused-bequest/) |
+| 兩個類別做一樣的事，方法名稱卻不同 | [異曲同工的類別](/posts/alternative-classes-with-different-interfaces/) |
+| 套件少一個方法，各處自己補 | [不完整的程式庫類別](/posts/incomplete-library-class/) |
+| 修好一個 bug，過幾天在另一處又出現 | [重複的程式碼](/posts/duplicate-code/) |
+| Service 一直讀別的物件的屬性來計算 | [依戀情結](/posts/feature-envy/)、[純資料類別](/posts/data-class/) |
+| 兩個類別互相改對方的內部資料 | [不適當的親密關係](/posts/inappropriate-intimacy/) |
+| 一行程式碼連續點了四、五層 | [訊息鏈](/posts/message-chains/) |
+| 追程式碼時，跳了好幾層都只是轉呼叫 | [中間人](/posts/middle-man/)、[懶惰的類別](/posts/lazy-class/) |
+| 介面、參數、設定留給「以後」，到現在沒人用 | [猜測性通用](/posts/speculative-generality/)、[無用的程式碼](/posts/dead-code/) |
+
+有四組味道會互相拉扯，修過頭就會變成另一種：
+
+| 一端 | 另一端 | 停在哪裡 |
+| --- | --- | --- |
+| 訊息鏈 | 中間人 | 鏈短又穩定就直接走，結構常變才加一層委派 |
+| 發散式變更 | 霰彈式修改 | 會一起改的放一起，改的理由不同才拆 |
+| 原始型別執念 | 懶惰的類別 | 有規則要守、會和別的值搞混，才包成型別 |
+| 重複的程式碼 | 猜測性通用 | 共通點看清楚了再抽，不替還沒出現的需求預留 |
+
+## 味道這麼多，先修哪一個
+
+拿這份清單去掃舊專案，會找到上百處，全部修不可能也不必要，用三個問題排順序：
+
+1. **多常改**：最近幾個月一直在動的檔案，整理一次之後每次修改都受益
+2. **多難改**：改的時候要花很久才敢動，或每次都改出新問題
+3. **出錯的代價**：算錢、權限、庫存，比後台的小報表重要
+
+常改又難改的先處理，常改但不難的順手整理，很難改卻一年沒人碰的就先放著，找出常改的檔案只要一行指令：
+
+```bash
+# 最近六個月，每個 .cs 檔案出現在幾個提交裡
+git log --since='6 months ago' --format= --name-only -- '*.cs' | sort | uniq -c | sort -rn | head -20
+```
+
+產生的程式碼和 Migration 會混進來，看的時候跳過，拿前幾名對照最近的 bug 單，兩邊都出現的就是第一個目標，要向主管爭取時間時，「這個檔案半年改了 40 次、出過 6 個 bug」這種從自己專案查出來的數字，也比「程式碼很亂」有說服力
+
+真正動手之前，先看[動手重構之前](/posts/refactoring-safely/)，裡面有沒有測試時怎麼保護自己、怎麼拆提交和 PR
 
 ## 系列目錄
 
@@ -110,6 +165,10 @@ seriesOrder: 1
 21. [不適當的親密關係（Inappropriate Intimacy）](/posts/inappropriate-intimacy/)
 22. [訊息鏈（Message Chains）](/posts/message-chains/)
 23. [中間人（Middle Man）](/posts/middle-man/)
+
+### 動手之前
+
+24. [先鎖住行為，再小步修改](/posts/refactoring-safely/)
 
 ### 總結：23 種壞味道的共通點
 

@@ -39,7 +39,7 @@ seriesOrder: 23
 
 ## Who：誰該負責？
 
-**每一位致力於鬆耦合設計的開發者**，要有意識地遵守迪米特法則，設計能直接提供服務、而不是暴露內部導航路徑的物件
+**每一位開發者**，寫下第二個 `.` 時想一想：我要的是那個東西，還是只是在找路
 
 ## How：如何解決？
 
@@ -54,6 +54,8 @@ seriesOrder: 23
 
 - **小心矯枉過正**：把**所有**委派都藏起來，起點物件 `a` 可能會變成只會轉發的[中間人](/posts/middle-man/)，這是另一個壞味道，短而穩定的鏈（一兩次呼叫）通常可以接受，要自己權衡
 - **流式 API 不算**：LINQ 的 `orders.Where(...).Select(...).ToList()`、`builder.UseX().UseY()` 這類流式介面（Fluent Interface），每一步回傳的是同一種或設計好的型別，不是在鑽進別人的內部結構，不屬於這個壞味道
+- **EF Core 的查詢條件**：在 `Where`、`Select` 裡沿著導覽屬性走，是在描述要 JOIN 哪些表，照寫就好
+- **純資料結構**：API 回應、設定檔、DTO 沒有行為，也就沒有封裝可以破壞，不必替每一層包委派方法，在邊界轉換成自己的模型一次就好
 
 ## 實戰：查最後一筆訂單的收貨城市
 
@@ -151,3 +153,9 @@ public class ShippingService
 - **封裝得到保障**：只要 `LastOrderShippingCity` 的契約不變，`Customer` 內部怎麼改都不影響 `ShippingService`
 - **符合迪米特法則**：每個物件都只和自己的密友溝通
 - **好維護**：訂單或地址的結構改了，只要調整委派屬性，不過測試資料還是得組出巢狀結構，想連這個都省掉，就讓 `IsShippingToTaipei` 直接收城市字串
+
+## 在 .NET 專案裡
+
+- **委派屬性不能放進 EF Core 的查詢條件**：把 `Where(c => c.LastOrder.ShippingAddress.City == "Taipei")` 改成 `c.LastOrderShippingCity == "Taipei"`，編譯會過，執行時才丟出無法轉換成 SQL 的 `InvalidOperationException`，委派屬性只用在已經載入的物件上
+- **`LastOrder` 是 `null`，不一定代表沒下過單**：也可能只是查詢時忘了 `Include`，把鏈藏進 `Customer` 之後更難看出來，載入資料的地方要負責把需要的關聯一起讀出來
+- **`?.` 沒有解決耦合**：`customer.LastOrder?.ShippingAddress?.City` 只是不再丟例外，呼叫端還是認識整條結構，而且拿到 `null` 時分不出是哪一段斷了

@@ -41,7 +41,7 @@ seriesOrder: 22
 
 ## Who：誰該負責？
 
-**每一位珍惜「高內聚、低耦合」的開發者**，要有意識地劃清並尊重類別之間的界線，即使這代表要多寫一點程式碼建立正式的介面
+**每一位開發者**，需要別的類別的資料時，先看它有沒有提供對應的方法，沒有就替它加一個，不要自己伸手進去拿
 
 ## How：如何解決？
 
@@ -55,6 +55,11 @@ seriesOrder: 22
    兩個類別**互相**過度親密是**非常危險**的訊號，先試著打斷其中一個方向的依賴
 4. **親密發生在繼承體系裡**
    繼承很容易讓子類別知道太多父類別的細節，子類別開始依賴父類別的內部實作時，用**以委派取代繼承**（Replace Inheritance with Delegation）把兩者拆開
+
+**何時可以忽略**
+
+- **本來就是一體的類別**：同一個 Aggregate 裡的 `Order` 和 `OrderLine` 一起建立、一起修改，彼此知道得多一點很正常，界線要畫在整個 Aggregate 外面
+- **刻意開放給特定對象**：例如[備忘錄模式](/posts/memento/)的快照，內容只給建立它的那個物件讀取，這是設計好的約定
 
 ## 實戰：知道太多客戶規則的折扣服務
 
@@ -156,3 +161,9 @@ public class DiscountService
 - **耦合大幅降低**：`DiscountService` 只依賴公開的 `CalculateDiscountPercentage()`，`Customer` 可以自由調整內部實作
 - **邏輯集中、內聚性高**：客戶折扣相關的規則都在同一個地方
 - **更好維護**：老客戶的定義改了，只要改 `Customer` 一個地方
+
+## 在 .NET 專案裡
+
+- **雙向的導覽屬性，先切掉一邊**：`Customer.Orders` 和 `Order.Customer` 互相持有時，讓 `Order` 只留 `CustomerId`，需要某位客戶的訂單就用查詢取得，這也避開了序列化成 JSON 時的循環參照例外，理由見 [Aggregate 之間只用 ID 參照](/posts/ddd-aggregate-design/)
+- **兩個 Service 互相注入**：內建的 DI 容器會丟出 `InvalidOperationException`，指出循環依賴，改注入 `IServiceProvider` 繞過去只是把問題藏起來，把兩邊都需要的部分提煉成第三個類別，或用[中介者](/posts/mediator/)協調
+- **放大到模組，就是直接讀別人的資料表**：帳務模組去 JOIN 訂單模組的表，訂單改一個欄位帳務就壞，讓每個模組有自己的 schema，型別預設用 `internal`，再用架構測試守住，見 [Bounded Context](/posts/ddd-bounded-context/)

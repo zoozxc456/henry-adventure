@@ -44,12 +44,11 @@ seriesOrder: 17
 
 - **建構子注入了好幾個「同層級」服務的服務**：例如 `WarehouseService` 注入了 `ShippingService`，`ShippingService` 又注入了 `InvoiceService`
 - **循環依賴**：DI 容器報出循環依賴的錯誤，常常代表協調邏輯散在元件裡，不過改用中介者之後，Colleague 和 Mediator 仍然互相依賴，DI 的循環還是要另外打破，後面的範例會示範
-- **UI 表單**：欄位之間互相影響（選了國家才能選城市、勾選某項才能輸入某欄），這是 GoF 書裡的經典場景
+- **UI 表單**：欄位之間互相影響（選了國家才能選城市、勾選某項才能輸入某欄），這是 GoF 書裡的經典場景，在 Vue 裡通常由父元件或 [composable](/posts/vue-composables-patterns/) 擔任中介者，欄位只發出事件
 
 ## Who：誰該負責？
 
-- **架構師**：辨認出哪些元件之間的互動應該集中協調
-- **開發者**：守住 Mediator 的範圍，它只負責「誰通知誰」，業務規則留在各個元件裡，不要讓 Mediator 變成什麼都知道的上帝類別
+**架構師**辨認哪些元件的互動該集中協調，**開發者**守住 Mediator 的範圍，它只管誰通知誰，業務規則留在各個元件裡
 
 ## How：如何實作？
 
@@ -176,6 +175,13 @@ MediatR 比較接近「行程內的訊息分派器」，`Send` 對應一個 Hand
 
 - **流程要一眼看清楚、步驟之間有順序和條件**：用 Mediator，或更正式的流程協調器（Orchestration）
 - **各個反應彼此獨立、不在乎順序**：用事件，可以參考 [Domain Event 與 Outbox](/posts/ddd-domain-event-outbox/)
+
+## 導入與測試
+
+- **一次搬一條呼叫**：先把 `WarehouseService` 對 `ShippingService` 的直接呼叫換成 `NotifyAsync`，`ShippingService` 維持原樣，跑穩再搬發票和通知
+- **流程測在 `FulfillmentMediator` 上**：範例注入的是具體類別，要換成替身，得先替 `InvoiceService` 這些服務抽出介面，再驗證門市自取只開發票、不叫物流
+- **`Lazy<T>` 要自己註冊**：寫法是 `AddScoped(sp => new Lazy<ShippingService>(() => sp.GetRequiredService<ShippingService>()))`，漏了這行，測試裡用 `ValidateOnBuild` 建一次容器就會失敗，不用等到第一張訂單
+- **中間失敗會一路冒回去**：`NotifyAsync` 一層等一層，發票開立失敗，例外會回到 `WarehouseService.PickAsync`，物流單卻已經建好，客人也收不到通知，步驟跨服務或跨天的流程，要把進度存下來再逐步推進，可以從 [Outbox](/posts/ddd-domain-event-outbox/) 開始
 
 ## 優缺點
 

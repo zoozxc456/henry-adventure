@@ -42,7 +42,7 @@ seriesOrder: 5
 
 ## Who：誰該負責？
 
-**每一位團隊成員**，設計和呼叫 API（就算只是內部方法）時都要保持警覺：想替方法加一個參數之前，先停下來問自己「這真的是最好的做法，還是我在替未來製造麻煩？」
+**每一位團隊成員**，想替方法加一個參數之前，先問自己它是不是該屬於某個物件
 
 ## How：如何解決？
 
@@ -54,6 +54,8 @@ seriesOrder: 5
    從 `user` 取出 `Name`、`Email`、`Phone` 再分別傳進去，不如直接傳整個 `user`，讓方法自己拿需要的資料
 3. **以方法呼叫取代參數（Replace Parameter with Method Call）**
    某個參數的值能從方法內部可存取的物件輕易取得，就在方法內部自己呼叫，不要讓呼叫端傳
+4. **以明確方法取代參數（Replace Parameter with Explicit Methods）**
+   某個 `bool` 只是用來切換兩種行為，就拆成兩個名字清楚的方法，例如 `Export(data, true)` 變成 `ExportWithHeader(data)` 和 `ExportWithoutHeader(data)`，這種開關包進參數物件沒有用，方法裡的 `if` 一個都沒少
 
 **何時可以忽略**
 
@@ -171,3 +173,10 @@ var flights = service.SearchFlights(criteria);
 - **減少錯誤**：每個值都有屬性名稱，不必再靠順序分辨，漏填 `required` 屬性時編譯器也會擋下來
 - **彈性大增**：要加 `bool IsDirectFlight`，只要在 `FlightSearchCriteria` 加一個選填屬性，`SearchFlights` 的簽名和既有呼叫端都**不用動**
 - **概念有了家**：「航班搜尋條件」這個領域概念，現在有一個明確的型別代表它
+
+## 在 .NET 專案裡
+
+- **建構子注入七八個服務，不要包成參數物件**：把它們收進一個 `ServiceBag` 只是把訊號蓋掉，這通常代表類別的職責太多，先看[巨大類別](/posts/large-class/)，如果它的工作就是協調好幾個服務，再考慮[門面模式](/posts/facade/)
+- **只有一兩個呼叫端時，具名引數就夠了**：`SearchFlights(origin: "TPE", destination: "NRT", ...)` 不必多一個型別，也不會再搞混順序，同一組參數開始出現在好幾個方法時，才值得抽成物件
+- **查詢字串可以直接繫結成參數物件**：Minimal API 用 `[AsParameters] FlightSearchCriteria criteria`，漏掉 `required` 的屬性會直接回 400，MVC 用 `[FromQuery]`，但漏掉 `NumberOfAdults` 這種 `int` 時不會報錯，會默默變成 0，要擋就宣告成 `int?` 再加 `[Required]`
+- **`CancellationToken` 留在最後一個參數**：它屬於這一次呼叫，不是「航班搜尋條件」的一部分，不要放進 `FlightSearchCriteria`

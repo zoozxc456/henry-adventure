@@ -47,7 +47,7 @@ seriesOrder: 4
 
 ## Who：誰該負責？
 
-**每一位有專業自覺的開發者**，這是從「能跑就好」走向「用心建模」的思維轉變：替領域中每個有獨立意義的概念（再小都算）建立專屬物件，是提升程式碼品質很關鍵的一步
+**每一位開發者**，替欄位選型別時多想一步：這個值有沒有自己的規則，會不會和別的值搞混
 
 ## How：如何解決？
 
@@ -62,7 +62,12 @@ seriesOrder: 4
 4. **以物件取代陣列（Replace Array with Object）**
    陣列的不同索引放著不同意義的資料，代表它其實在模擬一個物件，就建立一個類別，用命名良好的欄位取代曖昧的索引
 
-> 在 DDD 的語言裡，這些小物件就是 Value Object，更完整的建模觀念可以看 [Entity 與 Value Object](/posts/ddd-entity-value-object/)
+**何時可以忽略**
+
+- **沒有規則要守，也不會和別的值搞混**：備註、標題這類自由文字用 `string` 就好，包一層只會多出一個[懶惰的類別](/posts/lazy-class/)
+- **系統邊界上的 DTO**：API 的 Request、Response 維持原始型別，進到領域模型時再轉成 Value Object
+
+> 在 DDD 的語言裡，這些小物件就是 Value Object，資料庫對應、JSON 轉換、`with` 繞過驗證這幾個實作上的坑，整理在 [Entity 與 Value Object](/posts/ddd-entity-value-object/)
 
 ## 實戰：替客戶資料建立 Value Object
 
@@ -214,3 +219,9 @@ public class CustomerService
 - **型別更安全**：`PhoneNumber` 和 `EmailAddress` 是不同型別，混用會直接編譯失敗
 - **更有表達力**：`Money` 清楚表達了金額和幣別，`customer.AddCredit(amount)` 也比 `customer.AccountBalance += amount` 好懂
 - **模型更豐富**：`Customer` 不再是貧血的資料袋，有了自己的領域物件和行為
+
+## 在 .NET 專案裡
+
+- **先處理舊資料，再換型別**：EF Core 用 `HasConversion` 讀回 `PhoneNumber` 時也會跑建構子，只要有一筆舊電話不合規則，整個查詢就丟例外，同一頁的其他客戶也讀不出來，上線前先查出有幾筆不合格並清理完，清不完就替讀取端留一個不驗證的入口
+- **JSON 的形狀會變**：`EmailAddress` 直接放進 API 回應，會從 `"a@b.com"` 變成 `{ "value": "a@b.com" }`，前端跟著壞掉，要加 `JsonConverter`，或在 DTO 裡維持 `string`
+- **使用者輸入要先驗證再建立物件**：Request 直接用 `EmailAddress` 接，格式不對時建構子丟的 `ArgumentException` 會變成 500，先在 DTO 用 `string` 接並檢查，才能回傳看得懂的 400

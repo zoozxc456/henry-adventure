@@ -49,8 +49,7 @@ Strategy 大概是日常工作裡最常用到、也最容易被過度包裝的�
 
 ## Who：誰該負責？
 
-- **架構師**：判斷哪些變化點值得抽成 Strategy，並決定選擇 Strategy 的邏輯放在哪裡
-- **開發者**：保持每個 Strategy 只做一件事，Strategy 不該知道其他 Strategy 的存在
+**架構師**判斷哪些變化點值得抽成 Strategy、挑選的邏輯放在哪裡，**開發者**讓每個 Strategy 只做一件事，彼此不知道對方存在
 
 ## How：如何實作？
 
@@ -175,6 +174,13 @@ public class ShippingCalculator
 - **`Comparison<T>`、`Func<>` 參數**：LINQ 和 `List<T>` 方法裡到處都是
 - **`IPasswordHasher<T>`**：ASP.NET Core Identity 用 DI 抽換密碼雜湊的做法
 - **`JsonNamingPolicy`**：System.Text.Json 的屬性命名規則，`CamelCase`、`SnakeCaseLower`（.NET 8 起）或自訂的規則擇一套用
+
+## 導入與測試
+
+- **一次搬一個 `case`**：字典裡查不到的物流商先退回舊的 `switch`，搬移期間用同一批訂單比對新舊運費，全部搬完再拿掉退路
+- **邊界值跟著策略測**：郵局測剛好 5 公斤和超過一點，快遞測 2,999 和 3,000 元，不用再繞過其他物流商的分支
+- **註冊要整組測一次**：兩個 Strategy 的 `Carrier` 重複時，`ToDictionary` 會丟例外，但要等到第一次解析 `ShippingCalculator` 才發生，`ValidateOnBuild` 也攔不到，在測試裡用正式的註冊解析一次就會現形
+- **一次要套用多個時**：會員價、滿額折和優惠碼常常要一起算，依 key 查表只挑得到一個，改成讓每個規則自己回答適不適用，再由外層依固定順序套用，順序和互斥都寫在外層，並用測試鎖住
 
 ## 優缺點
 

@@ -51,7 +51,7 @@ seriesOrder: 12
 
 ## Who：誰該負責？
 
-**每一位致力於實踐單一職責原則的開發者**，要在設計之初就想清楚類別的邊界和職責，發現職責混亂時，也要有勇氣重構
+**每一位開發者**，修改類別時留意這次的理由和上次是不是同一種，連續幾次都不同，就該提出來拆
 
 ## How：如何解決？
 
@@ -61,6 +61,11 @@ seriesOrder: 12
    最直接也最有效，找出類別裡每個獨立的職責，例如把 `Product` 的「定價」和「庫存」分開，替每個職責建立專屬類別（`PricingCalculator`、`InventoryManager`），把相關的方法和欄位一起搬過去
 2. **職責是某種變體：提煉父類別或子類別（Extract Superclass / Extract Subclass）**
    有時不同的職責其實是同一個概念的不同變體，這時可以用繼承組織：Extract Superclass 抽出共通部分，Extract Subclass 實作各自的特殊行為
+
+**何時可以忽略**
+
+- **修改的理由是想像出來的**：Git 歷史裡只看得到一種原因，就先不要為了「以後可能」去拆
+- **拆開之後還是得一起改**：最近幾個需求都會同時動到的兩塊，留在同一個類別比較好，硬拆會變成[霰彈式修改](/posts/shotgun-surgery/)
 
 ## 實戰：一手包辦的財務報表
 
@@ -204,3 +209,9 @@ public class FinancialReport
 - **高內聚、低耦合**：相關的邏輯集中在一起，類別之間的依賴清楚又鬆散
 - **好維護也好擴充**：之後要支援 JSON，新增一個 `JsonReportFormatter` 就好（再抽一個 `IReportFormatter` 介面讓 `FinancialReport` 依賴它，就能完全不改既有程式碼）
 - **可測試性很高**：替 `ReportCalculator` 寫測試只要傳一串 `Transaction` 進去驗證結果，完全不受資料庫或 XML 干擾
+
+## 在 .NET 專案裡
+
+- **`DbContext` 很容易變成這種類別**：每個功能都來改 `OnModelCreating`，把設定拆成各自的 `IEntityTypeConfiguration<T>`，再用 `ApplyConfigurationsFromAssembly` 一次載入，新增實體就不必再動它
+- **`Program.cs` 也是**：讓每個模組提供自己的 `AddOrders()`、`AddBilling()` 擴充方法註冊服務，`Program.cs` 只剩幾行呼叫
+- **拆出來的類別不用每個都配介面**：`ReportCalculator` 沒有依賴也沒有狀態，測試時直接 `new` 就好，會碰資料庫的 `FinancialDataFetcher` 才需要能被替換

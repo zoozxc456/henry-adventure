@@ -41,7 +41,7 @@ seriesOrder: 9
 
 ## Who：誰該負責？
 
-**每一位實踐物件導向設計的開發者**，要真正理解繼承的適用場景，也要記得繼承本身有相當大的副作用，牢記**組合優於繼承**（Composition over Inheritance）：如果目的只是複用程式碼，優先考慮組合
+**每一位開發者**，寫下 `class A : B` 之前，先問自己是真的「是一種」，還是只想借用幾個方法，後者用組合就好
 
 ## How：如何解決？
 
@@ -53,6 +53,11 @@ seriesOrder: 9
    子類別和父類別確實是「is-a」，只是父類別放了不是大家都有的成員，這時新增一個子類別，把那些成員往下移過去，父類別只留真正共通的部分
 3. **同樣的情況，也可以往上抽：提煉父類別（Extract Superclass）**
    把真正共通的部分抽到一個更精簡的新父類別，讓原本的父類別和子類別都繼承它，形成更合理的層次
+
+**何時可以忽略**
+
+- **只是沒用到幾個成員**：`ControllerBase`、`DbContext` 這類框架基底類別提供很多功能，用不到其中一部分很正常，子類別還是能替換父類別
+- **契約本來就允許不支援**：`Stream` 有 `CanSeek`、`CanWrite` 讓呼叫端先問，不能搜尋的串流在 `Seek` 丟 `NotSupportedException`，是約定好的行為
 
 ## 實戰：不會飛的企鵝
 
@@ -161,3 +166,9 @@ public void LetThemFly(IEnumerable<FlyingBird> birds)
 - **程式碼誠實**：`Penguin` 的介面只包含它真正有的行為
 - **消除執行期例外**：不該存在的 `Fly` 拿掉了，`NotSupportedException` 的風險也從根本消失
 - **設計更穩固**：之後要加鴕鳥，直接繼承 `Bird` 就好，不用再煩惱 `Fly` 該怎麼辦
+
+## 在 .NET 專案裡
+
+- **繼承 `List<T>` 是最常見的例子**：`class OrderLines : List<OrderLine>` 會把 `Clear`、`Insert` 全部公開出去，而且 `Add` 不是 `virtual`，想在加入時檢查規則也攔不住，改成內部持有一個 `List<OrderLine>`，只公開自己的 `Add` 和一個 `IReadOnlyList<OrderLine>`
+- **一個類別有好幾種能力**：C# 只能繼承一個類別，鴨子會飛又會游泳，`FlyingBird` 這種中間層就不夠用，改成 `IFlyable`、`ISwimmable` 兩個小介面，需要哪種能力就實作哪一個
+- **介面一樣會被拒絕**：只能讀的 Repository 被迫實作 `Save`，只好丟 `NotSupportedException`，解法是把介面拆成讀和寫兩個，.NET 自己也有這個例子，`List<T>.AsReadOnly()` 的結果可以轉成 `IList<T>`，呼叫 `Add` 卻會丟例外，所以只需要讀取的參數，型別就寫 `IReadOnlyList<T>`

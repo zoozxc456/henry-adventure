@@ -50,8 +50,7 @@ seriesOrder: 3
 
 ## Who：誰該負責？
 
-- **系統架構師**：定義產品家族的抽象介面，確保新增一個家族時，所有必要的產品都被涵蓋
-- **開發者**：透過注入抽象工廠拿到產品，把建立的複雜度留給工廠，客戶端保持乾淨
+**系統架構師**定義產品家族的抽象介面，確保新增家族時必要的產品都有涵蓋，**開發者**透過注入的抽象工廠拿產品，不在客戶端自己配對
 
 ## How：如何實作？
 
@@ -180,6 +179,68 @@ DbParameter parameter = factory.CreateParameter()!;
 - **只有一個家族時是過度設計**：系統只跑在一種資料庫、一家雲端上，而且看不到換的可能，直接注入具體的服務就好，介面加工廠加產品只是多了三層間接
 - **DI 已經做了一半**：在 DI 容器裡依設定註冊整組實作（例如用一個擴充方法 `AddAzureStorage()` 或 `AddAwsStorage()` 一次註冊多個服務），很多時候就達到「整組替換」的效果，不一定要真的寫出 `IXxxFactory`
 - **真正需要它的訊號**：產品必須在執行期「成套」建立，而且建立時機不在啟動階段，例如每個租戶用不同的供應商，這時工廠介面才有存在的價值
+
+### 每個租戶用不同的雲端
+
+假設你的 SaaS 讓客戶自己指定雲端，A 租戶的發票要存 Azure、B 租戶要存 AWS，檔案和佇列還必須在同一朵雲上，這就不是啟動時註冊一次能解決的：
+
+```cs
+public interface ICloudFactory
+{
+    IFileStore CreateFileStore();
+    IJobQueue CreateJobQueue();
+}
+
+public class AzureCloudFactory(string connection) : ICloudFactory
+{
+    // 客戶端跟著工廠活著，不是每次呼叫都新建
+    private readonly AzureFileStore _files = new(connection);
+    private readonly AzureJobQueue _queue = new(connection);
+
+    public IFileStore CreateFileStore() => _files;
+    public IJobQueue CreateJobQueue() => _queue;
+}
+
+// 依租戶挑工廠，全系統只有這裡認得供應商名稱
+public class TenantCloudFactories(ITenantCloudSettings settings)
+{
+    private readonly ConcurrentDictionary<string, ICloudFactory> _factories = new();
+
+    public ICloudFactory For(string tenantId) => _factories.GetOrAdd(tenantId, id =>
+    {
+        var cloud = settings.Get(id);
+        return cloud.Provider switch
+        {
+            "azure" => new AzureCloudFactory(cloud.Connection),
+            "aws" => new AwsCloudFactory(cloud.Connection),
+            _ => throw new NotSupportedException($"租戶 {id} 的供應商 {cloud.Provider} 沒有對應的工廠")
+        };
+    });
+}
+
+public class InvoiceExporter(TenantCloudFactories clouds)
+{
+    public async Task ExportAsync(string tenantId, string path, Stream pdf)
+    {
+        var cloud = clouds.For(tenantId);   // 檔案和佇列一定來自同一朵雲
+        await cloud.CreateFileStore().SaveAsync(path, pdf);
+        await cloud.CreateJobQueue().SendAsync($"invoice-exported:{path}");
+    }
+}
+```
+
+`AzureFileStore`、`AzureJobQueue` 是自己寫的[轉接器](/posts/adapter/)，裡面才是各家 SDK，`TenantCloudFactories` 和它依賴的 `ITenantCloudSettings` 都註冊成 Singleton，連線才會真的重用：
+
+- **換設定要記得清掉**：工廠建好就留在字典裡，租戶換了供應商或金鑰，要把那一筆移除，不然會一直用舊的連線
+- **租戶很多時要有上限**：每個租戶都留著一組客戶端，幾千個租戶就要改用會過期的快取
+- **同時第一次進來可能各建一個**：`GetOrAdd` 只保證大家拿到同一個，不保證只建立一次，多建的那個會被丟掉，客戶端建立時就會佔住連線的話，要改存 `Lazy<ICloudFactory>`
+
+## 導入與測試
+
+- **一個畫面一個畫面換**：先把各處 `osType` 判斷裡的 `new` 搬進 `WinFactory` 和 `MacFactory`，再讓畫面逐一改收 `IGUIFactory`，還沒換到的照舊可以運作
+- **每個具體工廠一組測試**：驗證 `MacFactory` 建出來的是 `MacButton` 和 `MacCheckbox`，這是編譯器唯一擋不住的地方，新增家族時補上同一組檢查
+- **執行期才挑家族時**：步驟 4 的註冊讓整個應用程式只有一個家族，如果每個租戶用不同的供應商，就要像 `TenantCloudFactories` 那樣依租戶設定取得工廠，並測試每一種供應商都拿得到成套的產品、不認得的供應商會丟例外
+- **加產品種類時別先敷衍**：介面多了 `CreateScrollBar`，編譯器會列出每個還沒補的工廠，用 `throw new NotImplementedException()` 混過去，等於把編譯錯誤延到執行期才爆
 
 ## 優缺點
 

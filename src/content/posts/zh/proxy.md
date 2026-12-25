@@ -54,8 +54,7 @@ seriesOrder: 13
 
 ## Who：誰該負責？
 
-- **架構師**：決定哪些存取規則要在 Proxy 層統一處理
-- **開發者**：確保系統裡沒有繞過 Proxy 直接拿到 Real Subject 的路徑，例如在 DI 裡只註冊 Proxy，不註冊具體類別
+**架構師**決定哪些存取規則統一放在 Proxy，**開發者**確保沒有繞過 Proxy 直接拿到 Real Subject 的路徑
 
 ## How：如何實作？
 
@@ -159,7 +158,7 @@ builder.Services.AddScoped<IDocumentStorage>(sp =>
 - **EF Core 延遲載入代理**：`UseLazyLoadingProxies()` 會在執行期替你的 Entity 產生子類別，存取導覽屬性時才去查資料庫，這是典型的虛擬代理，也是 N+1 查詢的常見來源，伺服器端專案建議不開，改用 `Include` 或投影明確載入
 - **`Lazy<T>`**：第一次讀 `.Value` 才建立物件，解決的問題和虛擬代理相同，但它沒有實作同一個介面，呼叫端看得到 `.Value`，不算嚴格的 Proxy
 - **gRPC 與 WCF 的客戶端**：由 `.proto` 或服務合約產生的客戶端類別，呼叫方法就是送出網路請求，這是遠端代理
-- **`System.Reflection.DispatchProxy`**：在執行期替任何介面產生 Proxy，所有方法呼叫都會進到同一個 `Invoke`，適合做通用的攔截，下面借計時示範用法，照意圖分類它其實是動態產生的 Decorator
+- **`System.Reflection.DispatchProxy`**：在執行期替任何介面產生 Proxy，所有方法呼叫都會進到同一個 `Invoke`，適合做通用的攔截，下面借計時示範用法，照意圖分類它其實是動態產生的 Decorator，[Vue 3 的響應式](/posts/vue-reactivity-internals/)用 JavaScript 內建的 `Proxy` 做的也是這種攔截
 
 ```cs
 public class TimingProxy<T> : DispatchProxy where T : class
@@ -197,6 +196,13 @@ public class TimingProxy<T> : DispatchProxy where T : class
 - **少數介面、規則明確**：手寫 Proxy，像上面的 `TenantGuardStorage`，好讀好測
 - **大量介面、同一種攔截**：用 `DispatchProxy` 或 Castle DynamicProxy 這類函式庫，但要接受除錯和效能上的代價
 - **權限其實可以更早擋**：ASP.NET Core 的授權政策、EF Core 的 Global Query Filter（用來自動加上租戶條件）都是更上游的控制點，Proxy 適合作為最後一道防線，而不是唯一一道
+
+## 導入與測試
+
+- **先收掉繞過的路**：把直接注入 `BlobDocumentStorage` 的地方全部改成 `IDocumentStorage`，再換上 `TenantGuardStorage` 並拿掉具體類別的註冊，漏改的會在解析時失敗，不會默默繞過檢查
+- **每個方法都測一次越權**：假的 `inner` 配上別的租戶的路徑，驗證有丟 `UnauthorizedAccessException`，而且 `inner` 完全沒被呼叫，介面每加一個方法就補一筆，忘了檢查的 `DeleteAsync` 就是這樣抓出來的
+- **背景工作沒有登入者**：排程和佇列消費者沒有請求可以推出 `ICurrentUser`，要明確帶入租戶，不要為了方便另外做一個跳過檢查的版本
+- **遠端代理不是本機物件**：方法呼叫看起來一樣，實際是網路請求，別在迴圈裡逐筆呼叫，要設逾時、能取消，重試只用在重複執行也沒關係的操作
 
 ## 優缺點
 

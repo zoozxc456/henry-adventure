@@ -42,7 +42,7 @@ seriesOrder: 18
 
 ## Who：誰該負責？
 
-**每一位追求真正物件導向設計的開發者**，要把物件看成資料和行為的統一體，有意識地把屬於物件的職責「物歸原主」
+**每一位開發者**，在 Service 裡寫下「取出屬性、計算、再塞回去」時，先想想這段能不能由物件自己做
 
 ## How：如何解決？
 
@@ -57,6 +57,11 @@ seriesOrder: 18
    - 類別有了自己的行為之後，很多 setter 就不必再公開
    - 用**移除設值方法**（Remove Setting Method）讓物件在建立後不可變
    - 用**隱藏方法**（Hide Method）把只給內部用的成員改成 `private`
+
+**何時可以忽略**
+
+- **幾乎沒有業務規則的 CRUD**：維護代碼表這類後台功能，純資料類別加一個 Service 就夠了，硬改成豐富模型只會多出一堆沒有規則可守的方法，判斷條件見[什麼時候不要用 DDD](/posts/ddd-strategic-tactical/)
+- **設定類別**：綁定設定檔用的 Options 類別，本來就只負責把值帶進來
 
 ## 實戰：不會算自己面積的矩形
 
@@ -140,3 +145,9 @@ var area = rect.CalculateArea();
 - **物件富含行為**：`Rectangle` 不再貧血，能處理自己的業務
 - **邏輯集中、好維護**：跟矩形有關的規則都在同一個類別，規則變了只改一個地方
 - **更直觀**：`rect.CalculateArea()` 比 `calculator.CalculateRectangleArea(rect)` 更能表達意圖
+
+## 在 .NET 專案裡
+
+- **規則需要別的資料時，不要在實體裡注入 Repository**：只用到自己資料的規則搬進類別，要查庫存、查客戶等級的，由 Service 先查好再傳進方法，做法見 [Aggregate 設計](/posts/ddd-aggregate-design/)
+- **收起 setter 不影響 EF Core**：`private set` 的屬性可以照常讀寫，像 `Rectangle` 這樣只有 `get` 的屬性則不會自動對應，要在設定裡用 `Property` 指定，集合的寫法見 [Repository 與 EF Core](/posts/ddd-repository-ef-core/)
+- **接收輸入仍然用 DTO**：`System.Text.Json` 預設不會填入 `private set` 的屬性，也不會報錯，值就默默停在預設值，所以 Request 用一個單純的 DTO 接，檢查過再建立領域物件

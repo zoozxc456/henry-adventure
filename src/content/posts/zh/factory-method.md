@@ -46,8 +46,7 @@ seriesOrder: 2
 
 ## Who：誰該負責？
 
-- **架構師與資深開發者**：在設計初期或重構時，判斷物件建立的複雜度值不值得抽出來
-- **每一位開發者**：新增產品時，沿著既有的工廠方法擴充，而不是又在呼叫端塞一個 `else if`
+**架構師與資深開發者**判斷物件建立的複雜度值不值得抽出來，**每一位開發者**新增產品時沿著既有的工廠方法擴充，不在呼叫端再塞一個 `else if`
 
 ## How：如何實作？
 
@@ -175,7 +174,16 @@ public class DispatchService([FromKeyedServices("sea")] ITransport transport) { 
 
 框架裡的 `IHttpClientFactory`、`IOptionsFactory<TOptions>` 名字裡都有 Factory，它們是「把建立過程集中管理」的工廠，但不是靠子類別覆寫的 GoF Factory Method，別混為一談
 
+日常說的「工廠」還有兩種也不是它：**靜態工廠方法**像 [Value Object 的建立方法](/posts/ddd-entity-value-object/)，用途是擋掉不合法的物件，**簡單工廠**是一個裝著 `switch` 的方法，把挑選收在一處，兩者都沒有子類別覆寫，Code Review 時先講清楚是哪一種，免得為了驗證參數蓋出一整套 Creator
+
 什麼時候還值得用原版的子類別寫法？當基底類別真的有一段**共用流程**，而且你寫的是要給別人擴充的框架或函式庫，例如上面的 `DbConnection`，如果只是「依設定決定 new 哪個類別」，一個註冊委派就解決了
+
+## 導入與測試
+
+- **從散落的 `new` 開始收**：先把各處的 `new Truck()`、`new Ship()` 搬進同一個方法，行為不變，之後再決定要不要拆成 Creator 子類別，只是挑型別的話停在這一步就好
+- **每張訂單各自挑產品時**：上面兩種 DI 寫法，一個看設定、一個把 key 寫死在建構子，都不看訂單內容，要依 `order.IsOverseas` 決定，就把 `GetRequiredKeyedService<ITransport>(key)` 收進一個專門挑選的類別，或用[策略模式](/posts/strategy/)依 key 查表的寫法，別讓業務程式碼到處注入 `IServiceProvider`
+- **測流程**：在測試裡寫一個 `Logistics` 的子類別，`CreateTransport` 回傳會記錄呼叫的替身，就能驗證 `PlanDelivery` 有沒有呼叫 `Deliver`
+- **測挑選**：key 沒註冊時編譯照樣過，解析的那一刻才丟例外，所以每個 key 都要在測試裡解析一次
 
 ## 優缺點
 

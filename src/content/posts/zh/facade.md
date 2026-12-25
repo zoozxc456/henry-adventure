@@ -48,8 +48,7 @@ Facade 是 GoF 裡最「不像模式」的模式，它沒有複雜的繼承，�
 
 ## Who：誰該負責？
 
-- **架構師**：決定子系統的邊界，以及每個子系統對外露出什麼入口
-- **開發者**：讓 Facade 只做「協調」，業務規則留在子系統或領域模型裡，不要把 Facade 寫成新的上帝類別
+**架構師**決定子系統的邊界和對外的入口，**開發者**讓 Facade 只做協調，業務規則留在子系統或領域模型裡
 
 ## How：如何實作？
 
@@ -177,6 +176,13 @@ builder.Services.AddScoped<ICheckoutFacade, CheckoutFacade>();
 - **一個 Facade 對一個用例或一個子系統**：`CheckoutFacade` 很好，`OrderFacade` 裡放了下單、退貨、查詢、報表四十個方法就不好了
 - **不要放業務規則**：「VIP 免運」這種規則該在領域模型裡，Facade 只負責呼叫順序
 - **只是轉手時不要包**：Facade 的方法如果只是原封不動呼叫某一個服務，那它只是一個[中間人（Middle Man）](/posts/middle-man/)，直接注入那個服務就好
+
+## 導入與測試
+
+- **先搬家再合併**：第一步把 Controller 的流程原封不動搬進 `CheckoutFacade`，App 和門市平板的版本再逐一併過來，內容不一樣的地方，先問清楚是刻意的還是漏改
+- **流程測試寫在 Facade 上**：五個依賴換成替身，驗證刷卡被拒時有呼叫 `ReleaseAsync`、沒有建立物流單，Controller 只剩 HTTP 狀態碼要測
+- **連按兩次會扣兩次款**：`idempotencyKey` 用的是每次新產生的 `order.Id`，只擋得住同一張訂單的重試，使用者送出兩次就是兩張訂單，要讓前端帶一個固定的請求編號，後端先查有沒有處理過
+- **刷卡後的步驟交給事件**：`CreateShipmentAsync` 失敗時錢已經收了，把「訂單已付款」的事件和訂單更新存進同一個交易，出貨和通知由背景行程處理，失敗可以重試，做法見 [Domain Event 與 Outbox](/posts/ddd-domain-event-outbox/)
 
 ## 優缺點
 

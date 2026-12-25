@@ -49,8 +49,7 @@ seriesOrder: 15
 
 ## Who：誰該負責？
 
-- **架構師**：決定系統的寫入操作是否統一以 Command 表達，例如採用 CQRS
-- **開發者**：讓 Command 保持小而明確，一個 Command 代表一個業務意圖，名稱用動詞開頭，例如 `AdjustPriceCommand`，而不是 `UpdateProductCommand`
+**架構師**決定寫入操作要不要統一用 Command 表達，**開發者**讓一個 Command 只代表一個業務意圖，用動詞命名，例如 `AdjustPriceCommand`，而不是 `UpdateProductCommand`
 
 ## How：如何實作？
 
@@ -205,6 +204,13 @@ public class PlaceOrderHandler(IOrderRepository orders) : IRequestHandler<PlaceO
 - **要復原**：用 GoF 原版，Command 自己保存狀態並實作 `Undo`
 - **要排隊、跨行程**：用「資料加 Handler」的 CQRS 版本，Command 必須是可序列化的純資料
 - **只是想把 Controller 和業務邏輯分開**：一個 Application Service 的方法就夠了，不一定要每個動作都變成 Command 類別，Henry 看過太多專案為了「統一架構」，讓一個簡單的操作也要經過 Command、Handler、Validator、Behavior 四個檔案
+
+## 導入與測試
+
+- **先搬進 `ExecuteAsync`**：把 `Adjust` 裡的調價邏輯搬進 `AdjustCategoryPriceCommand`，Action 只負責建立並交給 `CommandInvoker`，復原和排程等真的需要再加
+- **測執行再復原**：一筆正常復原，一筆在中間被別人改過價，確認後者會跳過，價格挑會進位的數字，才測得出復原用的是保存的原價
+- **重試會調價兩次**：`ExecuteAsync` 從目前的價格算起，佇列重送一次，100 元加 10% 就變成 121，`_changes` 也被第二次蓋掉，復原只能回到 110，送進佇列的 Command 要帶識別碼，和價格更新存在同一個交易，處理過就略過，做法見[消費端的冪等](/posts/ddd-domain-event-outbox/)
+- **兩個人同時調價**：兩邊讀到同一個原價，後存的會蓋掉前面的，商品要加版本欄位，存檔時對不上就請後面的人重新載入，做法見[樂觀並行控制](/posts/ddd-aggregate-design/)
 
 ## 優缺點
 

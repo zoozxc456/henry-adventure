@@ -42,7 +42,7 @@ seriesOrder: 7
 
 ## Who：誰該負責？
 
-**每一位想從程序式思維走向物件導向思維的開發者**，資深開發者和技術領袖也有責任在 Code Review 裡引導團隊，用多型取代不必要的條件判斷
+**每一位開發者**，要在同一種判斷第二次出現時停下來，審查的人也要分得出哪些 `switch` 該留、哪些該拆
 
 ## How：如何解決？
 
@@ -51,7 +51,7 @@ seriesOrder: 7
 1. **準備工作**：先用提煉方法（Extract Method）和搬移方法（Move Method），把 `switch` 的邏輯獨立出來，放到它應該歸屬的類別
 2. **建立多型結構**：如果 `switch` 判斷的是類型代碼：
    - **以子類別取代類型代碼**（Replace Type Code with Subclasses）：最經典的做法，每個 `case` 對應一個子類別
-   - **以狀態或策略模式取代類型代碼**（Replace Type Code with State/Strategy）：物件的「類型」會在執行期改變，或想避開繼承時，這個做法更有彈性
+   - **以狀態或策略模式取代類型代碼**（Replace Type Code with State/Strategy）：物件的「類型」會在執行期改變，或想避開繼承時，這個做法更有彈性，前者看[狀態模式](/posts/state/)，後者看[策略模式](/posts/strategy/)
 3. **套用多型**：結構建好之後，用 Replace Conditional with Polymorphism 把各 `case` 的邏輯分到子類別的對應方法，再刪掉原本的 `switch`
 4. **其他情況**：
    - `switch` 只是用不同參數呼叫同一個方法：改用**以明確方法取代參數**（Replace Parameter with Explicit Methods）
@@ -60,7 +60,7 @@ seriesOrder: 7
 **何時可以忽略**
 
 - `switch` 只出現一次，邏輯也很簡單，沒有複雜行為
-- 類型幾乎固定、反而常常新增操作：用多型的話，每多一種操作就要改每個子類別，集中寫在 `switch` 裡更好改
+- 類型幾乎固定、反而常常新增操作：用多型的話，每多一種操作就要改每個子類別，集中寫在 `switch` 裡更好改，[訪問者模式](/posts/visitor/)那篇有用模式比對的寫法
 - `switch` 用在**工廠模式**（Factory Pattern）裡，唯一職責就是依類型建立對應的物件，這樣整個系統只會有一個 `switch`，而且它就待在該待的地方
 
 ## 實戰：依員工類型計算薪水
@@ -203,3 +203,10 @@ public class PayrollService
 - **職責分散且單一**：每種員工的計算邏輯都封裝在自己的類別
 - **程式碼更簡潔**：巨大的 `switch` 消失了，`PayrollService` 變得單純又穩定
 - **真正的物件導向**：讓多型做它最擅長的事
+
+## 在 .NET 專案裡
+
+- **每個 `case` 只有一行公式**：不必開一整組子類別，用字典把類型對應到委派就夠了，寫法見[策略模式](/posts/strategy/)的「現代 C#」一節
+- **從資料庫讀出來要變成哪個子類別**：EF Core 的繼承對應會在表裡多存一個鑑別欄位，讀出來就是正確的 `PartTimeEmployee`，不過範例裡的 `private readonly` 欄位和只有 `get` 的 `Name` 不會自動對應，要在設定裡指定，沒有用 ORM 的話，就把唯一的 `switch` 留在工廠裡
+- **決定保留 `switch` 時，讓編譯器幫忙檢查**：改寫成 `switch` 運算式並且不寫 `_`，漏掉一個 `enum` 值就會出現警告 CS8509，可以在 `.editorconfig` 調成錯誤，就算全部列齊，編譯器仍會用 CS8524 提醒有未命名的數值，這個可以另外關掉
+- **前端也有同樣的問題**：TypeScript 用判別聯合加 `never` 檢查，漏掉的分支在編譯時就會報錯，見[型別收窄](/posts/ts-narrowing-unions/)

@@ -45,7 +45,7 @@ seriesOrder: 6
 
 ## Who：誰該負責？
 
-**每一位有物件導向思維的開發者**，要培養一種辨識模式的敏感度：看到一組資料時，不只當它是資料，而是去想「它們一起代表了什麼概念？」
+**每一位開發者**，看到同一組變數第二次結伴出現時，就問一句「它們一起代表了什麼概念？」
 
 ## How：如何解決？
 
@@ -59,6 +59,11 @@ seriesOrder: 6
    封裝成物件之後，其他方法要用到其中部分資料時，直接傳整個物件，不要又把它拆回一個個原始變數
 
 > Data Clumps 和[原始型別執念](/posts/primitive-obsession/)常常是同一件事的兩面：一組原始型別總是一起出現，就是在等一個 Value Object
+
+**何時可以忽略**
+
+- **只是剛好排在一起**：用上面的試驗方法刪掉其中一個，剩下的照樣有意義，例如搜尋方法的 `keyword` 和 `pageSize`，硬湊成物件也取不出好名字
+- **形狀由別人決定**：第三方 API 或對外 DTO 的欄位照對方的格式留著，進到自己的程式再組成物件
 
 ## 實戰：把開始與結束日期收進 DateRange
 
@@ -172,3 +177,9 @@ public class ReportGenerator
 - **邏輯集中**：驗證、計算天數都在 `DateRange` 裡，好維護也好複用
 - **消除重複**：不用再到處重複定義 `startDate`、`endDate`
 - **方法簽名更短**：`GenerateReport` 少了一個參數，可讀性更高
+
+## 在 .NET 專案裡
+
+- **換成 `DateRange` 不必開新資料表**：`Event` 如果是 EF Core 實體，用 `ComplexProperty` 就能把 `Schedule` 存成同一張表的兩個欄位，也不用替 `DateRange` 加 ID，但它的屬性只有 `get`，要在設定裡用 `Property` 逐一指定，否則 EF Core 找不到可用的建構子，其他細節見 [Value Object 的持久化](/posts/ddd-entity-value-object/)
+- **留意欄位名稱**：預設會變成 `Schedule_StartDate`、`Schedule_EndDate`，既有的表要用 `HasColumnName` 對回原本的欄位
+- **連線設定也是一團**：`DbHost`、`DbUser`、`DbPassword` 收成一個設定類別，用 `services.Configure<T>()` 綁定設定檔的區段，再注入 `IOptions<T>`
