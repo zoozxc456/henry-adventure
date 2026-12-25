@@ -174,6 +174,23 @@ public sealed class Order : AggregateRoot<OrderId>
 - **同一個 SKU 只有一個單價**：合併數量時單價不同就丟例外，不會默默用舊價格算
 - **`Cancel` 是冪等的**：重複取消不會丟例外、也不會重複發事件，後面處理訊息重送時會很感謝自己
 
+### 訂單狀態會一直長，哪些屬於 Sales？
+
+範例只有 `Draft`、`Placed`、`Cancelled` 三個狀態，真實系統很快會有人要加「已付款」、「部分出貨」、「退貨中」，全部塞進同一個 enum，就又回到[第一篇](/posts/ddd-strategic-tactical/)那個三個部門共用的 `Status`，加之前先問：**這個狀態能不能改變，是誰的規則決定的？**
+
+| 業務說的狀態 | 誰決定 | 放在哪裡 |
+| --- | --- | --- |
+| 草稿、成立、確認、取消 | Sales | `OrderStatus` |
+| 未付款、已付款、已退款 | Billing | `Receivable` |
+| 揀貨中、部分出貨、已送達 | Warehouse | `PickingList`，每次出貨各一筆 `Shipment` |
+| 退貨申請、核准、已收回 | Sales | 另一個 Aggregate `ReturnRequest` |
+
+- **部分出貨不用改訂單**：一張訂單分三次出，就是三筆 `Shipment`，每筆記自己出了哪些 SKU、幾件，Sales 不需要知道出到第幾件
+- **退貨是新的一件事**：訂單成立是已經發生的事實，退貨不會讓它消失，所以另外開一個 Aggregate，用 `OrderId` 指回去，同一張訂單退兩次就是兩筆
+- **畫面上的「已付款・部分出貨」是拼出來的**：由查詢端把三邊的狀態放在一起，做法在[第九篇](/posts/ddd-read-model/)，不是哪個 Aggregate 的欄位
+
+表裡的「確認」是庫存和付款都到位、正式答應客戶會出貨，要跟其他 Context 來回好幾步才走得到，留到[第八篇](/posts/ddd-saga-long-process/)再加，如果分完之後 Sales 自己的狀態還是超過五六個，每個方法都要檢查一串組合，再考慮[狀態模式那篇](/posts/state/)的規則表或狀態類別
+
 ### 守則二：Aggregate 盡量小
 
 只放「必須在同一個交易內一致」的東西，判斷方式是反過來問：**如果這兩個東西短暫不一致，業務會出事嗎？**
@@ -231,7 +248,7 @@ public sealed class CancelOrderWhenStockUnavailable(IOrderRepository orders, IUn
 
 ## 規則需要別的 Aggregate 的資料怎麼辦？
 
-例如「訂單金額不能超過客戶的可用信用額度」，信用額度在 Customer 那邊，不要把 `Customer` 整個傳進 `Order`，而是**把需要的值當參數傳進去**，只有這一節的 `Place` 多了參數，其他範例都是沒有參數的版本：
+例如「訂單金額不能超過客戶的可用信用額度」，信用額度在 Customer 那邊，不要把 `Customer` 整個傳進 `Order`，而是**把需要的值當參數傳進去**，這一節的 `Place` 多了一個參數，後面談時間的那節會再多一種，其他範例都是沒有參數的版本：
 
 ```cs
 // 加在 Money 裡，跟 Add 一樣先擋掉不同幣別
@@ -254,25 +271,59 @@ public void Place(Money availableCredit)
 }
 ```
 
-Application Service 負責去查這個值，只讀不改：
+### 算出這個值的規則放哪裡：Domain Service
+
+「可用額度」本身也有規則：客戶的信用額度，減掉還沒付的帳單，只要有一筆逾期就歸零，它同時用到客戶和好幾張帳單，放進 `Order` 或 `Customer` 都不對，寫在 Handler 裡又會變成規則外漏，這種**不屬於任何一個 Aggregate 的規則**就是 Domain Service 的位置（這裡假設 `Customer` 多了 `CreditLimit`）：
 
 ```cs
-public sealed class PlaceOrderHandler(IOrderRepository orders, ICreditQueries credits, IUnitOfWork uow)
+// Sales.Domain：Billing 公開查詢的結果，先轉成 Sales 自己的型別
+public sealed record UnpaidInvoice(Money Amount, DateOnly DueDate);
+
+public static class CreditPolicy
+{
+    public static Money AvailableFor(Customer customer, IReadOnlyCollection<UnpaidInvoice> unpaid, DateOnly today)
+    {
+        var none = Money.Zero(customer.CreditLimit.Currency);
+        if (unpaid.Any(invoice => invoice.DueDate < today))
+            return none;   // 有逾期未付的帳單，就不再給額度
+
+        var used = unpaid.Aggregate(none, (sum, invoice) => sum.Add(invoice.Amount));
+        return used.IsGreaterThan(customer.CreditLimit)
+            ? none
+            : customer.CreditLimit with { Amount = customer.CreditLimit.Amount - used.Amount };
+    }
+}
+```
+
+Application Service 負責把資料查齊、照順序呼叫，自己不做判斷：
+
+```cs
+public sealed class PlaceOrderHandler(
+    IOrderRepository orders, ICustomerRepository customers, IUnpaidInvoiceQueries invoices,
+    IUnitOfWork uow, TimeProvider clock)
 {
     public async Task HandleAsync(OrderId orderId, CancellationToken ct)
     {
         var order = await orders.GetAsync(orderId, ct)
             ?? throw new InvalidOperationException($"Order {orderId} not found");
+        var customer = await customers.GetAsync(order.CustomerId, ct)
+            ?? throw new InvalidOperationException($"Customer {order.CustomerId} not found");
+        var unpaid = await invoices.GetByCustomerAsync(order.CustomerId, ct);
 
-        var availableCredit = await credits.GetAvailableCreditAsync(order.CustomerId, ct);
+        var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
+        order.Place(CreditPolicy.AvailableFor(customer, unpaid, today));
 
-        order.Place(availableCredit);
         await uow.SaveChangesAsync(ct);
     }
 }
 ```
 
-規則還是寫在 `Order` 裡，`Order` 也不需要認識 `Customer`，代價是查詢和下單之間額度可能被別人用掉，如果業務要求絕對不能超額，那「額度」和「下單」就屬於同一個一致性邊界，要重新思考 Aggregate 怎麼畫
+- **Domain Service**：放在 Domain 專案，有業務規則，不碰資料庫、不存檔，需要的東西全部當參數收進來，所以測試不用 Mock
+- **Application Service**：放在 Application 專案，沒有業務規則，負責載入、呼叫、存檔、交易範圍
+- **怎麼分**：把資料庫拿掉之後還有 `if` 在做業務判斷的，就屬於 Domain Service，只剩「先查這個、再呼叫那個」的，就是 Application Service
+- **不要一開始就用**：規則只看得到一個 Aggregate 的資料時，寫在那個 Aggregate 裡，Domain Service 太多，Aggregate 就會變回只剩 getter 的貧血模型
+
+最後的檢查還是寫在 `Order` 裡，`Order` 也不需要認識 `Customer`，代價是查詢和下單之間額度可能被別人用掉，如果業務要求絕對不能超額，那「額度」和「下單」就屬於同一個一致性邊界，要重新思考 Aggregate 怎麼畫
 
 ## 併發衝突：樂觀並行控制
 
@@ -367,7 +418,51 @@ app.MapPost("/orders/{id}/lines", async (OrderId id, AddLineRequest request, Add
 });
 ```
 
-版本只放在聚合根上，一個就夠，前提是每次修改都會動到聚合根，這又是 Aggregate 要小的理由：越大，被別人同時改到的機率越高
+### 熱門商品：一直 409 怎麼辦
+
+樂觀鎖假設衝突很少，兩個客服改到同一張草稿一個月也沒幾次，限量商品開賣就相反，幾百個人同時改同一列庫存，幾乎每個人都會撞到，在本機用 PostgreSQL 18 模擬 500 個請求、最多 50 個同時搶 100 件庫存，不自動重試，其中一次的結果：
+
+| 做法 | 搶到 | 衝突失敗 | 賣完被拒 | 剩下 |
+| --- | --- | --- | --- | --- |
+| 樂觀鎖 | 26 | 474 | 0 | 74 |
+| 悲觀鎖 | 100 | 0 | 400 | 0 |
+| 條件式原子更新 | 100 | 0 | 400 | 0 |
+
+庫存明明還有 74 件，474 個人卻拿到 409，數字每次跑都不同，但方向不會變，四種做法這樣選：
+
+| 做法 | 適合 | 代價 |
+| --- | --- | --- |
+| 樂觀鎖 | 衝突很少，尤其是人在畫面上編輯 | 衝突的人要重來 |
+| 悲觀鎖 | 衝突常見，規則要先讀出來再判斷 | 後面的人排隊，交易一長就佔滿連線 |
+| 條件式原子更新 | 規則寫得成一句 `WHERE` | 規則搬到 SQL，不經過 Aggregate |
+| 排隊處理 | 瞬間爆量，結果可以晚點告訴使用者 | 要做「處理中」的畫面和通知 |
+
+預設用樂觀鎖，扣庫存、扣點數、搶名額這種「夠就扣」的規則改用條件式原子更新，規則比較複雜才用悲觀鎖，連資料庫本身都撐不住瞬間流量時，再把請求放進佇列依序處理
+
+條件式原子更新讓資料庫在同一句 SQL 裡檢查並扣減，兩個人不可能同時通過：
+
+```cs
+var updated = await db.StockItems
+    .Where(s => s.Sku == sku && s.Available >= quantity)   // 條件和扣減在同一句 SQL
+    .ExecuteUpdateAsync(set => set.SetProperty(s => s.Available, s => s.Available - quantity), ct);
+
+if (updated == 0) { /* 賣完了，回報保留失敗 */ }
+```
+
+`ExecuteUpdateAsync` 會立刻執行，不等 `SaveChanges`，也不經過變更追蹤，所以扣庫存、寫保留紀錄、寫 Outbox 要自己用 `BeginTransactionAsync` 包在一起，不然扣了庫存卻沒留下是誰的
+
+悲觀鎖是先把那一列鎖起來再讀，EF Core 沒有對應的 LINQ，要寫 SQL：
+
+```cs
+await using var tx = await db.Database.BeginTransactionAsync(ct);
+var item = await db.StockItems
+    .FromSql($"""SELECT *, xmin FROM warehouse.stock_items WHERE "Sku" = {sku} FOR UPDATE""")
+    .SingleAsync(ct);   // 其他人要改這一列，得等這個交易結束
+```
+
+鎖住的期間不要呼叫外部 API，一次要鎖好幾個 SKU 時，固定照同一個順序鎖，例如依 SKU 排序，不然兩筆訂單互相等對方會死結
+
+這三種都只用在庫存這類熱點上，訂單本身還是用樂觀鎖，版本只放在聚合根上，一個就夠，前提是每次修改都會動到聚合根，這又是 Aggregate 要小的理由：越大，被別人同時改到的機率越高
 
 ## 用單元測試守住不變條件
 
@@ -424,6 +519,58 @@ public class OrderTests
 ```
 
 `Money` 是 record，`Is.EqualTo` 直接比值，不需要額外的比較工具
+
+### 和時間有關的規則怎麼測
+
+「下單後三十分鐘內客戶可以自己取消」這種規則，如果方法裡直接用 `DateTime.UtcNow`，測試就得真的等三十分鐘，解法是**把現在時間當參數傳進來**，和前面傳信用額度是同一招：
+
+```cs
+private static readonly TimeSpan CancelWindow = TimeSpan.FromMinutes(30);
+
+public DateTime? PlacedAt { get; private set; }
+
+public void Place(DateTime now)   // 原本方法裡的 DateTime.UtcNow 換成參數
+{
+    EnsureDraft();
+    if (_lines.Count == 0)
+        throw new InvalidOperationException("Cannot place an empty order");
+
+    Status = OrderStatus.Placed;
+    PlacedAt = now;
+    Raise(new OrderPlaced(Id, CustomerId, _lines.ToList(), Total, now));
+}
+
+public void CancelByCustomer(DateTime now)
+{
+    if (now - PlacedAt > CancelWindow)
+        throw new InvalidOperationException("Cancellation window has closed");
+
+    Cancel("Cancelled by customer");
+}
+```
+
+測試就能指定任何時間，連邊界都測得到：
+
+```cs
+[TestCase(30, true)]
+[TestCase(31, false)]
+public void CancelByCustomer_ShouldOnlyWorkWithinWindow(int minutesLater, bool allowed)
+{
+    // Arrange
+    var placedAt = new DateTime(2026, 12, 25, 10, 0, 0, DateTimeKind.Utc);
+    var order = Order.Create(CustomerId.New());
+    order.AddLine("A001", 1, Price);
+    order.Place(placedAt);
+
+    // Act
+    TestDelegate cancel = () => order.CancelByCustomer(placedAt.AddMinutes(minutesLater));
+
+    // Assert
+    Assert.That(cancel, allowed ? Throws.Nothing : Throws.InvalidOperationException);
+}
+```
+
+真正的時間由 Application Service 提供，注入 .NET 內建的 `TimeProvider`，傳 `clock.GetUtcNow().UtcDateTime` 進去，註冊一行 `AddSingleton(TimeProvider.System)`，要測 Handler 或背景排程時，換成 `Microsoft.Extensions.TimeProvider.Testing` 套件的 `FakeTimeProvider` 就能快轉，系列其他地方為了短還是寫 `DateTime.UtcNow`，只要規則會拿時間來判斷，就改成參數
 
 ## 設計 Aggregate 的檢核清單
 

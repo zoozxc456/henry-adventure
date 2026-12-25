@@ -87,8 +87,27 @@ DDD（Eric Evans 在 2003 年提出）的核心主張只有一句：**讓程式�
 
 - **Ubiquitous Language（統一語言）**：團隊與業務在同一個邊界內用同一套詞彙，並且直接反映在類別與方法命名上
 - **Bounded Context（限界上下文）**：一個模型「有效」的邊界，同一個詞在不同 Context 可以有不同意義
-- **Subdomain（子領域）**：分成 Core（核心競爭力）、Supporting（支援）、Generic（通用，例如認證、寄信），決定要投資多少心力
+- **Subdomain（子領域）**：分成 Core（核心競爭力）、Supporting（支援）、Generic（通用），決定每一塊要投資多少心力
 - **Context Map（上下文映射）**：描述 Context 之間怎麼整合、誰聽誰的
+
+### 哪一塊是 Core：把訂單系統分一次類
+
+依序問兩個問題就分得出來：
+
+1. **對手明天在這一塊做得跟你一樣好，客戶會不會走？** 會，就是 Core
+2. **市面上有現成的，而且幾乎不用改就能用？** 有，就是 Generic，剩下的都是 Supporting
+
+假設這是一家靠促銷和客製報價搶客戶的電商，分出來會是這樣：
+
+| 區塊 | 分類 | 理由 | 投入多少 |
+| --- | --- | --- | --- |
+| 銷售（定價、促銷、下單） | Core | 規則常變，也是客戶選你的原因 | 完整戰術模式，放最熟業務的人 |
+| 倉儲（揀貨、庫存） | Supporting | 非做不可，但做得更好也不會多賣 | 簡單分層，只有保留庫存這種規則用 Aggregate |
+| 帳務（應收、對帳） | Supporting | 規則固定，流程跟著公司走 | 簡單分層，開發票交給加值中心 |
+| 身分與登入 | Generic | 每家公司都一樣 | 用現成方案 |
+| 寄信、簡訊 | Generic | 每家公司都一樣 | 用現成服務，外面包一層介面 |
+
+分類跟著公司走，不是跟著名詞走，換成一家主打「三小時到貨」的電商，倉儲就變成 Core，定價反而可能是 Supporting，如果分完發現每一塊都是 Core，等於沒有分，先逼自己只選一塊，其他的從簡單分層開始，規則真的變多了再升級
 
 ### 同一個「訂單」，三個 Context
 
@@ -208,7 +227,7 @@ ERP 哪天改欄位，只要改這個 Translator，`Receivable` 和用到它的�
 - **Aggregate（聚合）**：一組必須一起維持一致的物件，外界只能透過 Aggregate Root 操作，例如 `Order` 加上它的 `OrderLine`
 - **Domain Event（領域事件）**：領域中已經發生、業務在意的事，用過去式命名，例如 `OrderPlaced`
 - **Repository**：以 Aggregate 為單位存取，所以有 `IOrderRepository`，但沒有 `IOrderLineRepository`
-- **Domain Service**：不屬於任何單一 Entity 的領域邏輯，例如跨帳戶轉帳規則
+- **Domain Service**：不屬於任何單一 Entity 的領域邏輯，例如要同時看客戶和未付帳單才算得出來的信用額度，程式碼在[第四篇](/posts/ddd-aggregate-design/)
 - **Application Service**：協調使用案例，載入 Aggregate、呼叫領域行為、儲存、發布事件，本身不含業務規則
 
 ### Value Object：用 `record` 取代裸 `decimal`
@@ -409,7 +428,7 @@ DDD 有成本：更多類別、更多抽象、團隊要花時間對齊詞彙，�
 - **CRUD 為主、業務規則很少**：後台管理、表單收集，Transaction Script 或簡單分層就夠了
 - **領域專家無法參與**：需求全靠工程師猜，戰術模式幫不上忙，先投資在溝通
 - **原型驗證、生命週期很短**：速度優先，邊界清楚就好
-- **Generic Subdomain**：認證、寄信、金流串接不是你的核心競爭力，優先採用現成方案
+- **Generic Subdomain**：前面分類表裡的身分、寄信這幾塊，優先採用現成方案
 
 實務上最常用的組合是：**全系統都做戰略設計，只在 Core Subdomain 用完整的戰術模式**，邊界切對，成本最低、效益最大，戰術模式留給真的有複雜規則的地方
 
@@ -423,3 +442,8 @@ DDD 有成本：更多類別、更多抽象、團隊要花時間對齊詞彙，�
 4. [Aggregate 設計：邊界、大小與不變條件](/posts/ddd-aggregate-design/)
 5. [Domain Event 與 Transactional Outbox](/posts/ddd-domain-event-outbox/)
 6. [Repository 與 EF Core：不讓 ORM 綁住領域模型](/posts/ddd-repository-ef-core/)
+7. [從既有單體切出 Bounded Context](/posts/ddd-monolith-to-contexts/)
+8. [跨 Context 的長流程：狀態、逾時與人工介入](/posts/ddd-saga-long-process/)
+9. [獨立的讀取模型：跨 Context 的列表怎麼查](/posts/ddd-read-model/)
+
+前六篇從零開始把模型寫出來，後三篇處理真實系統會碰到的事：既有的程式怎麼切、流程卡在中間怎麼辦、畫面要一次看到好幾個 Context 的資料怎麼查

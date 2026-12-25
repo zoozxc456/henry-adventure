@@ -170,6 +170,121 @@ public sealed record Email
 
 之後所有方法簽章都收 `Email` 而不是 `string`，驗證只寫一次，拿到 `Email` 的人不用再檢查格式，信箱是不是真的存在，還是要靠寄驗證信
 
+### 驗證失敗：丟例外，還是回傳結果？
+
+`Email.Create` 遇到錯的格式就丟例外，在程式內部這樣剛好，但直接拿來驗證使用者填的表單會有兩個問題：第一個錯就中斷，填錯三格只看得到一格，沒有人接住的話還會變成 500，先分清楚是哪一種錯：
+
+| | 輸入驗證 | 領域不變條件 |
+| --- | --- | --- |
+| 例子 | Email 格式錯、姓名沒填 | 已成立的訂單不能加品項 |
+| 誰造成的 | 使用者，天天都會發生 | 程式漏檢查，或狀態剛好被別人改了 |
+| 用什麼表達 | 回傳結果物件 | 丟例外 |
+| API 回什麼 | 400，一次列出全部欄位 | 409 或 422，一句話說明原因 |
+
+判斷方式是問「正常使用會不會走到這裡」，會就回傳結果，不會就丟例外，兩種可以放在同一個 Value Object 上，規則還是只寫一次：
+
+```cs
+public sealed record Result<T>(T? Value, string? Error) where T : class
+{
+    public static Result<T> Ok(T value) => new(value, null);
+
+    public static Result<T> Fail(string error) => new(null, error);
+}
+
+public sealed record Email
+{
+    public string Value { get; }
+
+    private Email(string value) => Value = value;
+
+    // 給 API 邊界用：使用者會填錯，填錯不是例外狀況
+    public static Result<Email> Parse(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return Result<Email>.Fail("請填寫 Email");
+
+        var normalized = raw.Trim().ToLowerInvariant();
+        if (!MailAddress.TryCreate(normalized, out var address) || address.Address != normalized)
+            return Result<Email>.Fail("Email 格式不正確");
+
+        return Result<Email>.Ok(new Email(normalized));
+    }
+
+    // 給程式內部用：走到這裡還不合法，就是程式寫錯了
+    public static Email Create(string raw) =>
+        Parse(raw) is { Value: { } email } ? email : throw new ArgumentException($"Invalid email: {raw}", nameof(raw));
+}
+```
+
+端點把每一格的結果收集起來再一起回報：
+
+```cs
+app.MapPost("/customers", (RegisterCustomerRequest request) =>
+{
+    var errors = new Dictionary<string, string[]>();
+
+    if (string.IsNullOrWhiteSpace(request.Name))
+        errors["name"] = ["請填寫姓名"];
+    var email = Email.Parse(request.Email);
+    if (email.Error is not null)
+        errors["email"] = [email.Error];
+
+    if (errors.Count > 0)
+        return Results.ValidationProblem(errors);   // 400，一次回報全部欄位
+
+    // 到這裡都是合法的值，接著 Customer.Register(request.Name!, email.Value!) 再存檔
+    return Results.NoContent();
+});
+```
+
+姓名空白、Email 填 `bob@` 時，回應是標準的 Problem Details 格式，前端照 `errors` 的 key 就能把訊息放回對應的欄位：
+
+```json
+{
+  "type": "https://tools.ietf.org/html/rfc9110#section-15.5.1",
+  "title": "One or more validation errors occurred.",
+  "status": 400,
+  "errors": {
+    "name": ["請填寫姓名"],
+    "email": ["Email 格式不正確"]
+  }
+}
+```
+
+.NET 10 的 Minimal API 也有內建驗證，註冊 `AddValidation()` 後會依 DTO 上的 `[Required]`、`[EmailAddress]` 自動回 400，必填和長度這類檢查交給它很省事，但它只看得到 DTO，進到領域模型的那一關還是要由 Value Object 自己守
+
+違反不變條件的例外，用一個全域的 `IExceptionHandler` 轉成 409，不要在每個端點寫 `try`：
+
+```cs
+public sealed class DomainException(string message) : Exception(message);
+
+public sealed class DomainExceptionHandler(IProblemDetailsService problems) : IExceptionHandler
+{
+    public async ValueTask<bool> TryHandleAsync(HttpContext context, Exception exception, CancellationToken ct)
+    {
+        if (exception is not DomainException)
+            return false;   // 其他例外照樣是 500，不要遮住程式的 bug
+
+        context.Response.StatusCode = StatusCodes.Status409Conflict;
+        return await problems.TryWriteAsync(new ProblemDetailsContext
+        {
+            HttpContext = context,
+            ProblemDetails = { Title = exception.Message, Status = StatusCodes.Status409Conflict },
+        });
+    }
+}
+```
+
+```cs
+builder.Services.AddProblemDetails();
+builder.Services.AddExceptionHandler<DomainExceptionHandler>();
+
+// 建好 app 之後
+app.UseExceptionHandler();
+```
+
+這裡特地用自己的 `DomainException`，這個系列的範例為了短，都直接丟 `InvalidOperationException`，但 .NET 和 EF Core 自己也會丟它，全部轉成 409 會把真正的 bug 藏起來，正式專案建議換成自己的型別
+
 ### 坑一：`with` 會繞過驗證
 
 positional record 很方便，但驗證寫錯地方就形同虛設：

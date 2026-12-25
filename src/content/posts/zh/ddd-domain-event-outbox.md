@@ -250,6 +250,29 @@ public sealed class OutboxRelay(
 - **毒訊息**：一直失敗的訊息會卡住後面所有訊息，`Attempts` 超過上限就要移到失敗區、發告警，讓人去處理
 - **清理**：已處理的訊息定期刪除或封存，不然資料表會無限長大
 
+### 上線後要盯什麼
+
+轉送停了不會有任何錯誤畫面，訂單照樣成立，往往要等倉庫反映「今天怎麼都沒有單」才發現，所以 Outbox 上線的同一天就要有監控，三個數字一句 SQL 就查得到：
+
+```sql
+SELECT count(*)                                                     AS pending,
+       COALESCE(EXTRACT(EPOCH FROM now() - min("OccurredAt")), 0)   AS oldest_seconds,
+       COALESCE(max("Attempts"), 0)                                 AS max_attempts
+FROM sales.outbox_messages
+WHERE "ProcessedAt" IS NULL;
+```
+
+| 指標 | 代表什麼 | 起始門檻 |
+| --- | --- | --- |
+| `oldest_seconds` | 最舊一筆等了多久，最重要的一個 | 超過 1 分鐘警告，5 分鐘叫人 |
+| `pending` | 還沒送的筆數 | 連續 10 分鐘只增不減 |
+| `max_attempts` | 同一筆失敗幾次 | 超過 5 次，多半是毒訊息 |
+
+- **看等待時間，不要只看筆數**：促銷時 `pending` 衝到幾百筆很正常，只要最舊的那筆幾秒內送得掉就沒事，反過來只有一筆，但等了半小時，就是真的壞了
+- **不要讓轉送行程自己回報**：它死掉時也不會發告警，由外部的監控系統或另一支排程去查資料庫
+- **門檻要跟著平常的數字調**：表裡是輪詢 2 秒一次的起點，先觀察一兩週再改
+- **消費端也要看**：Outbox 清空只代表送出去了，倉儲有沒有處理完，要看 Broker 的堆積量和失敗佇列
+
 ## 消費端：至少一次，所以要冪等
 
 既然訊息可能重複，消費端就要做到「處理兩次和處理一次結果一樣」，最通用的做法是 Inbox：記下處理過的訊息 ID，跟業務資料寫在同一個交易：
@@ -310,12 +333,33 @@ public sealed class ReturnToShelfOnOrderCancelled(WarehouseDbContext db)
 
 ## When：要不要自己寫 Outbox？
 
-上面的程式碼不長，但正式環境還有排程、監控、清理、多執行個體這些細節，.NET 生態系有不少訊息框架內建 Outbox 與 Inbox：
+上面的程式碼不長，但正式環境還有排程、監控、清理、多執行個體這些細節，把 Outbox 資料表裡的訊息送出去，有三種做法：
 
-- **自己寫**：訊息量不大、只有一兩個模組、想完全掌握行為，用這篇的寫法就夠了
-- **用框架**：模組多、要跟 RabbitMQ 或 Kafka 深度整合、需要 Saga 和重試策略，用現成框架省下的維運成本很可觀
-- **授權**：近年有幾個熱門的 .NET 訊息與 Mediator 套件改成商業授權，導入前一定要先確認條款
+| 做法 | 延遲 | 多維運什麼 | 適合 |
+| --- | --- | --- | --- |
+| 自己輪詢（這篇） | 最多一個輪詢間隔 | 只有自己的程式 | 一兩個模組、訊息量不大 |
+| 訊息框架 | 存檔後就能通知轉送，輪詢當備援 | 框架升級與授權 | 模組多、要重試策略和 Saga |
+| CDC | 跟著交易日誌走，接近即時 | Kafka Connect、複寫槽 | 已經有 Kafka、寫入量大 |
+
+先從自己輪詢開始，2 秒的延遲對出貨、開發票這類流程沒有差別，等到模組變多、重複的樣板開始煩人，再換成框架，CDC 留給本來就在維運 Kafka 的團隊
+
+**CDC（Change Data Capture）** 是讓工具直接讀資料庫的交易日誌，把新增的資料列變成訊息，最常見的是 [Debezium](https://debezium.io/documentation/reference/stable/transformations/outbox-event-router.html)，用之前要知道：
+
+- **還是要有 Outbox 資料表**：不要直接對 `orders` 做 CDC，那等於把內部欄位變成公開契約，Debezium 有專門的 Outbox Event Router，預設讀 `id`、`aggregatetype`、`aggregateid`、`type`、`payload` 這幾個欄位，和這篇的資料表不同，要改欄位或改設定
+- **PostgreSQL 要開 `wal_level=logical`**：連接器停掉的期間，複寫槽會保留所有還沒讀的 WAL，停太久會把資料庫的磁碟塞滿，所以複寫槽的落後量一定要設告警
+- **一樣是至少一次**：故障恢復時可能送出重複的事件，消費端的冪等不能省
+
+**框架怎麼挑**，授權是 2026 年 12 月從官方網站查到的，導入前請再確認一次：
+
+| 框架 | 授權 | Outbox | Saga |
+| --- | --- | --- | --- |
+| [MassTransit](https://masstransit.massient.com/) | v9 起商業授權，v8 維持開源 | 有 | 有 |
+| [NServiceBus](https://particular.net/pricing) | 商業授權，依正式環境的端點計價 | 有 | 有 |
+| [Wolverine](https://wolverinefx.net/) | MIT | 有 | 有 |
+| [CAP](https://github.com/dotnetcore/CAP) | MIT | 有 | 官方說明沒有提到 |
+
+預算和法務不是問題、想要廠商支援，看前兩個，要開源又需要 Saga，先試 Wolverine，只想省掉 Outbox 樣板，CAP 比較輕，已經在用 MassTransit v8 的不用急著換，但它不在商業合約的支援範圍內，要把升級或替換排進計畫
 
 不管用哪一種，觀念都一樣：**事件和業務資料同一個交易寫入、至少一次送達、消費端冪等**
 
-事件可靠地送出去了，最後一塊是 Aggregate 怎麼存進資料庫又不被 ORM 綁住，[下一篇](/posts/ddd-repository-ef-core/)是系列的最後一篇
+這篇的補償只有一步：庫存不夠，取消訂單，再加上付款和出貨，就需要有地方記住「走到哪一步」，也要處理對方一直不回應的情況，這是[第八篇](/posts/ddd-saga-long-process/)的主題，在那之前先補上 Aggregate 怎麼存進資料庫又不被 ORM 綁住，[下一篇](/posts/ddd-repository-ef-core/)來處理

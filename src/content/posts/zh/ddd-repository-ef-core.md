@@ -7,7 +7,7 @@ series: ddd
 seriesOrder: 6
 ---
 
-前面五篇寫出來的 `Order` 有私有欄位、唯讀集合、Strongly-typed ID、record 型別的品項，全都是為了保護業務規則，但也全都是 ORM 不太喜歡的東西，系列最後一篇，就來處理怎麼把它存進資料庫，又不讓 EF Core 反過來綁住領域模型
+前面五篇寫出來的 `Order` 有私有欄位、唯讀集合、Strongly-typed ID、record 型別的品項，全都是為了保護業務規則，但也全都是 ORM 不太喜歡的東西，這篇就來處理怎麼把它存進資料庫，又不讓 EF Core 反過來綁住領域模型
 
 ## What：Repository 的職責
 
@@ -217,43 +217,77 @@ builder.Services.AddScoped<IUnitOfWork>(sp => sp.GetRequiredService<SalesDbConte
 // Sales.Application
 public interface IOrderQueries
 {
-    Task<IReadOnlyList<OrderSummary>> GetByCustomerAsync(Guid customerId, CancellationToken ct);
+    Task<OrderPage> GetByCustomerAsync(Guid customerId, Guid? before, int pageSize, CancellationToken ct);
 }
 
 public sealed record OrderSummary(Guid Id, string Status, decimal Total);
+public sealed record OrderPage(IReadOnlyList<OrderSummary> Items, Guid? NextCursor);   // null 代表沒有下一頁
 ```
 
 ```cs
 // Sales.Infrastructure
 public sealed class OrderQueries(SalesDbContext db) : IOrderQueries
 {
-    public async Task<IReadOnlyList<OrderSummary>> GetByCustomerAsync(Guid customerId, CancellationToken ct)
+    public async Task<OrderPage> GetByCustomerAsync(
+        Guid customerId, Guid? before, int pageSize, CancellationToken ct)
     {
+        pageSize = Math.Clamp(pageSize, 1, 100);   // 上限由伺服器決定，不能信任客戶端
         var connection = db.Database.GetDbConnection();
 
         const string sql = """
             SELECT o."Id", o."Status", COALESCE(SUM(l."UnitPrice_Amount" * l."Quantity"), 0) AS "Total"
-            FROM sales.orders o
+            FROM (
+                SELECT "Id", "Status"
+                FROM sales.orders
+                WHERE "CustomerId" = @customerId
+                  AND (@before::uuid IS NULL OR "Id" < @before)
+                ORDER BY "Id" DESC
+                LIMIT @take
+            ) o
             LEFT JOIN sales.order_lines l ON l."OrderId" = o."Id"
-            WHERE o."CustomerId" = @customerId
             GROUP BY o."Id", o."Status"
+            ORDER BY o."Id" DESC
             """;
 
-        var rows = await connection.QueryAsync<OrderSummary>(
-            new CommandDefinition(sql, new { customerId }, cancellationToken: ct));
+        var rows = (await connection.QueryAsync<OrderSummary>(
+            new CommandDefinition(sql, new { customerId, before, take = pageSize + 1 }, cancellationToken: ct))).AsList();
 
-        return rows.AsList();
+        var items = rows.Take(pageSize).ToList();   // 多撈一筆，只用來判斷還有沒有下一頁
+        return new OrderPage(items, rows.Count > pageSize ? items[^1].Id : null);
     }
 }
 ```
 
 這裡用 Dapper 寫 SQL，欄位名稱是 EF Core 預設的命名方式，實際名稱以你的 Migration 為準，想留在 EF Core 也可以用 `AsNoTracking()` 加 `Select` 投影，重點是**讀取不需要經過 Aggregate**
 
+**列表一定要有筆數上限**，不然老客戶的歷史訂單會一次全部撈出來，這段 SQL 做了三件事：
+
+- **固定排序**：用 `Id` 由新到舊，`OrderId` 是 `Guid.CreateVersion7()` 產生的，本身就照建立時間排，沒有排序的分頁，同一筆可能出現兩次、也可能漏掉
+- **用游標，不用 `OFFSET`**：把上一頁最後一筆的 `Id` 當成 `before` 傳回來，翻到第幾頁都一樣快，翻頁途中有新訂單進來也不會重複，代價是不能直接跳到第 37 頁，後台真的需要跳頁再改用 `OFFSET`
+- **先分頁再 JOIN**：子查詢先挑出這一頁的訂單，再去加總品項，不用算完全部才丟掉
+
+配合的索引在 `OrderConfiguration` 加一行：
+
+```cs
+builder.HasIndex(o => new { o.CustomerId, o.Id });
+```
+
 **寫入端與讀取端的分工**
 
 - **寫入端**：載入 Aggregate、呼叫業務方法、存檔，經過所有不變條件的檢查
-- **讀取端**：直接查、直接投影成畫面需要的形狀，可以 JOIN、可以用 View、可以走唯讀副本
+- **讀取端**：直接查、直接投影成畫面需要的形狀，可以 JOIN、可以用 View、可以走唯讀副本，但只限自己的 schema，要跨 Context 的列表見[第九篇](/posts/ddd-read-model/)
 - **介面分開**：`IOrderRepository` 與 `IOrderQueries` 是兩個介面，報表需求再多，也不會讓 Repository 長出一堆 `FindByXxx`
+
+## How：Migration 怎麼上線
+
+對應設定改了，資料表就要跟著改，本機用 `dotnet ef database update` 很方便，正式環境要多注意幾件事：
+
+- **不要在程式啟動時跑 `Migrate()`**：這樣應用程式的資料庫帳號就要有改結構的權限，SQL 也沒有人看過，EF Core 9 起雖然會加鎖避免多台同時執行，[官方](https://learn.microsoft.com/en-us/ef/core/managing-schemas/migrations/applying)還是建議正式環境分開部署
+- **要人看過就產生 SQL**：`dotnet ef migrations script --idempotent` 產生可以重複執行的腳本，交給 DBA 或放進 PR，全自動部署則用 `dotnet ef migrations bundle` 產生的執行檔
+- **每一版都要讓舊程式還能跑**：滾動部署時新舊版本會同時連到同一個資料庫，改欄位名稱要拆成好幾次上線：先加新欄位、兩邊都寫、補舊資料、改讀新欄位，確定沒人用了再刪舊的
+- **每個模組各自一份歷史**：好幾個 DbContext 共用一個資料庫時，用 `MigrationsHistoryTable("__EFMigrationsHistory", "sales")` 把紀錄放進自己的 schema，不然會混在同一張表裡
+
+另外，你以為是改名的欄位，EF Core 可能產生「刪掉再新增」，跑下去資料就沒了，所以產生的 Migration 一定要打開來看過
 
 ## How：用測試守住邊界
 
@@ -334,9 +368,9 @@ public class EfOrderRepositoryTests
 
 用兩個不同的 DbContext 存和讀，才能確定資料真的進了資料庫，而不是從 EF Core 的追蹤快取拿出來的
 
-## 系列總結
+## 前六篇小結
 
-六篇走下來，同一個訂單系統從一個塞滿欄位的 `Order` 類別，變成邊界清楚、規則有家的領域模型：
+到這裡，同一個訂單系統從一個塞滿欄位的 `Order` 類別，變成邊界清楚、規則有家的領域模型：
 
 1. [DDD 入門：從戰略到戰術的全貌](/posts/ddd-strategic-tactical/)：DDD 分成戰略和戰術，戰略比較重要
 2. [統一語言與 Bounded Context](/posts/ddd-bounded-context/)：詞彙改變的地方就是邊界，先做模組化單體
@@ -346,3 +380,9 @@ public class EfOrderRepositoryTests
 6. Repository 與 EF Core（本篇）：Repository 以 Aggregate 為單位，查詢端直接繞過
 
 如果只能帶走一句話，就是這句：**先把邊界切對，再把規則關進模型裡**，CRUD 就讓它是 CRUD，把力氣留給真正有複雜規則的核心領域
+
+前六篇都是從零開始寫，真實世界多半沒這麼好的條件，接下來三篇處理剩下的問題：
+
+7. [從既有單體切出 Bounded Context](/posts/ddd-monolith-to-contexts/)：手上已經是一個大單體，第一步動哪裡
+8. [跨 Context 的長流程](/posts/ddd-saga-long-process/)：庫存、付款、出貨走到一半卡住怎麼辦
+9. [獨立的讀取模型](/posts/ddd-read-model/)：列表要同時顯示好幾個 Context 的資料怎麼查
