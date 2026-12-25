@@ -42,7 +42,7 @@ seriesOrder: 7
 
 - **第三方 SDK 的呼叫點**：在 Application 或 Domain 層看到供應商的命名空間，就是該加 Adapter 的地方
 - **外部 API 的 DTO**：外部回傳的 JSON 結構直接被傳進業務邏輯，也是一個訊號
-- **系統邊界**：Adapter 的位置通常就在 Infrastructure 層，和 Clean Architecture 的「Ports and Adapters」是同一個概念
+- **系統邊界**：Adapter 的位置通常就在 Infrastructure 層，和 Hexagonal Architecture（又稱 Ports and Adapters）的 Adapter 是同一個概念
 
 ## Who：誰該負責？
 
@@ -64,7 +64,8 @@ seriesOrder: 7
 // 第三方 SDK，改不了
 public class AcmeSmsClient
 {
-    public AcmeSendResult SendMessage(string apiKey, string mobile, string content, int encoding) { ... }
+    public Task<AcmeSendResult> SendMessageAsync(
+        string apiKey, string mobile, string content, int encoding, CancellationToken ct) { ... }
 }
 
 public class AcmeSendResult
@@ -79,11 +80,11 @@ public class AcmeSendResult
 ```cs
 public class ShippingService
 {
-    public void Ship(Order order)
+    public async Task ShipAsync(Order order, CancellationToken ct)
     {
         // ... 出貨邏輯
         var client = new AcmeSmsClient();
-        var result = client.SendMessage(_apiKey, order.Phone, $"訂單 {order.Id} 已出貨", 8);
+        var result = await client.SendMessageAsync(_apiKey, order.Phone.Value, $"訂單 {order.Id} 已出貨", 8, ct);
         if (result.StatusCode != 0)
             throw new Exception(result.ErrorMessage);
     }
@@ -112,16 +113,14 @@ public interface ISmsSender
 ```cs
 public class AcmeSmsAdapter(AcmeSmsClient client, IOptions<AcmeOptions> options) : ISmsSender
 {
-    private const int Utf8 = 8;
+    private const int Ucs2 = 8;   // 中文簡訊用的編碼
 
-    public Task SendAsync(PhoneNumber to, string message, CancellationToken ct)
+    public async Task SendAsync(PhoneNumber to, string message, CancellationToken ct)
     {
-        var result = client.SendMessage(options.Value.ApiKey, to.Value, message, Utf8);
+        var result = await client.SendMessageAsync(options.Value.ApiKey, to.Value, message, Ucs2, ct);
 
         if (result.StatusCode != 0)
             throw new SmsDeliveryException($"Acme 回傳錯誤 {result.StatusCode}：{result.ErrorMessage}");
-
-        return Task.CompletedTask;
     }
 }
 ```
@@ -148,7 +147,6 @@ builder.Services.AddScoped<ISmsSender, AcmeSmsAdapter>();
 
 - **`StreamReader`**：把位元組導向的 `Stream`，轉成字元導向的 `TextReader` 介面，讓你可以 `ReadLine()`
 - **日誌提供者**：Serilog、NLog 這些第三方日誌框架都有對應的提供者套件，把自己的 logger 轉接成 `Microsoft.Extensions.Logging` 的 `ILogger`，所以業務程式碼注入 `ILogger<T>`，底下用哪套框架都可以換
-- **EF Core 的資料庫提供者**：同一套 `DbContext` API，由各家提供者轉接到 SQL Server、PostgreSQL、SQLite 各自的行為
 
 ## 和 DDD 防腐層的關係
 

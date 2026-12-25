@@ -5,7 +5,7 @@ pubDate: 2026-11-06
 tags: [kafka, event-driven, dotnet, architecture]
 series: architect-handbook
 draft: true
-seriesOrder: 8
+seriesOrder: 5
 ---
 
 訂單服務下單成功後，要通知庫存、物流、點數、通知、資料分析五個服務，用同步 HTTP 一個一個呼叫，任何一個變慢或掛掉，下單就跟著卡住，每多一個下游，訂單服務就要改一次程式，Henry 經手過這樣的系統，服務越多，呼叫關係越像一碗義大利麵
@@ -80,7 +80,7 @@ Partition 2:  [0] [1] [2] [3] [4]
               Offset：每個 Partition 內從 0 開始遞增
 ```
 
-**Partition 是平行度與順序保證的最小單位**：同一個 Partition 內嚴格有序，跨 Partition 不保證
+**Partition 是並行度與順序保證的最小單位**：同一個 Partition 內嚴格有序，跨 Partition 不保證
 
 **Segment 與保留策略**
 
@@ -110,7 +110,7 @@ Log Compaction 適合「最新狀態」型資料，例如會員資料、商品�
 
 **Partition 數量怎麼抓**
 
-- **平行度上限**：一個 Group 的有效 Consumer 數不會超過 Partition 數
+- **並行度上限**：一個 Consumer Group 的有效 Consumer 數不會超過 Partition 數
 - **吞吐估算**：大約取「目標吞吐 ÷ 單一 Partition 的寫入吞吐」和「目標吞吐 ÷ 單一 Consumer 的處理吞吐」兩者較大的，實際數字用 `kafka-producer-perf-test.sh` 在自己環境量
 - **不要無限放大**：Partition 越多，檔案描述符、記憶體、Leader 選舉和複製的負擔越重，從預期尖峰的兩倍左右起步比較務實
 
@@ -151,12 +151,12 @@ Java Client 從 Kafka 3.0 起預設就是 `acks=all` 加 `enable.idempotence=tru
 | `buffer.memory` | 32 MiB | 滿了 `send()` 會阻塞最多 `max.block.ms` |
 | `delivery.timeout.ms` | 120000 | 一筆訊息從送出到放棄的總時限 |
 
-在 .NET 用 Confluent.Kafka，高吞吐又不遺失的 Producer 長這樣：
+在 .NET 用 Confluent.Kafka，以不遺失為優先的 Producer 長這樣：
 
 ```cs
 var config = new ProducerConfig
 {
-    BootstrapServers = "kafka-1:19092,kafka-2:19092,kafka-3:19092",
+    BootstrapServers = "localhost:29092,localhost:39092,localhost:49092",   // Lab 叢集開給主機的位址
     Acks = Acks.All,
     EnableIdempotence = true,
     CompressionType = CompressionType.Zstd,
@@ -177,6 +177,10 @@ var result = await producer.ProduceAsync("orders", new Message<string, string>
 logger.LogInformation("寫入 {TopicPartitionOffset}", result.TopicPartitionOffset);
 ```
 
+`producer` 整個應用共用一個實例，送不出去時 `ProduceAsync` 會丟 `ProduceException`，要接住處理，不能當作已送出
+
+逐筆 `await ProduceAsync` 只有在 ASP.NET 這種同時處理很多請求的場景才會自然湊成 batch，寫在單一迴圈裡，每筆都要等 `linger.ms` 加一次往返，吞吐很低，大量寫入改用 `Produce` 加 delivery handler，結束前呼叫 `Flush`
+
 librdkafka 的部分預設值（例如 `batch.size`、`linger.ms`）和 Java Client 不同，調校時以 librdkafka 的 CONFIGURATION 文件為準
 
 **順序保證**
@@ -196,7 +200,7 @@ Consumer 的核心是不斷 `poll()` 的迴圈：拉一批、處理、提交 Off
 | `auto.commit.interval.ms` | 5000 | 自動提交間隔 |
 | `auto.offset.reset` | `latest` | 沒有已提交 Offset 時從哪開始 |
 | `max.poll.records` | 500 | 單次最多幾筆（Java Client） |
-| `max.poll.interval.ms` | 300000 | 兩次 poll 間隔超過就被踢出 Group 並觸發 Rebalance |
+| `max.poll.interval.ms` | 300000 | 兩次 poll 間隔超過就被踢出 Group 並觸發 Rebalance，設了 `group.instance.id` 的成員會延到 Session Timeout 到期才重分配 |
 
 > 新服務上線卻收不到舊訊息？`auto.offset.reset` 預設是 `latest`，全新的 Consumer Group 只讀上線之後的新訊息，要補處理歷史資料就設 `earliest`，或上線前用 `kafka-consumer-groups.sh --reset-offsets` 指定起點
 
@@ -211,24 +215,45 @@ At-least-once 加冪等消費是預設組合，Confluent.Kafka 的寫法：
 ```cs
 var config = new ConsumerConfig
 {
-    BootstrapServers = "kafka-1:19092",
+    BootstrapServers = "localhost:29092",
     GroupId = "inventory-service",
     EnableAutoCommit = false,                       // 處理成功才手動提交
     AutoOffsetReset = AutoOffsetReset.Earliest,
     PartitionAssignmentStrategy = PartitionAssignmentStrategy.CooperativeSticky,
-    GroupInstanceId = Environment.MachineName,      // Static Membership，滾動重啟不觸發 Rebalance
+    GroupInstanceId = Environment.MachineName,      // Static Membership，名稱要固定且不重複
 };
 
 using var consumer = new ConsumerBuilder<string, string>(config).Build();
 consumer.Subscribe("orders");
 
-while (!stoppingToken.IsCancellationRequested)
+try
 {
-    var cr = consumer.Consume(stoppingToken);
-    await handler.HandleAsync(cr.Message.Value, stoppingToken);   // 內部以 eventId 去重
-    consumer.Commit(cr);
+    while (true)
+    {
+        var cr = consumer.Consume(stoppingToken);
+        try
+        {
+            await handler.HandleAsync(cr.Message.Value, stoppingToken);   // 內部以 eventId 去重，並做有限次重試
+        }
+        catch (Exception) when (!stoppingToken.IsCancellationRequested)
+        {
+            // 重試後仍失敗：寫進死信 Topic，寫成功才往下提交，producer 同前一段
+            await producer.ProduceAsync("orders.dlt", cr.Message, stoppingToken);
+        }
+        consumer.Commit(cr);
+    }
+}
+catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+{
+    // 正常停機
+}
+finally
+{
+    consumer.Close();   // 正常離開 Group，不要只靠 Dispose
 }
 ```
+
+> Commit 記的是「讀到哪裡」，不是「哪幾筆成功」，把例外吞掉繼續跑，下一次提交就會蓋過失敗的那筆，訊息等於遺失，反過來完全不處理例外，一筆壞訊息就會讓整個 Partition 一直卡在原地，死信 Topic 是折衷，代價是那筆訊息脫離原本的順序
 
 **Exactly-once 的真相**
 
@@ -277,6 +302,7 @@ RF=3 加 `min.insync.replicas=2` 的意思是：壞 1 台照常讀寫，同時�
 ## How：Consumer Group 與 Rebalance
 
 - **一個 Partition 同時只給 Group 裡的一個 Consumer**，一個 Consumer 可以負責多個 Partition
+- **Share Group 是例外**：KIP-932，Kafka 4.2 起可用於生產環境，多個 Consumer 能共同消費同一個 Partition、逐筆確認，不保證順序，適合任務分派，本文講的都是傳統 Consumer Group
 - **不同 Group 互不影響**：各自維護 Offset，一份資料多方訂閱
 - **Consumer 比 Partition 多就會閒置**
 
@@ -284,7 +310,7 @@ RF=3 加 `min.insync.replicas=2` 的意思是：壞 1 台照常讀寫，同時�
 | --- | --- |
 | 1 個 Consumer | 一人包辦 6 個 |
 | 3 個 Consumer | 每人 2 個 |
-| 6 個 Consumer | 每人 1 個，平行度上限 |
+| 6 個 Consumer | 每人 1 個，並行度上限 |
 | 8 個 Consumer | 6 人各 1 個，2 人閒置 |
 
 Consumer 加入、離開、當掉或超過 `max.poll.interval.ms` 沒 poll，都會觸發 Rebalance：
@@ -305,7 +331,7 @@ group.protocol=consumer
 **減少不必要的 Rebalance**
 
 - **處理太慢**：調小 `max.poll.records`，或把重度處理移出 poll 迴圈
-- **Static Membership**：設 `group.instance.id`，滾動重啟時在 Session Timeout 內回來就不會 Rebalance
+- **Static Membership**：設 `group.instance.id`，滾動重啟時用同一個 ID 在 Session Timeout 內回來就不會 Rebalance，Kubernetes 的 Deployment 每次部署 Pod 名稱都會變，要用 StatefulSet 才有固定名稱
 - **監控頻率**：頻繁 Rebalance 通常代表 Consumer 不健康或處理時間不穩
 
 ## Where：實務應用
@@ -326,7 +352,7 @@ Outbox 在 .NET 和 EF Core 裡怎麼實作，DDD 系列的 [Domain Event 與 Ou
 
 **日誌收集管線**
 
-Fluent Bit、Vector、Filebeat 這類收集器把日誌送進 Kafka，下游再分別寫進 Elasticsearch 或 Loki、物件儲存、即時告警系統，日誌後端維護或變慢時，資料先堆在 Kafka，不會遺失也不會反壓到應用程式，日誌 Topic 通常可以接受 `acks=1` 和較短的保留時間，換取更高吞吐
+Fluent Bit、Vector、Filebeat 這類收集器把日誌送進 Kafka，下游再分別寫進 Elasticsearch 或 Loki、物件儲存、即時告警系統，日誌後端維護或變慢時，資料先堆在 Kafka，不會反壓到應用程式，前提是下游要在保留時間內追上，過期的 Segment 不管有沒有人消費過都會刪除，能容忍少量遺失的日誌 Topic，可以用 `acks=1` 和較短的保留時間換取更高吞吐
 
 **流量削峰**
 
@@ -336,7 +362,7 @@ Fluent Bit、Vector、Filebeat 這類收集器把日誌送進 Kafka，下游再�
 
 **Consumer Lag 是第一指標**
 
-- **Lag 持續上升**：消費跟不上生產，在 Partition 數以內擴 Consumer，或優化處理邏輯
+- **Lag 持續上升**：消費跟不上生產，在 Partition 數以內擴 Consumer，或優化處理邏輯，落後時間逼近 `retention.ms` 時要先調長保留時間（並確認磁碟夠用），否則還沒消費的訊息會直接被刪掉
 - **收集方式**：Kafka Exporter 或 JMX Exporter 加 Prometheus，在 Grafana 設告警，細節在 [可觀測性三要素](/posts/observability-otel/)
 - **建議告警**：Consumer Lag、Under-Replicated Partitions、Offline Partitions、Active Controller 數（應恆為 1）、請求延遲
 
@@ -349,8 +375,8 @@ Fluent Bit、Vector、Filebeat 這類收集器把日誌送進 Kafka，下游再�
 ```yaml
 x-kafka-env: &kafka-env
   KAFKA_PROCESS_ROLES: broker,controller
-  KAFKA_LISTENERS: PLAINTEXT://:19092,CONTROLLER://:9093
-  KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+  KAFKA_LISTENERS: PLAINTEXT://:19092,CONTROLLER://:9093,PLAINTEXT_HOST://:9092
+  KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
   KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
   KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
   KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093
@@ -367,31 +393,37 @@ services:
     image: apache/kafka:4.1.0
     hostname: kafka-1
     container_name: kafka-1
+    ports:
+      - "127.0.0.1:29092:9092"
     environment:
       <<: *kafka-env
       KAFKA_NODE_ID: 1
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-1:19092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-1:19092,PLAINTEXT_HOST://localhost:29092
 
   kafka-2:
     image: apache/kafka:4.1.0
     hostname: kafka-2
     container_name: kafka-2
+    ports:
+      - "127.0.0.1:39092:9092"
     environment:
       <<: *kafka-env
       KAFKA_NODE_ID: 2
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-2:19092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-2:19092,PLAINTEXT_HOST://localhost:39092
 
   kafka-3:
     image: apache/kafka:4.1.0
     hostname: kafka-3
     container_name: kafka-3
+    ports:
+      - "127.0.0.1:49092:9092"
     environment:
       <<: *kafka-env
       KAFKA_NODE_ID: 3
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-3:19092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-3:19092,PLAINTEXT_HOST://localhost:49092
 ```
 
-映像檔版本請依 Docker Hub 上最新的穩定版調整
+`PLAINTEXT` 給容器之間用，`PLAINTEXT_HOST` 給主機上的程式用，前面的 .NET 範例連的就是 `localhost:29092` 這組，映像檔版本請依 Docker Hub 上最新的穩定版調整
 
 ```bash
 docker compose up -d
@@ -401,6 +433,8 @@ docker compose ps
 k() { docker exec -it kafka-1 /opt/kafka/bin/"$@"; }
 BS="--bootstrap-server kafka-1:19092"
 ```
+
+`k` 和 `BS` 只在目前的 Shell 有效，後面每開一個新終端機都要先貼一次這兩行
 
 **Step 2：確認 Quorum**
 
@@ -507,13 +541,13 @@ docker compose down -v
 
 **知識**
 
-- 6 個 Partition 的 Topic，同一 Group 起了 8 個 Consumer，實際有幾個在工作？要提升平行度該怎麼做？有什麼副作用？
+- 6 個 Partition 的 Topic，同一 Group 起了 8 個 Consumer，實際有幾個在工作？要提升並行度該怎麼做？有什麼副作用？
 - RF=3、`min.insync.replicas=2`、`acks=all`，同時壞兩台 Broker 會怎樣？為什麼這是刻意的設計？
 - Kafka 支援 Exactly-once，為什麼 Consumer 處理完呼叫外部支付 API 仍可能重複扣款？該怎麼設計？
 
 **技能**
 
-- 在 Lab 叢集把某個 Consumer 的處理時間拉長，觀察 `max.poll.interval.ms` 逾時造成的 Rebalance，再用調整 `max.poll.records` 或 Static Membership 消除它
+- 在 Lab 叢集把某個 Consumer 的處理時間拉長，觀察 `max.poll.interval.ms` 逾時造成的 Rebalance，再用調小 `max.poll.records` 或把重度處理移出 poll 迴圈消除它
 - 做一個 Outbox 原型：同一個交易寫業務表和 outbox 表，Relay 把事件送進 Kafka，消費端用 `eventId` 去重
 
 **情境**
@@ -528,4 +562,4 @@ docker compose down -v
 
 參考：[Apache Kafka 官方文件](https://kafka.apache.org/documentation/)、[KIP-500](https://cwiki.apache.org/confluence/display/KAFKA/KIP-500%3A+Replace+ZooKeeper+with+a+Self-Managed+Metadata+Quorum)、[KIP-848](https://cwiki.apache.org/confluence/display/KAFKA/KIP-848%3A+The+Next+Generation+of+the+Consumer+Rebalance+Protocol)、[confluent-kafka-dotnet](https://github.com/confluentinc/confluent-kafka-dotnet)
 
-中介層到這裡告一段落，[下一關](/posts/postgresql-memory-tuning/)進入資料庫，從 PostgreSQL 的記憶體與 MVCC 開始
+Kafka 到這裡告一段落，[下一篇](/posts/postgresql-memory-tuning/)進入資料庫，從 PostgreSQL 的記憶體與 MVCC 開始

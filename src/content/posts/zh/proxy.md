@@ -7,7 +7,7 @@ series: design-patterns
 seriesOrder: 13
 ---
 
-結構型模式的最後一篇，Proxy 和[上一個 Decorator](/posts/decorator/) 的程式碼幾乎一模一樣，差別全在意圖：Decorator 是「多做一點事」，Proxy 是「控制你能不能、什麼時候、怎麼碰到真正的物件」，EF Core 的延遲載入、gRPC 的用戶端、權限檢查，都是 Proxy
+結構型模式的最後一篇，Proxy 和[前面的 Decorator](/posts/decorator/) 的程式碼幾乎一模一樣，差別全在意圖：Decorator 是「多做一點事」，Proxy 是「控制你能不能、什麼時候、怎麼碰到真正的物件」，EF Core 的延遲載入、gRPC 的客戶端、權限檢查，都是 Proxy
 
 ## What：是什麼？
 
@@ -36,7 +36,7 @@ seriesOrder: 13
 
 **為什麼要用 Proxy**
 
-- **控制點只有一個**：所有存取都必須經過 Proxy，不可能被繞過或遺漏
+- **控制點只有一個**：只要呼叫端都拿 Proxy，檢查就不必靠每個呼叫點自己記得
 - **對呼叫端透明**：呼叫端程式碼不需要知道 Proxy 存在
 
 ## When：何時使用？
@@ -44,25 +44,25 @@ seriesOrder: 13
 - **需要延遲初始化一個昂貴的物件**，而且不是每次都會用到它
 - **需要在存取前檢查權限**，並希望這個檢查集中在一個地方
 - **需要把本機呼叫轉成遠端呼叫**
-- **不該使用**：只是想加日誌或計時這類附加行為，那是 [Decorator](/posts/decorator/) 的工作，雖然寫法一樣，叫對名字能讓團隊更快理解你的意圖
+- **不該使用**：只是想加日誌或計時這類附加行為，那是 [Decorator](/posts/decorator/) 的工作，兩者結構相同，看意圖：替原本的功能加料、可層層疊加的叫 Decorator，控制要不要碰到真正物件的叫 Proxy，快取兩邊都說得通，叫對名字能讓團隊更快理解你的意圖
 
 ## Where：從哪裡下手？
 
 - **每個方法開頭都在檢查權限或租戶**
 - **建構子裡做了很重的事**：開連線、載入大檔案，但大部分呼叫路徑根本用不到它
-- **呼叫外部服務的程式碼**：手寫 `HttpClient` 呼叫的地方，可以考慮改成由介面產生的用戶端
+- **呼叫外部服務的程式碼**：手寫 `HttpClient` 呼叫的地方，可以考慮改成由介面產生的客戶端
 
 ## Who：誰該負責？
 
 - **架構師**：決定哪些存取規則要在 Proxy 層統一處理
-- **開發者**：確保系統裡沒有繞過 Proxy 直接拿到 Real Subject 的路徑，例如在 DI 裡只註冊 Proxy 作為介面的實作
+- **開發者**：確保系統裡沒有繞過 Proxy 直接拿到 Real Subject 的路徑，例如在 DI 裡只註冊 Proxy，不註冊具體類別
 
 ## How：如何實作？
 
 1. **確認有共同介面**：呼叫端只依賴介面
 2. **建立 Proxy**：實作同一個介面，持有 Real Subject 或負責建立它
 3. **在轉呼叫前後加上控制邏輯**：檢查權限、延遲建立、轉成網路請求
-4. **DI 只把 Proxy 註冊成介面的實作**：Real Subject 不對外露出
+4. **DI 只把 Proxy 註冊成介面的實作**：Real Subject 不註冊進容器
 
 ## 實戰：多租戶的檔案儲存
 
@@ -93,7 +93,7 @@ public class BlobDocumentStorage(BlobContainerClient container, ICurrentUser use
 
 - **檢查靠自律**：新增方法時忘記檢查，就是一個跨租戶的資安事件，上面的 `DeleteAsync` 就是
 - **儲存邏輯和權限邏輯混在一起**
-- **很難針對權限寫測試**：要測租戶隔離，就得真的接上儲存體
+- **很難針對權限寫測試**：要測租戶隔離，得連儲存體的客戶端一起準備
 
 ### 使用後：保護代理統一把關
 
@@ -119,7 +119,7 @@ public class BlobDocumentStorage(BlobContainerClient container) : IDocumentStora
 **步驟 2：Proxy 負責租戶隔離**
 
 ```cs
-public class TenantGuardStorage(BlobDocumentStorage inner, ICurrentUser user) : IDocumentStorage
+public class TenantGuardStorage(IDocumentStorage inner, ICurrentUser user) : IDocumentStorage
 {
     public Task<Stream> DownloadAsync(string path, CancellationToken ct)
     {
@@ -144,20 +144,22 @@ public class TenantGuardStorage(BlobDocumentStorage inner, ICurrentUser user) : 
 **步驟 3：DI 只露出 Proxy**
 
 ```cs
-builder.Services.AddScoped<BlobDocumentStorage>();
-builder.Services.AddScoped<IDocumentStorage, TenantGuardStorage>();
+builder.Services.AddScoped<IDocumentStorage>(sp =>
+    new TenantGuardStorage(
+        new BlobDocumentStorage(sp.GetRequiredService<BlobContainerClient>()),
+        sp.GetRequiredService<ICurrentUser>()));
 ```
 
-注意 `TenantGuardStorage` 的建構子直接要求具體的 `BlobDocumentStorage`，而不是介面，這是故意的：Proxy 知道自己保護的是誰，而且業務程式碼注入 `IDocumentStorage` 時，只可能拿到有把關的版本
+注意 `BlobDocumentStorage` 沒有註冊進容器，這是故意的：如果單獨註冊它，任何類別都能直接注入具體類別，繞過租戶檢查，現在業務程式碼從容器只拿得到有把關的版本，而 `inner` 收的是介面，測試租戶隔離時換成假物件就好
 
 > 真實專案裡，路徑前綴的檢查還要處理 `../` 這類路徑穿越，最好由 Proxy 自己組出路徑，而不是檢查呼叫端傳進來的字串
 
 ## .NET 裡的 Proxy
 
-- **EF Core 延遲載入代理**：`UseLazyLoadingProxies()` 會在執行期替你的 Entity 產生子類別，存取導覽屬性時才去查資料庫，這是典型的虛擬代理，也是 N+1 查詢的常見來源，一律不開
-- **`Lazy<T>`**：最輕量的虛擬代理，第一次讀 `.Value` 才建立物件
-- **gRPC 與 WCF 的用戶端**：由 `.proto` 或服務合約產生的用戶端類別，呼叫方法就是送出網路請求，這是遠端代理
-- **`System.Reflection.DispatchProxy`**：在執行期替任何介面產生 Proxy，所有方法呼叫都會進到同一個 `Invoke`，適合做通用的攔截
+- **EF Core 延遲載入代理**：`UseLazyLoadingProxies()` 會在執行期替你的 Entity 產生子類別，存取導覽屬性時才去查資料庫，這是典型的虛擬代理，也是 N+1 查詢的常見來源，伺服器端專案建議不開，改用 `Include` 或投影明確載入
+- **`Lazy<T>`**：第一次讀 `.Value` 才建立物件，解決的問題和虛擬代理相同，但它沒有實作同一個介面，呼叫端看得到 `.Value`，不算嚴格的 Proxy
+- **gRPC 與 WCF 的客戶端**：由 `.proto` 或服務合約產生的客戶端類別，呼叫方法就是送出網路請求，這是遠端代理
+- **`System.Reflection.DispatchProxy`**：在執行期替任何介面產生 Proxy，所有方法呼叫都會進到同一個 `Invoke`，適合做通用的攔截，下面借計時示範用法，照意圖分類它其實是動態產生的 Decorator
 
 ```cs
 public class TimingProxy<T> : DispatchProxy where T : class
@@ -176,7 +178,7 @@ public class TimingProxy<T> : DispatchProxy where T : class
         var started = Stopwatch.GetTimestamp();
         try
         {
-            return method!.Invoke(_target, args);
+            return method!.Invoke(_target, BindingFlags.DoNotWrapExceptions, null, args, null);
         }
         finally
         {
@@ -185,6 +187,8 @@ public class TimingProxy<T> : DispatchProxy where T : class
     }
 }
 ```
+
+`DoNotWrapExceptions` 不能省，少了它，真實物件同步丟出的例外會被包成 `TargetInvocationException`，呼叫端原本的 `catch` 就接不到了
 
 這個版本對非同步方法只量到「建立 Task」的時間，要量完整的非同步執行時間，得再判斷回傳型別並等待 Task 完成，這也是動態代理比手寫 Proxy 難駕馭的地方
 

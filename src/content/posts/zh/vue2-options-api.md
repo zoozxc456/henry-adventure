@@ -11,7 +11,7 @@ seriesOrder: 2
 
 ## Options API 長什麼樣
 
-Vue 2 的組件是一個「選項物件」，不同種類的程式碼放進固定名稱的欄位：
+Vue 2 的元件是一個「選項物件」，不同種類的程式碼放進固定名稱的欄位：
 
 ```html
 <!DOCTYPE html>
@@ -59,7 +59,7 @@ Vue 2 的組件是一個「選項物件」，不同種類的程式碼放進固�
 
 各欄位的分工：
 
-- **`data`**：狀態，必須是回傳物件的函式，否則多個組件實例會共用同一份資料
+- **`data`**：狀態，必須是回傳物件的函式，否則多個元件實例會共用同一份資料
 - **`computed`**：有快取的衍生值，依賴沒變就不重算
 - **`watch`**：資料變動時執行副作用
 - **`methods`**：函式，內部用 `this` 存取其他欄位
@@ -67,11 +67,11 @@ Vue 2 的組件是一個「選項物件」，不同種類的程式碼放進固�
 
 Vue 3 把最後兩個改名為 `beforeUnmount` 與 `unmounted`，升級時最容易漏改
 
-這種寫法的痛點在第 3 篇會詳細展開：同一個功能的程式碼散落在 `data`、`computed`、`methods`、`watch` 四個地方，組件一大就難以閱讀
+這種寫法的痛點在第 3 篇會詳細展開：同一個功能的程式碼散落在 `data`、`computed`、`methods`、`watch` 四個地方，元件一大就難以閱讀
 
 ## 響應式為什麼抓不到新增的屬性
 
-Vue 2 的響應式建立在 `Object.defineProperty` 上，初始化組件時，Vue 會走訪 `data` 裡的每個屬性，把它轉成 getter 與 setter：
+Vue 2 的響應式建立在 `Object.defineProperty` 上，初始化元件時，Vue 會走訪 `data` 裡的每個屬性，把它轉成 getter 與 setter：
 
 1. **getter**：被讀取時，記下「誰在用這個值」
 2. **setter**：被寫入時，通知所有用到它的地方重新更新
@@ -114,7 +114,7 @@ Vue 3 改用 `Proxy`，攔截的是「對整個物件的操作」而不是個別
 
 ## Mixins 與 Vuex 的代價
 
-Options API 沒有函式式的組合手段，要重用邏輯只能靠 **Mixins**，把選項物件合併進組件：
+Options API 沒有函式式的組合手段，要重用邏輯最常見的做法是 **Mixins**，把選項物件合併進元件：
 
 ```js
 const loadingMixin = {
@@ -145,9 +145,9 @@ export default {
 
 Mixins 在規模變大後有三個結構性問題：
 
-- **來源不明**：組件裡用到的 `this.loading` 從哪來，必須一個個 mixin 去翻
+- **來源不明**：元件裡用到的 `this.loading` 從哪來，必須一個個 mixin 去翻
 - **命名衝突**：兩個 mixin 都有 `loading`，後者靜默覆蓋前者，沒有任何錯誤訊息
-- **隱性耦合**：mixin 偷偷依賴組件裡的某個欄位，改名就壞
+- **隱性耦合**：mixin 偷偷依賴元件裡的某個欄位，改名就壞
 
 Vue 3 的 Composable 用「函式回傳你要的東西」解決這三件事，這是系列後面會談的主題
 
@@ -157,14 +157,14 @@ Vue 3 的 Composable 用「函式回傳你要的東西」解決這三件事，�
 
 直接從 Vue 2 跳到 Vue 3 風險高，比較穩妥的是分階段：
 
-1. **升到 Vue 2.7**：它是 Vue 2 的最終版本，向後移植了 Composition API 與 `<script setup>`，可以先用新寫法寫新程式碼
+1. **升到 Vue 2.7**：它是 Vue 2 的最終版本，向後移植了 Composition API 與 `<script setup>`，可以先用新寫法寫新程式碼，但底層仍是 Vue 2 的 getter 與 setter，前面講的新增屬性、索引寫入抓不到的限制照樣存在
 2. **用遷移建置版（`@vue/compat`）**：它讓 Vue 3 以相容模式執行 Vue 2 的程式碼，並對每個過時用法在 console 發出警告，逐一修完再關掉相容模式
 3. **換掉周邊套件**：Vue Router 3 升 4、Vuex 換成 Pinia、UI 套件找支援 Vue 3 的版本，這一步往往比框架本身更花時間
 4. **把建構工具換成 Vite**：Vue CLI 已進入維護模式
 
 升級時必須處理的主要差異：
 
-- **`v-model`**：Vue 2 預設是 `value` 屬性加 `input` 事件，Vue 3 改成 `modelValue` 加 `update:modelValue`，`.sync` 修飾符也被 `v-model:title` 這種帶參數的寫法取代
+- **`v-model`**：元件上的 `v-model` 在 Vue 2 預設是 `value` 屬性加 `input` 事件，Vue 3 改成 `modelValue` 加 `update:modelValue`，`.sync` 修飾符也被 `v-model:title` 這種帶參數的寫法取代
 - **事件匯流排**：`$on`、`$off`、`$once` 被移除，用 `new Vue()` 當 event bus 的寫法要換成外部函式庫或 Pinia
 - **Filters**：整個移除，改用方法或 computed
 - **根節點**：Vue 3 的模板可以有多個根節點，反過來，依賴「單一根元素會自動繼承 class」的程式碼要檢查
@@ -173,7 +173,7 @@ Vue 3 的 Composable 用「函式回傳你要的東西」解決這三件事，�
 
 ## 接手舊專案的兩個建議
 
-- **新功能不要再用 Options API 寫**：就算專案還在 Vue 2.7，也用 Composition API 寫新組件，之後升級時這些組件幾乎不用動
+- **新功能不要再用 Options API 寫**：就算專案還在 Vue 2.7，也用 Composition API 寫新元件，之後升級時這些元件要改的地方最少
 - **先盤點再升級**：列出專案用到的所有周邊套件並確認 Vue 3 支援狀態，卡住的通常是某個沒人維護的 UI 套件，而不是 Vue 本身
 
 ## 自我檢查

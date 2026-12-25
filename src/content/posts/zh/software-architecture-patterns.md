@@ -5,14 +5,14 @@ pubDate: 2026-11-06
 tags: [architecture, solid, resilience, service-mesh]
 series: architect-handbook
 draft: true
-seriesOrder: 18
+seriesOrder: 15
 ---
 
 需求一直在變，而每次修改都牽一髮動全身：改了訂單折扣，發票壞了，換了金流商，要改十幾個檔案，這是 Henry 接手過最多 .NET 專案的共同症狀，這篇從小到大拆三個尺度的設計決策：類別層級的 SOLID 與設計模式、應用程式層級的 Clean 與 Hexagonal Architecture（DDD 另有專文，這裡只留摘要與連結）、系統層級的微服務、API Gateway、熔斷器與 Service Mesh，重點不是背定義，而是每個原則在解決什麼問題、要付出什麼代價、什麼時候不該用
 
 ## Why：SOLID，每一條都從 Code Smell 開始
 
-SOLID 不是為了物件導向的優雅，而是為了**控制變化的影響範圍**，每一條都對應一種你在 Code Review 會看到的味道（味道清單見 [用 5W1H 看 Code Smells](/posts/code-smells-5w1h/)）：
+SOLID 不是為了物件導向的優雅，而是為了**控制變化的影響範圍**，每一條都對應一種你在 Code Review 會看到的味道（味道清單見 Code Smells 系列的 [用 5W1H 來探索 Code Smells](/posts/code-smells-5w1h/)）：
 
 | 原則 | 一句話 | 違反時的典型味道 | 重構方向 |
 | --- | --- | --- | --- |
@@ -123,7 +123,7 @@ public sealed class PlaceOrderHandler(IOrderRepository orders, INotifier notifie
 
 ## Where：設計模式在架構中的位置
 
-模式本身的定義與 UML 見 [用 5W1H 看 Design Patterns](/posts/design-patterns-5w1h/)，這裡只回答一個問題：在分層架構裡，哪些模式會在哪裡出現
+模式本身的定義與 UML 見 Design Patterns 系列的 [用 5W1H 來探索 Design Patterns](/posts/design-patterns-5w1h/)，這裡只回答一個問題：在分層架構裡，哪些模式會在哪裡出現
 
 | 架構位置 | 常見模式 | 用途 | .NET 實務例子 |
 | --- | --- | --- | --- |
@@ -198,7 +198,7 @@ Ordering/
 
 ## What：DDD 摘要，戰略比戰術更值錢
 
-這個系列另有六篇 DDD 專文，這裡只留判斷用的骨架，細節請直接看原文：
+另有一個六篇的 DDD 系列，這裡只留判斷用的骨架，細節請直接看原文：
 
 - **戰略設計**：統一語言（Ubiquitous Language）、Bounded Context、Subdomain（Core、Supporting、Generic）、Context Map，同一個詞在銷售、倉儲、財務可以是三種東西，硬塞進一個 `Order` 類別就會長出幾十個欄位與無數 `if`，見 [DDD 戰略與戰術設計](/posts/ddd-strategic-tactical/) 與 [Bounded Context 與 Context Map](/posts/ddd-bounded-context/)
 - **戰術設計**：Entity 與 Value Object 見 [Entity 與 Value Object](/posts/ddd-entity-value-object/)，Aggregate 的四條守則（保護不變條件、盡量小、之間只用 ID 參照、一個交易只改一個 Aggregate）見 [Aggregate 設計](/posts/ddd-aggregate-design/)，Repository 與 EF Core 見 [Repository 與 EF Core](/posts/ddd-repository-ef-core/)，Domain Event 與 Outbox 見 [Domain Event 與 Outbox](/posts/ddd-domain-event-outbox/)
@@ -231,8 +231,8 @@ Ordering/
 
 | 職責 | 說明 |
 | --- | --- |
-| 路由與版本管理 | `/api/v1/orders` 導向 Order Service，支援灰度與 Header 路由 |
-| 認證與授權 | 驗證 JWT 或 OAuth2 Token，後端服務只信任 Gateway 轉進來的身分（見 [系統與網路安全](/posts/security-oauth-vault/)） |
+| 路由與版本管理 | `/api/v1/orders` 導向 Order Service，支援金絲雀發布與 Header 路由 |
+| 認證與授權 | 在入口驗證 JWT 或 OAuth2 Token 並做粗粒度檢查，擋掉無效請求，後端服務仍要自行驗證 Token 並做資源層級的授權，不能只信任 Gateway 轉進來的標頭（見 [系統與網路安全](/posts/security-oauth-vault/)） |
 | 限流與配額 | 依 API Key、使用者或 IP 限制請求速率 |
 | TLS 終結與協定轉換 | 對外 HTTPS 與 HTTP/2，對內可轉 gRPC |
 | 可觀測性 | 統一的存取日誌、指標與 Trace 起點 |
@@ -247,26 +247,27 @@ Ordering/
 | --- | --- | --- | --- |
 | Timeout | 無止盡的等待耗盡資源 | 每次嘗試的逾時加整體逾時 | 預設逾時通常太長，必須明確設定 |
 | Retry | 短暫性錯誤 | 次數、指數退避、Jitter | 只重試冪等操作，重試會放大下游負載 |
-| Circuit Breaker | 下游已經掛了還一直打，加速它的死亡 | 失敗比例、取樣時間、最小流量、斷路時間 | 斷路時要有降級策略（快取、預設值、友善錯誤） |
-| Bulkhead | 單一下游拖垮整個服務的資源 | 每個下游獨立的並發上限與佇列 | 對應 Polly 的 Rate Limiter 與 Concurrency Limiter |
+| Circuit Breaker | 下游已經掛了還一直打，加速它的死亡 | 失敗比例、取樣時間、最小流量、熔斷時間 | 熔斷時要有降級策略（快取、預設值、友善錯誤） |
+| Bulkhead | 單一下游拖垮整個服務的資源 | 每個下游獨立的併發上限與佇列 | 對應 Polly 的 Rate Limiter 與 Concurrency Limiter |
 
 Retry 一定要加 Jitter：如果一千個客戶端同時失敗、又都在「1 秒、2 秒、4 秒」後重試，它們會在同一瞬間再次打爆下游（Thundering Herd），加入隨機抖動可以把重試分散開來
 
 Circuit Breaker 是一個三態的狀態機：
 
-<figure class="diagram" tabindex="0"><img src="/diagrams/software-architecture-patterns/circuit-breaker.svg" alt="熔斷器狀態機：Closed 在失敗比例超過門檻時進入 Open，Open 在斷路時間到期後進入 Half-Open，Half-Open 試探成功回到 Closed、失敗則回到 Open" width="600" height="292" loading="lazy" decoding="async"><figcaption>Closed 放行並統計失敗比例，Open 直接拒絕，Half-Open 放少量請求試探</figcaption></figure>
+<figure class="diagram" tabindex="0"><img src="/diagrams/software-architecture-patterns/circuit-breaker.svg" alt="熔斷器狀態機：Closed 在失敗比例超過門檻時進入 Open，Open 在熔斷時間到期後進入 Half-Open，Half-Open 試探成功回到 Closed、失敗則回到 Open" width="600" height="292" loading="lazy" decoding="async"><figcaption>Closed 放行並統計失敗比例，Open 直接拒絕，Half-Open 放少量請求試探</figcaption></figure>
 
 - **Closed**：請求正常通過，同時統計失敗比例
 - **Open**：直接拒絕請求（Polly 會丟出 `BrokenCircuitException`），不打下游，讓它有喘息時間
-- **Half-Open**：放少量請求試探，成功就恢復，失敗就再次斷路
+- **Half-Open**：放少量請求試探，成功就恢復，失敗就再次熔斷
 
-Polly v8 以 Resilience Pipeline 為核心，微軟在其上提供 `Microsoft.Extensions.Http.Resilience`，可直接掛在 `IHttpClientFactory` 上，大部分情況一行就夠：
+Polly v8 以 Resilience Pipeline 為核心，微軟在其上提供 `Microsoft.Extensions.Http.Resilience`，可直接掛在 `IHttpClientFactory` 上，大部分情況一行就夠，但它預設連 POST 都會重試，建立訂單、扣款這類請求可能被執行兩次，要記得關掉：
 
 ```cs
 // dotnet add package Microsoft.Extensions.Http.Resilience
 builder.Services
     .AddHttpClient<InventoryClient>(c => c.BaseAddress = new Uri("http://inventory"))
-    .AddStandardResilienceHandler();   // 內建：限流、整體逾時、重試、熔斷、單次逾時
+    // 內建：限流、整體逾時、重試、熔斷、單次逾時
+    .AddStandardResilienceHandler(o => o.Retry.DisableForUnsafeHttpMethods());
 ```
 
 需要客製化時，自行組裝 Pipeline：
@@ -278,29 +279,31 @@ builder.Services
     {
         pipeline.AddTimeout(TimeSpan.FromSeconds(10));              // 整體逾時（含所有重試）
 
-        pipeline.AddRetry(new HttpRetryStrategyOptions
+        var retry = new HttpRetryStrategyOptions
         {
             MaxRetryAttempts = 3,
             Delay = TimeSpan.FromMilliseconds(200),
             BackoffType = DelayBackoffType.Exponential,
             UseJitter = true
-        });
+        };
+        retry.DisableForUnsafeHttpMethods();                        // POST、PUT、PATCH、DELETE 不重試，避免重複扣款
+        pipeline.AddRetry(retry);
 
         pipeline.AddCircuitBreaker(new HttpCircuitBreakerStrategyOptions
         {
             FailureRatio = 0.5,                                      // 失敗比例 ≥ 50%
             SamplingDuration = TimeSpan.FromSeconds(30),             // 在 30 秒內統計
             MinimumThroughput = 20,                                  // 至少 20 個請求才判斷
-            BreakDuration = TimeSpan.FromSeconds(15)                 // 斷路 15 秒
+            BreakDuration = TimeSpan.FromSeconds(15)                 // 熔斷 15 秒
         });
 
         pipeline.AddTimeout(TimeSpan.FromSeconds(2));               // 每次嘗試的逾時
     });
 ```
 
-> 策略順序有意義：Pipeline 由外往內執行，最外層的 Timeout 限制「整件事」的總時間，最內層的 Timeout 限制「每一次嘗試」，Retry 包在 Circuit Breaker 外面，斷路時重試會立刻收到 `BrokenCircuitException`，而不會真的打到下游
+> 策略順序有意義：Pipeline 由外往內執行，最外層的 Timeout 限制「整件事」的總時間，最內層的 Timeout 限制「每一次嘗試」，Retry 包在 Circuit Breaker 外面，熔斷時重試會立刻收到 `BrokenCircuitException`，而不會真的打到下游
 
-> 不要層層重試：如果 Gateway、Service Mesh、應用程式各自重試 3 次，一個失敗的請求最多會在下游被放大成 3 × 3 × 3 = 27 次，整條呼叫鏈只選一層負責重試（通常是最靠近呼叫端的應用層，或 Mesh 其中之一），其餘層只做 Timeout
+> 不要層層重試：如果 Gateway、Service Mesh、應用程式各自重試 3 次，每層最多打 4 次（1 次原始加 3 次重試），一個失敗的請求最多會在下游被放大成 4 × 4 × 4 = 64 次，整條呼叫鏈只選一層負責重試（通常是最靠近呼叫端的應用層，或 Mesh 其中之一），其餘層只做 Timeout
 
 ## How：Service Mesh，Istio 與 Linkerd
 
@@ -324,7 +327,7 @@ builder.Services
 | 重試與逾時 | 在代理層統一設定 | `VirtualService` 的 `retries`、`timeout` |
 | 熔斷與異常剔除 | 限制連線池大小，把連續回傳 5xx 的實例暫時移出負載平衡 | `DestinationRule` 的 `connectionPool`、`outlierDetection` |
 | 授權策略 | 「只有 Order Service 能呼叫 Payment Service」 | `AuthorizationPolicy` |
-| 可觀測性 | 自動產生請求指標、存取日誌與 Trace Span | 搭配 Prometheus、Grafana、Jaeger（見 [可觀測性三要素](/posts/observability-otel/)） |
+| 可觀測性 | 自動產生請求指標、存取日誌與 Trace Span，但應用程式要自己把收到的 `traceparent` 標頭轉傳給下游，Span 才串得成同一條 Trace | 搭配 Prometheus、Grafana、Jaeger（見 [可觀測性三要素](/posts/observability-otel/)） |
 
 > Mesh 的 Outlier Detection 以「單一實例」為單位，把壞掉的 Pod 剔除，流量轉給健康的實例，應用層熔斷則以「整個下游服務」為單位，所有實例都壞時快速失敗並降級，兩者互補，不是二選一
 
@@ -425,6 +428,8 @@ public sealed class Order : AggregateRoot
 
     public void Place()
     {
+        if (Status != OrderStatus.Draft)
+            throw new InvalidOperationException("Order has already been placed.");
         if (_lines.Count == 0)
             throw new InvalidOperationException("Cannot place an empty order.");
 
@@ -643,7 +648,7 @@ dotnet run
 
 `rejected immediately` 的那幾次完全沒有執行到下游程式碼，這就是熔斷器保護下游、也保護呼叫端執行緒的方式
 
-**Lab 3：kind 加 Istio，金絲雀流量切分與異常剔除**
+**Lab 3：kind 加 Istio，金絲雀流量切分**
 
 ```bash
 kind create cluster --name mesh-lab
@@ -790,7 +795,7 @@ kubectl -n shop exec deploy/client -c client -- \
       9 v2
 ```
 
-把 `weight` 改成 50 與 50 或 0 與 100 後重新 apply，即可模擬金絲雀發布的逐步放量與一鍵回滾，`networking.istio.io/v1` 自 Istio 1.22 起提供，叢集安裝的版本更舊時請改用 `v1beta1`，Istio 也支援以 Gateway API 的 `HTTPRoute`（`backendRefs` 加 `weight`）達成相同的流量切分
+把 `weight` 改成 50 與 50 或 0 與 100 後重新 apply，即可模擬金絲雀發布的逐步放量與一鍵回滾，`outlierDetection` 在這裡只示範寫法，`http-echo` 不會回 5xx，所以看不到剔除，`networking.istio.io/v1` 自 Istio 1.22 起提供，叢集安裝的版本更舊時請改用 `v1beta1`，Istio 也支援以 Gateway API 的 `HTTPRoute`（`backendRefs` 加 `weight`）達成相同的流量切分
 
 ```bash
 kind delete cluster --name mesh-lab
@@ -806,7 +811,7 @@ kind delete cluster --name mesh-lab
 
 **技能**
 
-- 在 Lab 1 的方案中加入 `Ordering.ArchitectureTests` 專案，寫一條架構測試：「Ordering.Domain 不得引用任何以 Microsoft. 開頭的組件」，並讓它在 CI 中執行
+- 在 Lab 1 的方案中加入 `Ordering.ArchitectureTests` 專案，寫一條架構測試：「Ordering.Domain 不得引用任何以 Microsoft. 開頭的 Assembly」，並讓它在 CI 中執行
 - 把 `InMemoryOrderRepository` 換成 EF Core 加 PostgreSQL 實作，並以 Transactional Outbox 確保 `OrderPlaced` 事件不會遺失，證明 Domain 與 Application 專案沒有任何修改
 
 **情境**
@@ -816,7 +821,7 @@ kind delete cluster --name mesh-lab
 ## 重點整理
 
 - **設計原則**：用 SOLID 控制變化的影響範圍，依賴反轉最重要，而且介面要由核心擁有，設計模式從 Code Smell 出發重構，而不是先選模式再找地方套
-- **架構風格**：Clean 與 Hexagonal 的紀律只有兩條：依賴指向核心、基礎設施只在組裝根組裝，用架構測試守住它，全系統做戰略設計、只在核心子領域投入完整的 DDD 戰術模式，CRUD 系統不要硬套 DDD
+- **架構風格**：Clean 與 Hexagonal 的紀律只有兩條：介面由核心定義、基礎設施只在組裝根組裝，用架構測試守住它，全系統做戰略設計、只在核心子領域投入完整的 DDD 戰術模式，CRUD 系統不要硬套 DDD
 - **分散式系統**：先 Modular Monolith、後微服務，拆分依據是 Bounded Context 與團隊邊界，每個跨網路呼叫都要有 Timeout、帶 Jitter 的 Retry、Circuit Breaker，整條呼叫鏈只讓一層負責重試，API Gateway 管南北向、Service Mesh 管東西向，導入 Mesh 前先確認服務規模與維運能力撐得起
 
 參考：[The Clean Architecture](https://blog.cleancoder.com/uncle-bob/2012/08/13/the-clean-architecture.html)、[Hexagonal Architecture](https://alistair.cockburn.us/hexagonal-architecture/)、[Circuit Breaker Pattern](https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker)、[Polly](https://www.pollydocs.org/)、[.NET Resilience](https://learn.microsoft.com/en-us/dotnet/core/resilience/)、[API Gateway Pattern](https://microservices.io/patterns/apigateway.html)、[Istio](https://istio.io/latest/docs/)、[Linkerd](https://linkerd.io/)、[Kubernetes Gateway API](https://gateway-api.sigs.k8s.io/)

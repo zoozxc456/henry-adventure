@@ -5,7 +5,7 @@ pubDate: 2026-11-06
 tags: [network, http, tls, nginx]
 series: architect-handbook
 draft: true
-seriesOrder: 6
+seriesOrder: 3
 ---
 
 Henry 早年寫 .NET 時，每個請求都 `new HttpClient()`，壓測一開就噴 `SocketException`，那時才知道 TIME_WAIT 是什麼，網路協定看起來離應用程式很遠，但連線怎麼建、怎麼關、怎麼加密，每一層都會回頭影響你的服務
@@ -43,7 +43,7 @@ TLS 屬於哪一層一直有爭議，常被放在 L5 到 L6 之間，在 TCP/IP 
 | 判斷依據 | IP + Port | Host、Path、Header、Cookie |
 | TLS | 通常直接轉送（Passthrough） | 可以終結 TLS 再轉給後端 |
 | 效能 | 極高，幾乎不解析內容 | 要解析 HTTP，成本較高 |
-| 能力 | 單純分流 | 路徑路由、灰度發布、改寫標頭、WAF |
+| 能力 | 單純分流 | 路徑路由、金絲雀發布、改寫標頭、WAF |
 | 代表 | LVS、AWS NLB、HAProxy TCP mode | Nginx、Envoy、Traefik、AWS ALB |
 
 ## What：TCP 連線的一生
@@ -84,7 +84,7 @@ ss -s                              # 各狀態總覽
 
 **Port 與五元組**
 
-- **範圍**：0–65535，0–1023 是 Well-known Port，綁定要 root，例如 22 SSH、53 DNS、80 HTTP、443 HTTPS
+- **範圍**：0–65535，0–1023 是 Well-known Port，綁定要 root 或 `CAP_NET_BIND_SERVICE`（systemd 用 `AmbientCapabilities=` 給，不必為了 Port 用 root 跑服務），例如 22 SSH、53 DNS、80 HTTP、443 HTTPS
 - **常見服務**：3306 MySQL、5432 PostgreSQL、6379 Redis、9092 Kafka
 - **Ephemeral Port**：客戶端發起連線用的隨機 Port，`cat /proc/sys/net/ipv4/ip_local_port_range` 查，Linux 預設 32768–60999
 - **五元組**：協定、來源 IP、來源 Port、目的 IP、目的 Port，唯一識別一條 TCP 連線
@@ -104,7 +104,7 @@ sudo sysctl -w net.ipv4.ip_forward=1
 sudo iptables -t nat -A PREROUTING -i eth0 -p tcp --dport 8080 \
   -j DNAT --to-destination 10.0.0.20:80
 
-# 3. 允許轉發，並讓回程經過本機
+# 3. 允許轉發，MASQUERADE 讓回程經過本機
 sudo iptables -A FORWARD -p tcp -d 10.0.0.20 --dport 80 -j ACCEPT
 sudo iptables -A FORWARD -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 sudo iptables -t nat -A POSTROUTING -p tcp -d 10.0.0.20 --dport 80 -j MASQUERADE
@@ -113,6 +113,8 @@ sudo iptables -t nat -A POSTROUTING -p tcp -d 10.0.0.20 --dport 80 -j MASQUERADE
 sudo iptables -t nat -L -n -v
 sudo conntrack -L | head        # 要裝 conntrack 套件
 ```
+
+> `MASQUERADE` 會把來源 IP 換成閘道的 IP，後端的日誌、限流和 IP 白名單看到的全是同一個位址，後端的預設閘道如果本來就是這台，回程自然會經過，最後那條就不要加，才留得住真實來源 IP
 
 Ubuntu 24.04 的 `iptables` 底層其實是 nftables（iptables-nft），上面的語法照樣能用，新專案也可以直接學 `nft`
 
@@ -170,7 +172,7 @@ Content-Length: 512
 | 400 | Bad Request | 參數格式錯、Header 或 Cookie 過大 |
 | 401 / 403 | 未驗證 / 無權限 | Token 過期，檔案權限錯或被 WAF 擋 |
 | 404 | Not Found | 路由錯、反向代理路徑改寫錯 |
-| 413 | Payload Too Large | Nginx `client_max_body_size` 太小 |
+| 413 | Content Too Large（舊稱 Payload Too Large） | Nginx `client_max_body_size` 太小 |
 | 429 | Too Many Requests | 觸發限流 |
 | 499 | Client Closed Request（Nginx 自訂） | 客戶端等不及先斷線，通常代表後端太慢 |
 | 502 | Bad Gateway | 後端沒啟動、Port 錯、回應格式錯 |
@@ -203,12 +205,12 @@ HTTP 是無狀態的，每個請求彼此獨立，狀態靠 Cookie、Session 或
 | --- | --- | --- |
 | 完整握手 | 2-RTT | 1-RTT |
 | 連線恢復 | Session ID / Ticket（1-RTT） | PSK 1-RTT，可選 0-RTT |
-| 金鑰交換 | RSA 或 (EC)DHE | 只允許 (EC)DHE，強制前向保密 |
+| 金鑰交換 | RSA 或 (EC)DHE | 完整握手只允許 (EC)DHE，具前向保密 |
 | Cipher Suites | 數十種，含 CBC、RC4 等弱演算法 | 只有 5 種，全是 AEAD |
 | 憑證傳輸 | 明文 | 加密 |
 | 移除的功能 | — | RSA 金鑰交換、壓縮、重新協商、SHA-1 簽章、靜態 DH |
 
-**前向保密**：每條連線用臨時產生的 ECDHE 金鑰，就算伺服器私鑰日後外洩，攻擊者也解不開過去錄下的流量
+**前向保密**：每條連線用臨時產生的 ECDHE 金鑰，就算伺服器私鑰日後外洩，攻擊者也解不開過去錄下的流量，例外是只靠 PSK 恢復的連線和 0-RTT 資料，沒有前向保密
 
 > 0-RTT（Early Data）的代價：恢復連線時第一個封包就能帶 HTTP 請求，但這份資料可能被錄下來重放，只適合冪等的 GET，Nginx 的 `ssl_early_data` 預設關閉，真要開就加 `proxy_set_header Early-Data $ssl_early_data;`，讓後端辨識並以 `425 Too Early` 拒絕非冪等請求
 
@@ -221,11 +223,11 @@ HTTP 是無狀態的，每個請求彼此獨立，狀態靠 Cookie、Session 或
 | `unable to get local issuer certificate` | 只送了 Leaf，少了中繼憑證 | `ssl_certificate` 指向 `fullchain.pem` 而不是 `cert.pem` |
 | `certificate has expired` | 過期 | 自動續期（certbot timer、cert-manager）+ 到期告警 |
 | `no alternative certificate subject name matches` | SAN 沒包含使用者連的網域 | 重簽正確 SAN 的憑證或萬用字元憑證 |
-| `self-signed certificate` | 自簽憑證不在信任庫 | 內部服務改用內部 CA，把 CA 憑證加進用戶端信任庫 |
+| `self-signed certificate` | 自簽憑證不在信任庫 | 內部服務改用內部 CA，把 CA 憑證加進客戶端信任庫 |
 
 > 公開 TLS 憑證的效期正在縮短，CA/Browser Forum 在 2025 年通過決議：2026 年 3 月起最長 200 天、2027 年 3 月起 100 天、2029 年 3 月起只剩 47 天，手動換憑證的時代結束了，自動續期是必選項
 
-- **SNI**：在 ClientHello 帶上網域，讓同一個 IP 服務多個 HTTPS 網站並回對的憑證，SNI 目前還是明文，ECH（Encrypted Client Hello）正在推動加密它
+- **SNI**：在 ClientHello 帶上網域，讓同一個 IP 服務多個 HTTPS 網站並回對的憑證，SNI 預設還是明文，要加密得靠 ECH（Encrypted Client Hello，2026 年 3 月標準化為 RFC 9849），客戶端和伺服器都支援才有效
 - **ALPN**：握手時就協商好要用 `h2` 還是 `http/1.1`，不用額外往返，瀏覽器只支援跑在 TLS 上的 HTTP/2，所以 ALPN 是啟用 HTTP/2 的前提
 
 ## Why：HTTP/1.1、HTTP/2、HTTP/3 在解決什麼
@@ -256,7 +258,7 @@ HTTP 是無狀態的，每個請求彼此獨立，狀態靠 Cookie、Session 或
 **HTTP/3：QUIC 重新發明傳輸層**
 
 - **建在 UDP 上**：在使用者空間實作可靠傳輸和壅塞控制，不受核心和中間設備的僵化限制
-- **Stream 彼此獨立**：每個 Stream 自己處理重傳，A 掉包不影響 B，徹底解決隊頭阻塞
+- **Stream 彼此獨立**：每個 Stream 自己處理重傳，A 掉包時 TCP 那種全部 Stream 一起等的情況不再發生，只剩單一 Stream 內要等重傳
 - **握手合併**：QUIC 內建 TLS 1.3，傳輸與加密握手合併成 1-RTT，恢復連線可到 0-RTT
 - **連線遷移**：用 Connection ID 而不是五元組識別連線，手機從 Wi-Fi 切到行動網路不用重連
 - **QPACK**：為「封包可能亂序到達」重新設計的標頭壓縮
@@ -280,7 +282,7 @@ HTTP 是無狀態的，每個請求彼此獨立，狀態靠 Cookie、Session 或
 | 加密 | 選用 | 實務上必須 | 強制（內建 TLS 1.3） |
 | 格式 | 文字 | 二進位 Frame | 二進位 Frame |
 | 多工 | ❌ 要開多條連線 | ✅ | ✅ 且 Stream 互不阻塞 |
-| 隊頭阻塞 | 應用層 + 傳輸層 | 傳輸層 | 無 |
+| 隊頭阻塞 | 應用層 + 傳輸層 | 傳輸層 | 僅限單一 Stream 內 |
 | 標頭壓縮 | 無 | HPACK | QPACK |
 | 連線遷移 | ❌ | ❌ | ✅ |
 | 適用情境 | 內部服務、相容性底線 | 目前的主流基準 | 行動網路、高延遲或高掉包 |
@@ -288,7 +290,7 @@ HTTP 是無狀態的，每個請求彼此獨立，狀態靠 Cookie、Session 或
 ## Where：架構師怎麼選
 
 - **對外入口（Nginx、CDN、LB）**：同時開 HTTP/2 和 HTTP/3，讓客戶端自己協商
-- **反向代理到後端**：Nginx `proxy_pass` 預設用 HTTP/1.0 且不重用連線，一定要設 `proxy_http_version 1.1` 加 `upstream keepalive`，不然高流量下 TIME_WAIT 會堆滿
+- **反向代理到後端**：Nginx 1.29.7 以前的 `proxy_pass` 預設用 HTTP/1.0 且不重用連線（Ubuntu 24.04 內建的 1.24 就是），一定要設 `proxy_http_version 1.1`、清空 `Connection` 標頭，再加 `upstream keepalive`，不然高流量下 TIME_WAIT 會堆滿，1.29.7 起這些已經是預設
 - **微服務之間（gRPC）**：用 HTTP/2，Nginx 改用 `grpc_pass`
 - **淘汰舊優化**：Domain Sharding、大量合併檔案在 HTTP/2 下反而降低快取效率和多工效益
 
@@ -336,11 +338,11 @@ curl -sS -o /dev/null https://example.com -w '
 **Lab 2：用 tcpdump 看三次交握**
 
 ```bash
-# 終端機 A：只抓 SYN / FIN / RST
+# 終端機 A：只抓 SYN / FIN / RST（tcp[...] 這種寫法只比對 IPv4）
 sudo tcpdump -i any -nn 'tcp port 443 and (tcp[tcpflags] & (tcp-syn|tcp-fin|tcp-rst) != 0)'
 
-# 終端機 B
-curl -sS -o /dev/null https://example.com
+# 終端機 B：-4 強制走 IPv4，不然走 IPv6 時 A 什麼都抓不到
+curl -4 -sS -o /dev/null https://example.com
 ```
 
 `[S]` 是 SYN、`[S.]` 是 SYN-ACK、`[F.]` 是 FIN + ACK、`[R]` 是 RST，**看到 `[R]` 通常代表對方 Port 沒在聽，或被防火牆以 Reject 拒絕**，只看到 `[S]` 一直重送沒有回應，多半是被防火牆 Drop
@@ -440,7 +442,7 @@ sudo ss -tulpn | grep ':443'               # tcp 和 udp 的 443 都要看到
 curl -sI https://app.example.com | grep -i -E '^HTTP|alt-svc'
 ```
 
-> 版本注意：Ubuntu 24.04 官方套件庫的 Nginx 是 1.24，不支援 `http2 on;`（要寫成 `listen 443 ssl http2;`），也沒有 HTTP/3 模組，要 HTTP/3 請改用 nginx.org 官方套件庫的 stable 版，另外 HSTS 一送出，瀏覽器在 `max-age` 期間會強制走 HTTPS，確認全站（含子網域）都支援 HTTPS 再開
+> 版本注意：Ubuntu 24.04 官方套件庫的 Nginx 是 1.24，不支援 `http2 on;`（要寫成 `listen 443 ssl http2;`），也沒有 HTTP/3 模組，要 HTTP/3 請改用 nginx.org 官方套件庫的 stable 版，另外 HSTS 一送出，瀏覽器在 `max-age` 期間會對這個網域強制走 HTTPS，確認全站都支援再開，這份設定沒加 `includeSubDomains`，不影響子網域，要加之前先確認所有子網域也都支援
 
 後端如果是 ASP.NET Core，記得在 `Program.cs` 加 `app.UseForwardedHeaders()` 並設定信任的 Proxy，`X-Forwarded-Proto` 才會被採用，不然產生的重導網址會是 `http://`
 
@@ -469,4 +471,4 @@ curl -sI https://app.example.com | grep -i -E '^HTTP|alt-svc'
 
 參考：[RFC 9110](https://www.rfc-editor.org/rfc/rfc9110)、[RFC 9113](https://www.rfc-editor.org/rfc/rfc9113)、[RFC 9114](https://www.rfc-editor.org/rfc/rfc9114)、[RFC 9000 QUIC](https://www.rfc-editor.org/rfc/rfc9000)、[RFC 8446 TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446)、[Mozilla SSL Configuration Generator](https://ssl-config.mozilla.org/)
 
-系統底座這一關到這裡結束，[下一關](/posts/docker-containerization/)進入容器化，從 Docker 的 Namespace 與 Cgroups 開始
+網路的部分到這裡結束，[下一篇](/posts/docker-containerization/)進入容器化，從 Docker 的 Namespace 與 Cgroups 開始

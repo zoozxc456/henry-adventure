@@ -7,7 +7,7 @@ series: frontend-quality
 seriesOrder: 1
 ---
 
-後端的 NuGet、Maven 有明確的版本鎖定與還原流程，前端的套件管理器看起來只是 `npm install` 一行指令，但一個中型前端專案的 `node_modules` 動輒上千個套件，裡面任何一個出問題，都可能變成「我這邊可以跑、CI 壞掉」或「昨天還正常、今天建置失敗」，這篇把套件管理器該搞懂的事情一次整理清楚
+後端的 NuGet、Maven 通常在專案檔寫單一版本號，前端則習慣寫版本範圍，再靠 lockfile 固定，安裝時看起來只是 `npm install` 一行指令，但一個中型前端專案的 `node_modules` 動輒上千個套件，裡面任何一個出問題，都可能變成「我這邊可以跑、CI 壞掉」或「昨天還正常、今天建置失敗」，這篇把套件管理器該搞懂的事情一次整理清楚
 
 ## 套件管理器實際做了什麼
 
@@ -17,7 +17,7 @@ seriesOrder: 1
 2. **鎖定**：把解析出的確切版本寫進 lockfile
 3. **下載**：從 registry（預設是 npmjs.org）取得套件壓縮檔
 4. **佈局**：決定檔案放在磁碟的哪裡，也就是 `node_modules` 的結構
-5. **執行腳本**：執行套件宣告的 `postinstall` 等生命週期腳本
+5. **執行腳本**：套件宣告的 `postinstall` 等生命週期腳本，會不會執行要看工具與版本
 
 三大工具的差異，幾乎都出在第 4 步與第 5 步
 
@@ -71,7 +71,7 @@ node -e "console.log(typeof require('is-number'))"
 這次會拋出 `Cannot find module 'is-number'`，因為 pnpm 的結構是這樣：
 
 <figure class="diagram" tabindex="0">
-  <img src="/diagrams/package-manager/pnpm-layout.svg" alt="pnpm 的結構：全域 store 以硬連結放進專案的 .pnpm 目錄，再用符號連結在 node_modules 只暴露直接依賴" width="640" height="150" loading="lazy" decoding="async">
+  <img src="/diagrams/package-manager/pnpm-layout.svg" alt="pnpm 的結構：全域 store 以硬連結或寫入時複製放進專案的 .pnpm 目錄，再用符號連結在 node_modules 只暴露直接依賴" width="640" height="150" loading="lazy" decoding="async">
   <figcaption>實際檔案只在全域 store 存一份，專案的 node_modules 只看得到自己宣告的依賴</figcaption>
 </figure>
 
@@ -86,7 +86,7 @@ node_modules/
 ```
 
 - **嚴格**：沒宣告的依賴看不到，幽靈依賴在開發階段就會暴露
-- **省空間與時間**：同一個版本的套件在整台機器只存一份，各專案以硬連結共用，第二次安裝幾乎只是建立連結
+- **省空間與時間**：同一個版本的套件在整台機器只存一份，各專案以硬連結共用（macOS 預設改用檔案系統的寫入時複製），第二次安裝幾乎只是建立連結
 - **對 monorepo 友善**：workspace 之間共用依賴，不會各自重複安裝
 
 ### Yarn：兩個世代
@@ -96,7 +96,7 @@ node_modules/
 
 ## 指令對照
 
-| 需求 | npm | pnpm | Yarn |
+| 需求 | npm | pnpm | Yarn Berry |
 | --- | --- | --- | --- |
 | 安裝全部依賴 | `npm install` | `pnpm install` | `yarn install` |
 | 新增依賴 | `npm install vue` | `pnpm add vue` | `yarn add vue` |
@@ -105,6 +105,8 @@ node_modules/
 | 執行 script | `npm run build` | `pnpm build` | `yarn build` |
 | 一次性執行套件 | `npx create-vue` | `pnpm dlx create-vue` | `yarn dlx create-vue` |
 | CI 的可重現安裝 | `npm ci` | `pnpm install --frozen-lockfile` | `yarn install --immutable` |
+
+Yarn Classic（1.x）沒有 `dlx`，CI 的可重現安裝也要換成 `yarn install --frozen-lockfile`
 
 ## 依賴類型：放錯位置會出事
 
@@ -123,7 +125,7 @@ node_modules/
 
 - **`npm ci`**：嚴格依照 lockfile 安裝，若 `package.json` 與 lockfile 不一致就直接失敗，且會先刪掉既有的 `node_modules`
 - **`pnpm install --frozen-lockfile`**：lockfile 需要更新時直接失敗，在 CI 環境中 pnpm 預設就是這個行為
-- **`yarn install --immutable`**：Yarn Berry 的對應寫法
+- **`yarn install --immutable`**：Yarn Berry 的對應寫法，Yarn Classic 要用 `--frozen-lockfile`，誤用 `--immutable` 不會報錯，它會忽略這個參數、照樣更新 lockfile
 
 一般的 `install` 在 lockfile 過時時會悄悄更新它，CI 因此可能裝到和開發者機器不同的版本，這正是「我這邊可以跑」的來源之一
 
@@ -131,24 +133,25 @@ node_modules/
 
 ```json
 {
-  "packageManager": "pnpm@10.13.1"
+  "packageManager": "pnpm@12.30.1"
 }
 ```
 
-搭配 Node.js 附帶的 Corepack 啟用後，執行 `pnpm` 時會自動使用宣告的版本：
+用 Corepack 啟用後，執行 `pnpm` 時會自動使用宣告的版本：
 
 ```bash
+npm install -g corepack   # Node.js 25 起不再內附，24 以前可以略過
 corepack enable
 ```
 
-Corepack 是否隨 Node.js 內建，要以所用 Node.js 版本的官方說明為準，新版本若沒有內建，需要另外安裝
+已經裝了 pnpm 10 以上的話，它本身也會讀 `packageManager` 並切換到宣告的版本，不一定需要 Corepack
 
 ## 供應鏈安全
 
 依賴樹裡有上千個你沒讀過的套件，這就是供應鏈攻擊的入口，實務上有四個防線：
 
 - **審視 lockfile 的變更**：Pull Request 裡 lockfile 出現不認識的新套件或來源網址改變，要當成需要審查的程式碼
-- **控制生命週期腳本**：套件可以宣告 `postinstall` 在安裝時執行任意指令，npm 預設會執行，可以用 `npm install --ignore-scripts` 關閉，pnpm 10 起預設不會執行依賴套件的腳本，需要的套件要明確列在設定的 `onlyBuiltDependencies`
+- **控制生命週期腳本**：套件可以宣告 `postinstall` 在安裝時執行任意指令，npm 11 以前預設會執行，可以用 `npm install --ignore-scripts` 關閉，npm 12 起預設封鎖依賴套件的腳本，用 `npm approve-scripts` 放行需要的套件，pnpm 10 起預設也不執行，pnpm 11 起在 `pnpm-workspace.yaml` 的 `allowBuilds` 逐一標明允許或拒絕（pnpm 10 的設定是 `onlyBuiltDependencies`），有腳本還沒審核時安裝會直接失敗
 - **定期檢查已知漏洞**：`npm audit` 或 `pnpm audit`，並把它納入 CI，但要有人看結果，否則只是噪音
 - **鎖定並審慎升級**：用 lockfile 加上有節奏的升級流程，不要讓依賴在沒人注意時漂移
 

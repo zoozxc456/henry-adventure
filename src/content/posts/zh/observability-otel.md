@@ -5,7 +5,7 @@ pubDate: 2026-11-06
 tags: [observability, opentelemetry, prometheus, devops]
 series: architect-handbook
 draft: true
-seriesOrder: 15
+seriesOrder: 12
 ---
 
 使用者說「結帳要 3 秒」，請求穿過 Gateway、訂單、庫存、付款、PostgreSQL、Kafka，每個服務的平均延遲看起來都正常，Henry 第一次遇到這種案子時只有一堆各自為政的 log，查了一下午才發現是付款服務偶爾卡 2.6 秒，那之後才認真把可觀測性當成架構的一部分，不是上線後才補的東西
@@ -39,7 +39,7 @@ seriesOrder: 15
 
 **SLI、SLO 與錯誤預算**
 
-- **SLI**：可量測的服務品質指標，例如「成功請求數除以總請求數」、「P99 延遲小於 300ms 的請求比例」
+- **SLI**：可量測的服務品質指標，例如「成功請求數除以總請求數」、「延遲小於 300ms 的請求比例」
 - **SLO**：對 SLI 設定的目標，例如「30 天內可用性大於等於 99.9%」
 - **SLA**：對外的合約承諾，通常比 SLO 寬鬆，違反時有賠償
 - **錯誤預算**：`1 - SLO`，99.9% 的 30 天錯誤預算是 30 × 24 × 60 × 0.1% 約等於 **43.2 分鐘**，預算還多就大膽發布新功能，快用完就凍結發布、優先修穩定性
@@ -144,10 +144,11 @@ route:
       receiver: dba-slack
 
 inhibit_rules:
-  # 整台主機掛了，就不要再送這台主機上每個服務的告警
+  # 整台主機掛了，就不要再送這台主機上各服務的 warning 告警
+  # node 是抓取時用 relabel 加上的主機名稱，instance 帶有 Port，同一台主機上各服務的值並不相同
   - source_matchers: ['alertname="NodeDown"']
     target_matchers: ['severity="warning"']
-    equal: ["instance"]
+    equal: ["node"]
 ```
 
 - **Grouping**：100 個 Pod 同時出錯，合併成一則通知，而不是 100 則
@@ -156,11 +157,11 @@ inhibit_rules:
 
 **Cardinality：Prometheus 的頭號殺手**
 
-每一種 Label 值的組合都是一條獨立的時間序列，`route`（20 種）× `status`（10 種）× `instance`（50 台）等於 1 萬條，還算可控，但只要加上一個 `user_id`（100 萬種），就會瞬間變成數十億條，記憶體直接爆掉
+每一種 Label 值的組合都是一條獨立的時間序列，`route`（20 種）× `status`（10 種）× `instance`（50 台）等於 1 萬條，還算可控，但只要加上一個 `user_id`（100 萬種），最多會變成 100 億條，記憶體直接爆掉
 
 > 禁止當作 Label 的值：user_id、email、request_id、trace_id、完整 URL（含查詢參數）、時間戳記、錯誤訊息全文，這些高基數資訊應該放在 Logs 或 Traces，路由請用樣板形式（`/api/orders/:id`），而不是實際路徑（`/api/orders/12345`），可在 Prometheus UI 的 Status 的 TSDB Status 查看哪些指標的序列數最多
 
-單一 Prometheus 是單機架構，本地保留期有限、也不支援叢集，需要長期保存或跨叢集全域查詢時，透過 `remote_write` 搭配（細節依各專案文件為準）：
+單一 Prometheus 是單機架構，本地保留期有限、也不支援叢集，需要長期保存或跨叢集全域查詢時，透過 `remote_write` 搭配：
 
 | 方案 | 特色 |
 | --- | --- |
@@ -245,7 +246,7 @@ sum by (app) (count_over_time({env="prod"} | json | level="error" [1m]))
 {env="prod"} |= "4bf92f3577b34da6a3ce929d0e0e4736"
 ```
 
-> Promtail 已進入棄用流程：Grafana 官方於 2025 年初（Loki 3.4 前後）宣布 Promtail 進入僅提供安全修補的 LTS 階段，並排定於 2026 年初（官方公告為 2026 年 3 月前後）結束支援，建議遷移到 **Grafana Alloy**，它是 Grafana 的 OpenTelemetry Collector 發行版，一個代理程式即可同時收集日誌、指標與追蹤，既有的 Promtail 設定可用 `alloy convert --source-format=promtail` 協助轉換（實際日期與指令以官方文件為準）
+> Promtail 已於 2026 年 3 月 2 日結束支援，不會再有任何更新，包含安全修補，還在用的環境應盡快遷移到 **Grafana Alloy**，它是 Grafana 的 OpenTelemetry Collector 發行版，一個代理程式即可同時收集日誌、指標與追蹤，既有的 Promtail 設定可用 `alloy convert --source-format=promtail` 協助轉換
 
 Alloy 使用宣告式的元件設定語法，每個元件把資料轉送（`forward_to`）給下一個元件，形成管線：
 
@@ -294,11 +295,11 @@ OpenTelemetry（OTel）是 CNCF 專案，由 OpenTracing 與 OpenCensus 合併�
 | 手動埋點 | 在關鍵業務邏輯自行建立 Span 與屬性，補足自動埋點看不到的細節 |
 | OTLP | OpenTelemetry Protocol，gRPC 預設 4317、HTTP 預設 4318 |
 | Collector | 獨立部署的資料管線，負責接收、處理、轉送遙測資料 |
-| Semantic Conventions | 屬性命名規範，例如 `http.request.method`、`db.system`，讓不同語言的資料可以一致查詢 |
+| Semantic Conventions | 屬性命名規範，例如 `http.request.method`、`db.system.name`，讓不同語言的資料可以一致查詢 |
 
 **.NET 的接法**
 
-在 ASP.NET Core 裡，OTel 的 Trace 直接建立在 .NET 內建的 `System.Diagnostics.Activity` 上，所以 `Activity` 就是 Span，要手動加 Span 用 `ActivitySource`，不需要另外學一套 API（套件名稱與版本請以 NuGet 當下為準）：
+在 ASP.NET Core 裡，OTel 的 Trace 直接建立在 .NET 內建的 `System.Diagnostics.Activity` 上，所以 `Activity` 就是 Span，要手動加 Span 用 `ActivitySource`，不需要另外學一套 API（以下為 OpenTelemetry 1.x 套件的寫法）：
 
 ```cs
 // dotnet add package OpenTelemetry.Extensions.Hosting
@@ -320,7 +321,11 @@ builder.Services.AddOpenTelemetry()
         .AddOtlpExporter());
 
 // 日誌也走 OTel，會自動帶上目前 Activity 的 TraceId 與 SpanId
-builder.Logging.AddOpenTelemetry(o => o.IncludeFormattedMessage = true);
+builder.Logging.AddOpenTelemetry(o =>
+{
+    o.IncludeFormattedMessage = true;
+    o.AddOtlpExporter();              // 日誌要另外掛 exporter，否則不會送出
+});
 ```
 
 ```cs
@@ -331,7 +336,7 @@ public class OrderService(NpgsqlDataSource db, ILogger<OrderService> logger)
     public async Task<Order> PlaceAsync(PlaceOrder cmd)
     {
         using var activity = Source.StartActivity("order.place");
-        activity?.SetTag("order.items", cmd.Items.Count);   // 屬性：低基數、有意義的值
+        activity?.SetTag("order.items", cmd.Items.Count);   // 屬性可放 order_id 這類高基數值，Span 名稱才要低基數
 
         // 業務邏輯…
         logger.LogInformation("Order {OrderId} placed", order.Id);   // 這行日誌自動帶 trace_id
@@ -358,12 +363,12 @@ traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 
 **OTel Collector：接收、處理、轉送**
 
-Collector 的管線是 Receivers（otlp、zipkin、prometheus）、Processors（memory_limiter、batch、tail_sampling）、Exporters（otlp、prometheusremotewrite、debug），後面接 Jaeger 或 Tempo（Traces）、Prometheus 或 Mimir（Metrics）、Loki（Logs），部署模式有兩種：
+Collector 的管線是 Receivers（otlp、zipkin、prometheus）、Processors（memory_limiter、filter、tail_sampling）、Exporters（otlp_grpc、prometheus_remote_write、debug），後面接 Jaeger 或 Tempo（Traces）、Prometheus 或 Mimir（Metrics）、Loki（Logs），部署模式有兩種：
 
 - **Agent（Sidecar 或 DaemonSet）**：部署在每台主機或每個 Pod 旁，就近接收、補上主機資訊
 - **Gateway**：集中式的 Collector 叢集，負責取樣、過濾敏感資料、統一轉送到後端
 
-> Collector 版本注意：較新版本的 receiver 為了安全預設只監聽 `localhost`，在容器中運行時必須明確設定 `endpoint: 0.0.0.0:4317`，否則其他容器會連不進來，另外生產環境建議把 `memory_limiter` 放在 processors 的第一個，避免流量暴衝時把 Collector 撐爆
+> Collector 版本注意：較新版本的 receiver 為了安全預設只監聽 `localhost`，在容器中運行時必須明確設定 `endpoint: 0.0.0.0:4317`，否則其他容器會連不進來，另外生產環境建議把 `memory_limiter` 放在 processors 的第一個，避免流量暴衝時把 Collector 撐爆，元件名稱也改過：`otlp` exporter 自 v0.144.0 改名 `otlp_grpc`，`prometheusremotewrite` 自 v0.154.0 改名 `prometheus_remote_write`，舊名只剩淘汰中的別名，`batch` processor 則自 v0.167.0（2026 年 12 月）起淘汰，批次改在 exporter 的 `sending_queue.batch` 設定
 
 **Sampling：不是每個請求都要追蹤**
 
@@ -384,7 +389,7 @@ SDK 端常用 `ParentBased(TraceIdRatioBased(0.1))`：Root 依比例取樣，下
 
 其他常見選擇是 Grafana Tempo（只依 trace_id 索引、使用物件儲存，與 Loki 同樣走低成本路線），以及各家商用 APM，只要程式端使用 OTel，切換後端只需要改 Collector 的 exporter
 
-## How：三本柱串聯
+## How：三要素串聯
 
 三種訊號各自分散在不同系統時價值有限，真正的威力在於**一鍵跳轉**：
 
@@ -498,13 +503,15 @@ processors:
   memory_limiter:
     check_interval: 1s
     limit_mib: 256
-  batch: {}
 
 exporters:
-  otlp/jaeger:
+  otlp_grpc/jaeger:
     endpoint: jaeger:4317
     tls:
       insecure: true
+    sending_queue:
+      batch:
+        enabled: true          # 取代已淘汰的 batch processor
   debug:
     verbosity: basic
 
@@ -512,8 +519,8 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [memory_limiter, batch]
-      exporters: [otlp/jaeger, debug]
+      processors: [memory_limiter]
+      exporters: [otlp_grpc/jaeger, debug]
 ```
 
 **Step 4：Prometheus 設定與告警規則**
@@ -672,10 +679,12 @@ docker compose ps                      # 全部服務應為 running
 # 產生 300 個請求
 for i in $(seq 1 300); do curl -s -o /dev/null http://localhost:8080/api/orders; done
 
-curl -s http://localhost:8000/metrics | grep http_request_duration_seconds_bucket | head
+# 8000 Port 沒有對外開放，從容器內檢查指標
+docker compose exec orders-api python -c "import urllib.request;print(urllib.request.urlopen('http://localhost:8000/metrics').read().decode())" \
+  | grep http_request_duration_seconds_bucket | head
 ```
 
-範例沒有對外開放 8000 Port，若 `curl localhost:8000` 連不到，改用 `docker compose exec orders-api python -c "import urllib.request;print(urllib.request.urlopen('http://localhost:8000/metrics').read().decode()[:800])"` 檢查，或直接在 Prometheus UI 的 Status 的 Targets 確認 `orders-api` 為 UP
+也可以直接在 Prometheus UI 的 Status 的 Targets 確認 `orders-api` 為 UP
 
 **Step 8：排查演練，告警、Trace、Log**
 
@@ -731,7 +740,7 @@ cd ~ && rm -rf ~/o11y-lab
 ## 重點整理
 
 - **指標**：以 RED 與 USE 為骨架挑指標，用 SLO 與錯誤預算驅動告警，告警只針對影響使用者的症狀，嚴守 Label 低基數原則，延遲一律用 Histogram 並看 P95 與 P99
-- **日誌**：全面結構化 JSON，每行都帶 `trace_id`，Loki 的 Labels 只放低基數的維度，新部署直接用 Grafana Alloy，既有 Promtail 規劃遷移
+- **日誌**：全面結構化 JSON，每行都帶 `trace_id`，Loki 的 Labels 只放低基數的維度，新部署直接用 Grafana Alloy，還在用 Promtail 的盡快遷移
 - **追蹤**：以 OpenTelemetry 作為唯一的埋點標準，透過 Collector 解耦應用程式與後端，先用自動埋點快速覆蓋，再在關鍵業務路徑補手動 Span，確保訊息佇列與所有中介層都會傳遞 Context
 - **平台**：儀表板、告警規則、Collector 設定全部放進 Git，可觀測性平台本身也要被監控：Prometheus 的抓取失敗、Loki 的寫入錯誤、Collector 的丟棄量都應有告警
 

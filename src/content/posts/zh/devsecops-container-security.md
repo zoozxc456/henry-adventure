@@ -5,7 +5,7 @@ pubDate: 2026-11-06
 tags: [devsecops, container, trivy, security]
 series: architect-handbook
 draft: true
-seriesOrder: 17
+seriesOrder: 14
 ---
 
 傳統做法是上線前找資安團隊做一次滲透測試，結果往往是問題發現得太晚、修改成本極高、報告一次丟出上百項，最後變成「先上線再說」，Henry 看過最慘的一次是上線前一天才發現基底映像檔是 root 執行加上舊版 OpenSSL，DevSecOps 的核心就是把檢查拆小、自動化，放進開發者已經在用的流程，**越早發現，修復成本越低**，上一篇 [系統與網路安全](/posts/security-oauth-vault/) 談身分、憑證與機密，這篇談應用程式與容器這兩道防線
@@ -23,7 +23,7 @@ Pipeline 的順序是 Pre-commit（gitleaks、Linter）、Pull Request（SAST、
 | Deploy | 准入控制 | Pod Security Admission、Kyverno、OPA Gatekeeper | 未簽章、以 root 執行的 Pod 直接拒絕 |
 | Runtime | 動態測試、行為偵測 | OWASP ZAP、Falco | 對 Staging 做 DAST，生產環境偵測異常行為（如容器內開 shell） |
 
-> 工具不是重點，回饋速度才是，同一個檢查放在 PR 上，開發者 5 分鐘內就會修，放在每月一次的報告裡，就會變成永遠排不進 Sprint 的技術債，設計 Pipeline 時先問「這個問題最早可以在哪裡被發現」，整體流水線的設計見 [CI/CD 流水線與發布策略](/posts/cicd-release-strategy/)
+> 工具不是重點，回饋速度才是，同一個檢查放在 PR 上，開發者還記得脈絡，通常當下就會修，放在每月一次的報告裡，很容易變成排不進 Sprint 的技術債，設計 Pipeline 時先問「這個問題最早可以在哪裡被發現」，整體 Pipeline 的設計見 [CI/CD Pipeline 與發布策略](/posts/cicd-release-strategy/)
 
 ## How：SAST 靜態程式碼掃描
 
@@ -83,7 +83,7 @@ DAST 把應用程式當成黑盒子：先爬取所有頁面與 API，再送出�
 | --- | --- | --- | --- |
 | Baseline Scan | `zap-baseline.py` | 爬取後只做**被動**分析，不發送攻擊 payload | 每次部署到 Staging 後自動執行 |
 | Full Scan | `zap-full-scan.py` | 爬取加**主動攻擊**（SQLi、XSS 等） | 夜間排程，只對可被破壞的測試環境 |
-| API Scan | `zap-api-scan.py` | 依 OpenAPI 或 GraphQL 定義掃描 API | 前後端分離、純 API 服務 |
+| API Scan | `zap-api-scan.py` | 匯入 OpenAPI 或 GraphQL 定義後對每個端點做**主動攻擊** | 前後端分離、純 API 服務，同樣只對可被破壞的測試環境 |
 
 ```bash
 mkdir -p zap-wrk && cd zap-wrk
@@ -92,16 +92,16 @@ mkdir -p zap-wrk && cd zap-wrk
 docker run --rm -v "$PWD:/zap/wrk:rw" -t ghcr.io/zaproxy/zaproxy:stable \
   zap-baseline.py -t https://staging.example.com -r baseline-report.html -g gen.conf
 
-# API Scan：依 OpenAPI 文件掃描
+# API Scan：依 OpenAPI 文件做主動攻擊，加 -S 可改成只做被動分析
 docker run --rm -v "$PWD:/zap/wrk:rw" -t ghcr.io/zaproxy/zaproxy:stable \
   zap-api-scan.py -t https://staging.example.com/openapi.json -f openapi -r api-report.html
 ```
 
-- 結束代碼：`0` 全部通過、`1` 有 FAIL、`2` 只有 WARN，加上 `-I` 可讓 WARN 不導致失敗
+- 結束代碼：`0` 全部通過、`1` 有 FAIL、`2` 只有 WARN、`3` 其他錯誤（例如連不到目標，等於沒掃到），加上 `-I` 可讓 WARN 不導致失敗
 - 用 `-g` 產生的設定檔可以把每條規則調成 `IGNORE`、`WARN` 或 `FAIL`，再用 `-c gen.conf` 套用，逐步收緊標準
 - 若報告寫不出來，通常是掛載目錄無法被容器內的 `zap` 使用者寫入，調整目錄擁有者即可
 
-> DAST 是真的在攻擊，Full Scan 會送出大量惡意請求，可能寫入垃圾資料、觸發寄信、刪除資源，只能對你有權測試、且可以被破壞的環境執行，絕不能對正式環境或第三方網站掃描
+> DAST 是真的在攻擊，Full Scan 與 API Scan 都會送出大量惡意請求，可能寫入垃圾資料、觸發寄信、刪除資源，只能對你有權測試、且可以被破壞的環境執行，絕不能對正式環境或第三方網站掃描
 
 DAST 的極限也三條：覆蓋率取決於爬蟲（需要登入的頁面、SPA 動態路由、多步驟流程沒設好認證就走不到）、發現得晚（服務必須先部署起來才能測）、無法指出程式碼位置（只知道某個 URL 的某個參數有 XSS）
 
@@ -113,26 +113,28 @@ DAST 的極限也三條：覆蓋率取決於爬蟲（需要登入的頁面、SPA
 | 能指出程式碼行數 | ✅ | ❌ |
 | 能發現設定與部署問題 | ❌ | ✅ |
 | 誤報率 | 較高 | 較低（看到的通常是真的可利用） |
-| 語言相依 | 是 | 否 |
+| 受程式語言限制 | 是 | 否 |
 
 ## How：SCA、Secret、IaC 掃描與 Quality Gate
 
 **SCA**：現代應用大部分程式碼來自開源套件，SCA 比對 lockfile 與漏洞資料庫，找出有已知 CVE 的套件版本，.NET 專案內建就有一條路可以走：
 
 ```bash
-dotnet list package --vulnerable --include-transitive   # 含間接相依
+dotnet list package --vulnerable --include-transitive   # 含間接依賴
 trivy fs --scanners vuln --severity HIGH,CRITICAL .     # 掃描專案中的 lockfile
 ```
 
+.NET 專案預設不會產生 lockfile，而 Trivy 不讀 `.csproj`，要先在專案設定 `RestorePackagesWithLockFile` 為 `true` 並提交 `packages.lock.json`，否則掃出來是空的，不代表沒有漏洞
+
 搭配 Dependabot 或 Renovate 自動發 PR 升級套件，讓修補變成日常小事，優先處理「有修補版本」且「程式真的有呼叫到」的漏洞（部分商業工具提供可達性分析）
 
-**Secret 掃描**：金鑰外洩是最便宜的攻擊入口
+**Secret 掃描**：金鑰外洩是最便宜的攻擊入口，以下用 gitleaks 示範，它已宣布功能凍結、之後只發安全修補，作者轉向開發 Betterleaks，新導入時可以一併評估
 
 ```yaml
 # .pre-commit-config.yaml：commit 前先掃一次
 repos:
   - repo: https://github.com/gitleaks/gitleaks
-    rev: v8.24.2   # 範例版本號，請改為官方 Releases 的最新版本
+    rev: v8.30.1   # 2026 年 3 月發布
     hooks:
       - id: gitleaks
 ```
@@ -156,14 +158,14 @@ checkov -d ./infra          # 另一個常用的 IaC 政策掃描工具
 
 常見發現：Security Group 對 `0.0.0.0/0` 開放 22 Port、物件儲存桶公開、資料庫未加密、Dockerfile 以 root 執行
 
-OWASP Top 10 是業界最常引用的 Web 應用風險分類，2025 版新增「軟體供應鏈失效」類別，涵蓋並擴大了過去的「易受攻擊與過時的元件」（各類別排名請以 OWASP 官方頁面為準），以分類名稱對應各工具的主要防線：
+OWASP Top 10 是業界最常引用的 Web 應用風險分類，2025 版新增「軟體供應鏈失效」類別，涵蓋並擴大了過去的「易受攻擊與過時的元件」，下表節選與本文工具有關的六類，其餘四類（Insecure Design、Software or Data Integrity Failures、Security Logging and Alerting Failures、Mishandling of Exceptional Conditions）多半要靠設計與維運，掃描工具幫不上太多忙：
 
 | 風險類別 | 典型例子 | 主要防線 |
 | --- | --- | --- |
 | Broken Access Control | IDOR、越權存取 | Code Review、整合測試、手動滲透測試（自動化工具最難抓） |
 | Injection | SQL Injection、命令注入、XSS | SAST 污點分析、DAST 主動掃描 |
 | Security Misconfiguration | Debug 模式、錯誤的 CORS、缺少安全標頭 | DAST、IaC 掃描、Trivy config |
-| Software Supply Chain Failures | 有 CVE 的套件、被汙染的相依、未驗證的映像檔 | SCA、Trivy、SBOM、cosign 簽章 |
+| Software Supply Chain Failures | 有 CVE 的套件、被汙染的依賴、未驗證的映像檔 | SCA、Trivy、SBOM、cosign 簽章 |
 | Cryptographic Failures | 弱雜湊演算法、明文傳輸 | SAST、TLS 設定掃描 |
 | Authentication Failures | 金鑰寫死在程式碼、Session 管理不當 | gitleaks、Trivy secret、SAST |
 
@@ -181,7 +183,7 @@ OWASP Top 10 是業界最常引用的 Web 應用風險分類，2025 版新增「
 
 ## How：容器強化，Non-root、Capabilities 與執行期防護
 
-容器只是「被隔離的 Linux 進程」，所有容器共用同一個主機核心，沒有啟用 user namespace 時，**容器裡的 UID 0 在核心眼中就是主機的 root**，一旦出現容器逃逸漏洞，或是設定上掛載了不該掛的東西，以 root 執行的容器就能直接接管主機，容器原理見 [Docker 容器化實戰](/posts/docker-containerization/)
+容器只是「被隔離的 Linux 行程」，所有容器共用同一個主機核心，沒有啟用 user namespace 時，**容器裡的 UID 0 在核心眼中就是主機的 root**，一旦出現容器逃逸漏洞，或是設定上掛載了不該掛的東西，以 root 執行的容器就能直接接管主機，容器原理見 [Docker 容器化實戰](/posts/docker-containerization/)
 
 縱深防禦的思路是每一層都假設上一層會失守，由外而內是：映像檔（最小化基底、無 Secret、已掃描）、使用者（`USER` 非 root，數字 UID）、權限（`cap-drop ALL`）、提權（`no-new-privileges`）、系統呼叫（seccomp 與 AppArmor 預設設定檔）、檔案系統（唯讀根目錄，可寫路徑用 tmpfs）、主機（Rootless Docker 或 user namespace）
 
@@ -213,7 +215,7 @@ CMD ["python", "app.py"]
 4. **最小化基底**：`-slim`、Distroless 或 `scratch`，套件越少，漏洞與攻擊工具越少
 5. **用 `.dockerignore` 排除 `.env` 與 `.git`**，避免 `COPY . .` 把 Secret 包進映像檔
 
-.NET 這邊幾乎是現成的：官方 8.0 起的 ASP.NET Core 映像檔預設監聽 8080，並且提供非 root 的 `app` 使用者與環境變數 `APP_UID`，加上 chiseled（精簡、無 shell、無套件管理員）的 tag，剛好一次滿足上面幾條（tag 與細節以 .NET 官方映像檔文件為準）：
+.NET 這邊幾乎是現成的：官方 8.0 起的 ASP.NET Core 映像檔預設監聽 8080，並且提供非 root 的 `app` 使用者與環境變數 `APP_UID`，加上 chiseled（精簡、無 shell、無套件管理員）的 tag，剛好一次滿足上面幾條：
 
 ```dockerfile
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
@@ -224,7 +226,8 @@ RUN dotnet publish -c Release -o /out
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled
 WORKDIR /app
 COPY --from=build /out .
-USER $APP_UID            # 官方映像檔提供的非 root 使用者
+# 官方映像檔提供的非 root 使用者，註解要獨立一行，Dockerfile 不支援行尾註解
+USER $APP_UID
 EXPOSE 8080
 ENTRYPOINT ["dotnet", "Orders.Api.dll"]
 ```
@@ -242,10 +245,10 @@ ENTRYPOINT ["dotnet", "Orders.Api.dll"]
 | `SYS_ADMIN` | 掛載檔案系統等大量特權 | 極少數系統工具 | 幾乎等於 root，應避免 |
 
 ```bash
-# 白名單策略：先全部移除，再加回真正需要的
-docker run --cap-drop ALL --cap-add NET_BIND_SERVICE nginxinc/nginx-unprivileged
+# 白名單策略：先全部移除，真的需要才用 --cap-add 加回（這個映像檔監聽 8080，一個都不必加）
+docker run --cap-drop ALL nginxinc/nginx-unprivileged
 
-# 檢查進程實際擁有的 Capabilities（CapEff 有效、CapBnd 上限）
+# 檢查行程實際擁有的 Capabilities（CapEff 有效、CapBnd 上限）
 docker exec <container> grep -E 'CapEff|CapBnd' /proc/1/status
 ```
 
@@ -271,7 +274,7 @@ docker run -d --name api \
 | `--security-opt no-new-privileges:true` | 禁止透過 SUID 程式（如 `sudo`、`passwd`）取得更高權限 |
 | `--read-only` | 根檔案系統唯讀，攻擊者無法寫入後門或竄改程式 |
 | `--tmpfs /tmp` | 提供記憶體中的可寫暫存目錄，`noexec` 讓放進來的檔案無法執行 |
-| `--pids-limit` | 限制進程數，防止 Fork Bomb |
+| `--pids-limit` | 限制行程數，防止 Fork Bomb |
 | `--memory`、`--cpus` | 限制資源，避免單一容器拖垮主機 |
 | `-p 127.0.0.1:...` | 只綁本機，避免繞過 ufw 對外曝露 |
 
@@ -300,7 +303,7 @@ sudo apt-get install -y docker-ce-rootless-extras uidmap
 dockerd-rootless-setuptool.sh install
 ```
 
-> Ubuntu 24.04 預設限制非特權使用者建立 user namespace，Rootless Docker 需要依 Docker 官方文件為 `rootlesskit` 建立對應的 AppArmor 設定檔，否則安裝時會失敗
+> Ubuntu 24.04 預設限制非特權使用者建立 user namespace，`rootlesskit` 要有對應的 AppArmor 設定檔才能運作，照上面用 deb 套件安裝時已經內建，只有用官方安裝腳本裝在家目錄時才要自己建立
 
 ## How：Kubernetes securityContext 與 Pod Security Standards
 
@@ -353,7 +356,7 @@ spec:
 
 > 和 Docker 不同，Kubernetes 預設不會套用 seccomp，除非 kubelet 啟用了 `SeccompDefault`，否則 Pod 的 seccomp 是 `Unconfined`，務必在 Pod 層級設定 `seccompProfile.type: RuntimeDefault`，這也是 Restricted 標準的必要條件
 
-另外 `readOnlyRootFilesystem: true` 對 .NET 應用也要留意：Kestrel、Data Protection 金鑰環、`Path.GetTempPath()` 都可能寫檔，做法是掛 `emptyDir` 到 `/tmp`，再用環境變數（如 `DOTNET_BUNDLE_EXTRACT_BASE_DIR`）或設定把其他寫入路徑導過去，哪些路徑會寫以實際跑起來的錯誤訊息為準
+另外 `readOnlyRootFilesystem: true` 對 .NET 應用也要留意：Kestrel、Data Protection 金鑰環、`Path.GetTempPath()` 都可能寫檔，做法是掛 `emptyDir` 到 `/tmp`，再用環境變數（如 `DOTNET_BUNDLE_EXTRACT_BASE_DIR`）或設定把其他寫入路徑導過去，哪些路徑會寫以實際跑起來的錯誤訊息為準，但 Data Protection 金鑰環不能放 `emptyDir`，它會隨 Pod 消失、副本之間也不共用，登入 Cookie 會在重啟或換到另一個 Pod 時失效，要用 `PersistKeysTo...` 系列方法存到 Redis、資料庫或共用 Volume
 
 PodSecurityPolicy 已在 Kubernetes 1.25 移除，取而代之的是內建的 **Pod Security Admission（PSA）**，依三種標準檢查 Pod：
 
@@ -417,7 +420,7 @@ trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 registry.exa
 CVE-2024-00000
 ```
 
-每一筆例外都要能回答三個問題：**為什麼可以接受？誰批准的？什麼時候要重新檢視？**沒有理由的忽略清單，最後只會變成漏洞的藏身處
+每一筆例外都要能回答三個問題：**為什麼可以接受？誰批准的？什麼時候要重新檢視**？沒有理由的忽略清單，最後只會變成漏洞的藏身處
 
 **SBOM** 記錄映像檔裡每一個套件與版本，常見格式為 CycloneDX 與 SPDX，它的價值在下一次「Log4Shell 等級」的漏洞爆發時才會顯現：你可以在幾分鐘內回答「我們有哪些服務用到這個套件」
 
@@ -429,7 +432,7 @@ trivy image --format cyclonedx --output sbom.cdx.json registry.example.com/api:1
 trivy sbom sbom.cdx.json
 ```
 
-**cosign 簽章與部署時驗證**：CI 建置映像檔、Trivy 掃描通過、產出 SBOM、cosign 以 OIDC 身分簽章並附上 SBOM Attestation、推送到 Registry，部署時由 Admission Policy 驗證簽章與簽署者，通過才建立 Pod，失敗就拒絕
+**cosign 簽章與部署時驗證**：CI 建置映像檔、Trivy 掃描通過、產出 SBOM、推送到 Registry 取得 digest、cosign 以 OIDC 身分對這個 digest 簽章並附上 SBOM Attestation（簽章存回 Registry，所以要先推送），部署時由 Admission Policy 驗證簽章與簽署者，通過才建立 Pod，失敗就拒絕
 
 ```bash
 # Keyless 簽章：在 GitHub Actions 中以 OIDC 身分簽署，不需管理私鑰（workflow 需 id-token: write）
@@ -439,15 +442,15 @@ cosign sign --yes registry.example.com/api@sha256:<digest>
 cosign attest --yes --type cyclonedx --predicate sbom.cdx.json \
   registry.example.com/api@sha256:<digest>
 
-# 驗證：確認是「我們的 CI」簽的
+# 驗證：確認是「我們的 CI」簽的，身分要指定到 workflow 與分支，只比對 repo 會放行任何分支的 workflow
 cosign verify registry.example.com/api@sha256:<digest> \
-  --certificate-identity-regexp 'https://github.com/acme/api/.github/workflows/.*' \
+  --certificate-identity https://github.com/acme/api/.github/workflows/release.yml@refs/heads/main \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 > 簽 digest，不要簽 tag，Tag 是可以被重新指向的標籤，`api:1.4.2` 今天和明天可能是不同的映像檔，`@sha256:...` 才是內容的指紋，部署清單也應該固定使用 digest
 
-部署端可用 Kyverno 的 `verifyImages` 規則、Sigstore policy-controller 或 OPA Gatekeeper 驗證簽章，確保叢集只執行「掃過、簽過、由可信 Pipeline 產出」的映像檔
+部署端可用 Kyverno 的 `ImageValidatingPolicy`（舊教學裡 `ClusterPolicy` 的 `verifyImages` 規則自 1.17 起淘汰，1.20 已移除）、Sigstore policy-controller 或 OPA Gatekeeper 驗證簽章，確保叢集只執行「掃過、簽過、由可信 Pipeline 產出」的映像檔
 
 ## Lab：把錯誤示範的映像檔強化到可上線
 
@@ -456,14 +459,14 @@ cosign verify registry.example.com/api@sha256:<digest> \
 **Step 0：安裝 Trivy 並準備目錄**
 
 ```bash
-# 依 Trivy 官方文件加入 APT 套件庫（套件庫網址若有異動，以官方安裝文件為準）
+# 依 Trivy 官方文件加入 APT 套件庫
 sudo apt-get install -y wget gnupg
 wget -qO - https://aquasecurity.github.io/trivy-repo/deb/public.key \
   | gpg --dearmor | sudo tee /usr/share/keyrings/trivy.gpg > /dev/null
 echo "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb generic main" \
   | sudo tee /etc/apt/sources.list.d/trivy.list
 sudo apt-get update && sudo apt-get install -y trivy
-trivy --version
+trivy --version    # 不可以是 0.69.4，那是 2026 年 3 月被植入惡意程式的版本
 
 mkdir -p ~/devsecops-lab/insecure ~/devsecops-lab/secure && cd ~/devsecops-lab
 ```
@@ -542,7 +545,7 @@ trivy config --severity HIGH,CRITICAL insecure/
 - gitleaks 在 `.env` 中偵測到 GitHub Personal Access Token 格式的字串，並以非 0 結束
 - `trivy image` 列出大量 HIGH 與 CRITICAL 漏洞，來自老舊的基底映像檔與 OS 套件
 - `trivy image --scanners secret` 在 `/app/.env` 找到同一個 Token，證明它已被包進映像檔
-- `trivy config` 回報「Image user should not be 'root'」（Dockerfile 檢查 DS002）這類設定錯誤，實際 ID 與訊息格式依 Trivy 版本略有不同
+- `trivy config` 回報「Image user should not be 'root'」（Dockerfile 檢查 DS-0002，舊版 Trivy 顯示為 DS002）這類設定錯誤
 
 **Step 3：逐步強化**
 
@@ -566,7 +569,7 @@ trivy image --scanners secret demo:secure
 trivy config --severity HIGH,CRITICAL secure/
 ```
 
-預期 Secret 消失、`DS002` 消失、HIGH 與 CRITICAL 漏洞數量大幅下降（可能為 0，或只剩少數尚待上游修補的項目）
+預期 Secret 消失、`DS-0002` 消失、HIGH 與 CRITICAL 漏洞數量大幅下降（可能為 0，或只剩少數尚待上游修補的項目）
 
 **Step 4：最嚴格的執行參數，看看什麼會壞掉**
 
@@ -620,7 +623,7 @@ jobs:
   scan:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with:
           fetch-depth: 0              # gitleaks 需要完整歷史
 
@@ -628,13 +631,14 @@ jobs:
         run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:latest git -v /repo
 
       - name: SAST (Semgrep)
-        run: pipx run semgrep scan --config p/default --error .
+        if: github.event_name == 'pull_request'     # 只報告這個 PR 新增的問題
+        run: pipx run semgrep scan --config p/default --error --baseline-commit "origin/$GITHUB_BASE_REF" .
 
       - name: IaC / Dockerfile scan (Trivy config)
         uses: aquasecurity/trivy-action@<commit-sha>   # 請固定到經過確認的 commit SHA
         with:
           scan-type: config
-          scan-ref: .
+          scan-ref: secure            # insecure/ 是錯誤示範，掃進來閘門會一直失敗
           severity: HIGH,CRITICAL
           exit-code: '1'
 
@@ -651,7 +655,7 @@ jobs:
           format: table
 ```
 
-> CI 本身也是供應鏈的一部分，第三方 Action 請固定到 commit SHA 而非可變動的 tag：2025 年 3 月 `tj-actions/changed-files` 的 tag 被竄改，大量 repository 的 CI 因此把 Secret 印到日誌中，同理 `gitleaks:latest`、`trivy` 等工具映像檔在正式 Pipeline 中也應固定版本
+> CI 本身也是供應鏈的一部分，第三方 Action 請固定到 commit SHA 而非可變動的 tag：2025 年 3 月 `tj-actions/changed-files` 的 tag 被竄改，大量 repository 的 CI 因此把 Secret 印到日誌中，2026 年 3 月 19 日輪到這個 Lab 用的 Trivy 自己：`trivy-action` 幾乎所有版本 tag 被改指向竊取憑證的程式，Trivy v0.69.4 也被植入惡意程式（CVE-2026-33634），當天前後跑過受影響版本的 Pipeline 都該輪替憑證，同理 `gitleaks:latest`、`trivy` 等工具映像檔在正式 Pipeline 中也應固定版本
 
 **清理**
 

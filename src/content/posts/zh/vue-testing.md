@@ -85,12 +85,12 @@ it('API 失敗時顯示錯誤', async () => {
 幾個要點：
 
 - **`vi.mock` 替換模組**：`./api` 被整個換成假的 `fetchUsers`，測試不會真的發出網路請求，也不依賴後端是否可用
-- **`flushPromises`**：`onMounted` 裡的 `await` 需要等到微任務結束才會更新畫面，`flushPromises` 等待所有待處理的 Promise，這是非同步元件測試的基本工具
+- **`flushPromises`**：`onMounted` 裡的 `await` 需要等到微任務結束才會更新畫面，`flushPromises` 會把已經 resolve 的 Promise 後續處理全部跑完，這是非同步元件測試的基本工具，它不會等還在跑的計時器或真正的網路請求，所以 API 要先 mock
 - **用 `role="alert"` 找錯誤訊息**：選擇器用無障礙的角色而不是 class 名稱，改樣式時測試不會壞掉，也順便確認錯誤有被標記為警示
 
 ## 測試事件與 props
 
-子元件的對外合約是 props 與 emits，測試時直接檢查這兩者，下面是第 6 篇 `Badge` 元件的測試，檢查輸出文字與 `setProps()` 之後的更新：
+子元件的對外合約是 props 與 emits，測試時直接檢查這兩者，下面是第 6 篇 `Badge` 元件的測試，檢查輸出文字、`setProps()` 之後的更新，以及點擊時發出的事件：
 
 ```ts
 import { it, expect } from 'vitest'
@@ -107,13 +107,19 @@ it('setProps 更新後畫面跟著變', async () => {
   await w.setProps({ count: 5 })
   expect(w.text()).toContain('Vue · 5')
 })
+
+it('點擊時發出 select 事件', async () => {
+  const w = mount(Badge, { props: { label: 'Vue', count: 3 } })
+  await w.trigger('click')
+  expect(w.emitted('select')).toEqual([[{ label: 'Vue', count: 3 }]])
+})
 ```
 
-`Badge` 沒有 emits，所以這裡不示範事件測試；若元件有 emits，`emitted('事件名')` 會回傳每次呼叫的參數陣列，例如單一參數的事件會得到 `[['Vue']]`，用它來檢查子元件對父元件說了什麼
+`emitted('事件名')` 會回傳每次呼叫的參數陣列，外層是第幾次、內層是該次的參數，用它來檢查子元件對父元件說了什麼
 
 ## 測試 Pinia store
 
-Store 不依賴元件，直接測試最單純，第 7 篇的購物車範例，每個測試開始時建立新的 Pinia 實例：
+Store 不依賴元件，直接測試最單純，第 7 篇的購物車範例，每個測試開始時建立新的 Pinia 實例，並清掉 localStorage，因為這個 store 建立時會從那裡讀回上一個測試存的內容：
 
 ```ts
 import { beforeEach, it, expect } from 'vitest'
@@ -121,6 +127,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { useCartStore } from './stores/cart'
 
 beforeEach(() => {
+  localStorage.clear()
   setActivePinia(createPinia())
 })
 

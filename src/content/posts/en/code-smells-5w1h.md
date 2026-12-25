@@ -26,11 +26,40 @@ Every code smell gets its own post, and every post follows the same **5W1H** str
 2. **Mid-level developers** who feel that some code is "off" or hard to change, and want precise names (Long Method, Data Clumps) and techniques for it.
 3. **Senior developers and tech leads** who spend a lot of time in code review and want a repeatable framework to pass their experience on.
 
+## Where the names come from
+
+The names of the smells and refactorings follow the first edition of Martin Fowler's *Refactoring* (1999), which lists 22 smells. The 23rd, Dead Code, and the five groups come from Mika Mäntylä's [taxonomy of bad code smells](https://mmantyla.github.io/BadCodeSmellsTaxonomy). His five groups leave out Incomplete Library Class and Comments; this series puts them in modules 2 and 4.
+
+The second edition (2018) renamed many of them. If that is the one you have, use this table:
+
+| This series (1st edition) | 2nd edition |
+| --- | --- |
+| Long Method | Long Function |
+| Switch Statements | Repeated Switches |
+| Lazy Class | Lazy Element |
+| Inappropriate Intimacy | Insider Trading |
+| Parallel Inheritance Hierarchies, Incomplete Library Class | Not included |
+| Extract Method, Inline Method, Move Method | Extract Function, Inline Function, Move Function |
+| Rename Method, Add Parameter, Remove Parameter | Change Function Declaration |
+| Parameterize Method | Parameterize Function |
+| Replace Method with Method Object | Replace Function with Command |
+| Replace Parameter with Method Call | Replace Parameter with Query |
+| Replace Parameter with Explicit Methods | Remove Flag Argument |
+| Replace Data Value with Object, Replace Type Code with Class | Replace Primitive with Object |
+| Replace Type Code with State/Strategy, Extract Subclass | Replace Type Code with Subclasses |
+| Replace Inheritance with Delegation | Replace Superclass with Delegate |
+| Introduce Null Object | Introduce Special Case |
+| Encapsulate Field | Encapsulate Variable |
+| Consolidate Duplicate Conditional Fragments | Slide Statements |
+| Extract Interface, Hide Method, Replace Array with Object, Duplicate Observed Data, Introduce Foreign Method, Introduce Local Extension, Change Bidirectional Association to Unidirectional | Not included |
+
 ## Contents
+
+The posts are in Chinese only for now, linked from the [Chinese table of contents](/posts/code-smells-5w1h/).
 
 ### Module 1: The Bloaters
 
-1. Long Method (Chinese only for now)
+1. Long Method
 2. Large Class
 3. Primitive Obsession
 4. Long Parameter List
@@ -66,6 +95,6 @@ Every code smell gets its own post, and every post follows the same **5W1H** str
 22. Message Chains
 23. Middle Man
 
-### Wrap-up: a culture of continuous improvement
+### Wrap-up: what the 23 smells have in common
 
-24. The patterns shared by all 23 smells, making 5W1H a habit, automating detection with static analysis, and building a review and refactoring culture.
+A short recap at the end of Middle Man: the few ideas all 23 smells keep pointing to, and how static analysis and code review help you keep refactoring in small steps.

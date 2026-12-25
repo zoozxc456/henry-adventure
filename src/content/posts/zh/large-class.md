@@ -120,7 +120,7 @@ public class Employee
 - **職責過多**：一個類別同時管個人資料、薪資和休假
 - **低內聚**：薪資相關的 `CalculatePay`、`GeneratePayReport` 和休假相關的 `RequestLeave` 混在一起
 - **難以維護**：改薪資規則時，可能不小心影響到休假邏輯
-- **測試困難**：想測 `CalculatePay`，得先建立一個帶著地址、休假天數等一堆無關資料的 `Employee`
+- **難以單獨使用**：別的地方只需要薪資計算，也得拿整個帶著地址、休假的 `Employee`
 
 ### 重構後
 
@@ -129,79 +129,77 @@ public class Employee
 **步驟 1：替每個職責建立專屬類別**
 
 ```cs
-// 只負責保存員工資料的容器，目的很單純
+// 只負責個人資料
 public class EmployeeInfo
 {
     public int Id { get; set; }
     public string Name { get; set; }
     public string Address { get; set; }
-    public decimal HourlyRate { get; set; }
-    public double HoursWorked { get; set; }
-    public int TotalLeaveDays { get; set; } = 20;
-    public int LeaveDaysTaken { get; set; } = 0;
+    public string PhoneNumber { get; set; }
+
+    public string GetFullAddress() => $"Address: {Address}";
 }
 
-// 只處理薪資
+// 只處理薪資，時薪和工時跟著搬過來
 public class PayrollCalculator
 {
-    private readonly EmployeeInfo _info;
+    public decimal HourlyRate { get; set; }
+    public double HoursWorked { get; set; }
 
-    public PayrollCalculator(EmployeeInfo info) => _info = info;
+    public decimal CalculatePay() => HourlyRate * (decimal)HoursWorked;
 
-    public decimal CalculatePay() => _info.HourlyRate * (decimal)_info.HoursWorked;
-
-    public string GeneratePayReport() => $"員工 {_info.Name} 的薪資報表: ${CalculatePay()}";
+    public string GeneratePayReport(string employeeName)
+        => $"Pay Report for {employeeName}: ${CalculatePay()}";
 }
 
-// 只處理休假
+// 只處理休假，休假天數跟著搬過來
 public class LeaveManager
 {
-    private readonly EmployeeInfo _info;
-
-    public LeaveManager(EmployeeInfo info) => _info = info;
+    public int TotalLeaveDays { get; set; } = 20;
+    public int LeaveDaysTaken { get; set; } = 0;
 
     public bool RequestLeave(int days)
     {
-        if (GetRemainingLeaveDays() < days) return false;
-
-        _info.LeaveDaysTaken += days;
-        return true;
+        if (GetRemainingLeaveDays() >= days)
+        {
+            LeaveDaysTaken += days;
+            Console.WriteLine($"Leave approved for {days} days.");
+            return true;
+        }
+        Console.WriteLine("Leave request denied. Not enough leave days remaining.");
+        return false;
     }
 
-    public int GetRemainingLeaveDays() => _info.TotalLeaveDays - _info.LeaveDaysTaken;
+    public int GetRemainingLeaveDays() => TotalLeaveDays - LeaveDaysTaken;
 }
 ```
 
 **步驟 2：讓原本的類別變成門面**
 
-原本的 `Employee` 改成一個門面（Facade），用組合把工作委派給專門的類別，呼叫端看到的 API 不必大改：
+`Employee` 保留原本的名稱和公開成員，內部改成一個門面（Facade），用組合把工作委派給專門的類別，呼叫端不用改：
 
 ```cs
-public class EmployeeFacade
+public class Employee
 {
-    private readonly EmployeeInfo _info;
-    private readonly PayrollCalculator _payroll;
-    private readonly LeaveManager _leave;
+    private readonly EmployeeInfo _info = new();
+    private readonly PayrollCalculator _payroll = new();
+    private readonly LeaveManager _leave = new();
 
-    public EmployeeFacade(EmployeeInfo info)
-    {
-        _info = info;
-        _payroll = new PayrollCalculator(_info);
-        _leave = new LeaveManager(_info);
-    }
+    public int Id { get => _info.Id; set => _info.Id = value; }
+    public string Name { get => _info.Name; set => _info.Name = value; }
+    public string Address { get => _info.Address; set => _info.Address = value; }
+    public string PhoneNumber { get => _info.PhoneNumber; set => _info.PhoneNumber = value; }
+    public string GetFullAddress() => _info.GetFullAddress();
 
-    public string Name => _info.Name;
+    public decimal HourlyRate { get => _payroll.HourlyRate; set => _payroll.HourlyRate = value; }
+    public double HoursWorked { get => _payroll.HoursWorked; set => _payroll.HoursWorked = value; }
+    public decimal CalculatePay() => _payroll.CalculatePay();
+    public string GeneratePayReport() => _payroll.GeneratePayReport(Name);
 
-    public string GeneratePayReport() => _payroll.GeneratePayReport();
-
-    public bool RequestLeave(int days)
-    {
-        var approved = _leave.RequestLeave(days);
-        Console.WriteLine(approved
-            ? $"已批准 {Name} 的假期，剩餘天數: {_leave.GetRemainingLeaveDays()}"
-            : $"{Name} 的假期申請被拒絕");
-        return approved;
-    }
+    public int TotalLeaveDays { get => _leave.TotalLeaveDays; set => _leave.TotalLeaveDays = value; }
+    public int LeaveDaysTaken { get => _leave.LeaveDaysTaken; set => _leave.LeaveDaysTaken = value; }
+    public bool RequestLeave(int days) => _leave.RequestLeave(days);
+    public int GetRemainingLeaveDays() => _leave.GetRemainingLeaveDays();
 }
 ```
 
@@ -212,4 +210,4 @@ public class EmployeeFacade
 - **職責清晰**：`PayrollCalculator` 只算薪資，`LeaveManager` 只管休假
 - **高內聚**：跟薪資有關的邏輯全部集中在同一個類別
 - **易於維護**：稅務規則變了，你很確定只需要改 `PayrollCalculator`
-- **可測試性提升**：可以完全獨立地替 `PayrollCalculator` 寫單元測試，不必先組出一個龐大的 `Employee`
+- **可測試性提升**：替 `PayrollCalculator` 寫單元測試只需要時薪和工時，跟地址、休假完全無關

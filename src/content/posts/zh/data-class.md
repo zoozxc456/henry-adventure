@@ -118,12 +118,10 @@ public class Rectangle
     }
 
     public double CalculateArea() => Width * Height;
-
-    public double CalculatePerimeter() => 2 * (Width + Height);
-
-    public bool IsSquare() => Width == Height;
 }
 ```
+
+搬移 `CalculateArea` 是純重構，收起 setter 和加上驗證則會**改變行為**：寬高為零或負數會開始丟例外，物件初始化語法也不能用了，要先確認呼叫端，最好分成兩次提交
 
 **步驟 2：呼叫端直接「告訴」物件**
 

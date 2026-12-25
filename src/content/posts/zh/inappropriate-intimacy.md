@@ -54,11 +54,13 @@ seriesOrder: 22
 3. **雙向的親密：把雙向關聯改成單向（Change Bidirectional Association to Unidirectional）**
    兩個類別**互相**過度親密是**非常危險**的訊號，先試著打斷其中一個方向的依賴
 4. **親密發生在繼承體系裡**
-   子類別和父類別之間的親密通常是允許的，如果目前的設計是用「委派」在模擬這種關係，直接**以繼承取代委派**（Replace Delegation with Inheritance）也許能讓意圖更清楚
+   繼承很容易讓子類別知道太多父類別的細節，子類別開始依賴父類別的內部實作時，用**以委派取代繼承**（Replace Inheritance with Delegation）把兩者拆開
 
 ## 實戰：知道太多客戶規則的折扣服務
 
 電商系統裡有 `Customer` 存客戶的註冊日期、消費總額等資料，另外有一個 `DiscountService` 專門計算客戶的折扣率
+
+> 這裡只有 `DiscountService` 單向知道 `Customer` 的規則，屬於親密的初期，從[依戀情結](/posts/feature-envy/)的角度看也成立，解法同樣是 Move Method
 
 ### 重構前
 
@@ -101,7 +103,7 @@ public class DiscountService
 - **破壞封裝**：`DiscountService` 直接讀 `Customer` 的多個欄位並據此判斷，`Customer` 的內部細節完全暴露
 - **極度耦合**：`Customer` 只要調整任何一個欄位，例如把 `TotalPurchases` 換成更複雜的物件，`DiscountService` 就馬上壞掉
 - **邏輯散落**：「什麼樣的客戶算老客戶、大戶、活躍客戶」是客戶領域的核心規則，現在卻散在外部的服務裡
-- **維護困難**：要改折扣規則時，很可能想不到要去 `DiscountService` 找
+- **維護困難**：其他服務也需要「老客戶」的定義時，只能各自再寫一次，定義一改就很容易漏
 
 ### 重構後
 
@@ -144,11 +146,13 @@ public class DiscountService
 }
 ```
 
+> 這樣搬的前提是折扣規則很少變，如果百分比常常跟著行銷活動調整，就只把 `IsLoyal` 這類判斷公開在 `Customer`，百分比留在 `DiscountService`，免得每次改促銷都要動到 `Customer`
+>
 > 再往下一步，只剩一行轉發的 `DiscountService` 就是[中間人](/posts/middle-man/)，可以考慮直接移除，讓呼叫端直接 `customer.CalculateDiscountPercentage()`，另外，`DateTime.Now` 寫死在裡面會讓測試很難控制時間，.NET 8 起可以注入 `TimeProvider`，或把「今天」當參數傳進去
 
 ### 重構後的好處
 
-- **封裝得到保障**：老客戶、大戶的定義封裝在 `Customer` 裡，外界不需要也無法知道
+- **封裝變好**：老客戶、大戶的定義收在 `Customer` 裡，外界不需要再知道，把公開的 setter 也收起來，封裝才算完整
 - **耦合大幅降低**：`DiscountService` 只依賴公開的 `CalculateDiscountPercentage()`，`Customer` 可以自由調整內部實作
 - **邏輯集中、內聚性高**：客戶折扣相關的規則都在同一個地方
-- **更好維護**：要改折扣規則，大家都會直覺地去 `Customer` 找
+- **更好維護**：老客戶的定義改了，只要改 `Customer` 一個地方

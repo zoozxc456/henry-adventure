@@ -5,7 +5,7 @@ pubDate: 2026-11-06
 tags: [load-testing, capacity, disaster-recovery, engineering]
 series: architect-handbook
 draft: true
-seriesOrder: 19
+seriesOrder: 16
 ---
 
 「上線後流量是平常的 10 倍，系統會怎樣」，如果答案是「不知道，到時候再看」，那麼行銷活動當天就是你的壓力測試，Henry 待過的團隊都吃過這個虧：活動前一週才想到要壓測，結果發現連線池只有 20 條，這篇是系列最後一篇，處理上線前後最容易被忽略、卻最常在關鍵時刻出事的三件事：系統撐得住多少流量、機房掛了多久能恢復會掉多少資料、團隊怎麼用一致的規範持續交付
@@ -23,7 +23,7 @@ seriesOrder: 19
 | Soak Test | 中等負載長時間維持 | 有沒有記憶體洩漏、連線洩漏、磁碟被日誌塞滿？ | 數小時到數天 |
 | Breakpoint Test | 持續線性加壓直到失敗 | 系統的絕對上限在哪裡？ | 直到失敗為止 |
 
-建議的節奏是每次部署在 CI 跑 Smoke、每個版本在 Staging 跑 Load、重大活動前跑 Stress 與 Spike、每季跑一次 Soak 與 Breakpoint，CI 整合見 [CI/CD 流水線與發布策略](/posts/cicd-release-strategy/)
+建議的節奏是每次部署在 CI 跑 Smoke、每個版本在 Staging 跑 Load、重大活動前跑 Stress 與 Spike、每季跑一次 Soak 與 Breakpoint，CI 整合見 [CI/CD Pipeline 與發布策略](/posts/cicd-release-strategy/)
 
 壓測工具產生流量的方式有兩種，選錯會讓結果失真：
 
@@ -40,7 +40,7 @@ seriesOrder: 19
 | 錯誤率 | 失敗請求比例（5xx、逾時、連線錯誤） | 延遲很漂亮但錯誤率 5%，等於沒過 |
 | 飽和度 | CPU、連線池、佇列長度 | 預測「還能再加多少」 |
 
-平均值會說謊：99 個請求 10ms、1 個請求 10 秒，平均約 110ms，看起來「還好」，但每 100 個使用者就有 1 個等了 10 秒，而且一個頁面通常會發出數十個請求，**頁面層級幾乎一定會撞到 p99**，所以長尾延遲就是使用者的真實體驗
+平均值會說謊：99 個請求 10ms、1 個請求 10 秒，平均約 110ms，看起來「還好」，但每 100 個使用者就有 1 個等了 10 秒，而且一個頁面通常會發出數十個請求，發 50 個就有約 **40%** 的機率至少撞到一次 p99，100 個超過 60%，所以長尾延遲就是使用者的真實體驗
 
 ## How：k6 與 Locust
 
@@ -195,7 +195,7 @@ locust -f locustfile.py --worker --master-host 10.0.0.10
 
 | 常見瓶頸 | 現象 | 驗證方式 |
 | --- | --- | --- |
-| CPU | CPU 接近 100%、延遲隨負載線性上升 | `top`、`pidstat`、應用層 Profiler |
+| CPU | CPU 接近 100%、延遲隨負載急遽上升 | `top`、`pidstat`、應用層 Profiler |
 | 連線池與 Worker 數 | CPU 不高，但延遲突然跳升、出現「等待取得連線」 | 連線池指標（active、idle、pending） |
 | 資料庫鎖 | 特定寫入 API 變慢，DB CPU 不高 | `pg_stat_activity` 的 `wait_event`、`pg_locks` |
 | 慢查詢 | DB CPU 或 I/O 高 | `pg_stat_statements`、`EXPLAIN (ANALYZE, BUFFERS)` |
@@ -206,9 +206,9 @@ locust -f locustfile.py --worker --master-host 10.0.0.10
 
 **Little's Law** 是容量估算的萬用公式：`L = λ × W`，系統中的平均併發數（L）等於平均到達率（λ）乘以平均停留時間（W），不依賴任何分佈假設，只要系統處於穩態就成立，它有三種用法：
 
-- **反推需要多少併發能力**：每秒 500 個請求、每個請求平均 200ms，系統內同時有 500 × 0.2 = **100** 個請求在處理，worker、執行緒、連線至少要 100
+- **反推需要多少併發能力**：每秒 500 個請求、每個請求平均 200ms，系統內同時有 500 × 0.2 = **100** 個請求在處理，同步模型的 worker 或執行緒至少要 100，非同步的服務等 I/O 時不佔執行緒，DB 連線則要用查詢時間另外估（見下面第 7 步）
 - **反推吞吐上限**：連線池只有 20 條、每次查詢平均 10ms，DB 層最多 20 ÷ 0.01 = **2,000 次查詢每秒**（對 .NET 來說，這就是 Npgsql 連線字串裡 `Maximum Pool Size` 該怎麼估的依據）
-- **驗證壓測結果**：壓測工具回報 RPS 與平均延遲，相乘應約等於 VU 數或系統內併發數，對不上就代表有請求在別處排隊
+- **驗證壓測結果**：壓測工具回報 RPS 與平均延遲，相乘就是系統內併發數，要拿來對 VU 數，W 得用整輪迭代的時間（包含思考時間），這樣還對不上，才要懷疑有請求在別處排隊
 
 QPS 通常指每秒請求數，TPS 指每秒完成的「交易」，可能是一筆 DB 交易，也可能是一個由多個 API 組成的業務流程（例如一次下單等於 4 個 API 請求），**在容量文件中務必先定義清楚**，否則同一個數字會差好幾倍
 
@@ -224,7 +224,7 @@ QPS 通常指每秒請求數，TPS 指每秒完成的「交易」，可能是一
 | 6. 可用區容錯（N+1） | 分佈在 3 個 AZ，掛掉 1 個 AZ 時剩下 2 個 AZ 仍要有 6 台 | 每個 AZ 3 台，共 9 台 |
 | 7. DB 連線估算 | 每個請求平均 2 次查詢、每次 5ms：1,160 × 2 × 0.005 | 同時約 12 條連線在使用中 |
 
-第 7 步說明了為什麼連線池「開到 500 條」通常沒有幫助：Little's Law 告訴你實際只需要十幾條，多出來的連線只會增加 DB 的記憶體與 context switch 負擔，真正該做的是讓每次查詢更快
+第 7 步說明了為什麼連線池「開到 500 條」通常沒有幫助：Little's Law 算出平均只用到約 12 條，但池子不能剛好開 12 條，同樣要留 Headroom，12 ÷ 0.7 約 17，開 20 條左右就夠，多出來的連線只會增加 DB 的記憶體與 context switch 負擔，真正該做的是讓每次查詢更快
 
 > 為什麼要留 30 到 40% 的 Headroom：根據排隊理論，使用率越接近 100%，排隊時間會非線性暴增（使用率從 70% 到 90%，等待時間可能變成數倍），延遲曲線上開始急遽上升的點稱為「拐點（Knee）」，容量規劃的目標就是讓尖峰流量落在拐點之前，Lab 會帶你親手量出這個拐點
 
@@ -306,7 +306,7 @@ BREAKING CHANGE: GET /v1/orders/{id} 的回應移除 legacy_status 欄位
 
 Conventional Commits 規格本身只定義了 `feat`、`fix` 與 `BREAKING CHANGE`，其他 type 來自廣泛使用的 `@commitlint/config-conventional`（源自 Angular 慣例），好的 commit 訊息原則：subject 用祈使語氣描述「做了什麼」，body 說明「為什麼」，一個 commit 只做一件事，方便 revert 與 cherry-pick
 
-**SemVer** 是 `MAJOR.MINOR.PATCH`：不相容變更升 MAJOR、向下相容的新功能升 MINOR、向下相容的修正升 PATCH，有了 Conventional Commits，就能由工具自動決定下一個版本號並產生 Changelog，常見工具有 release-please、semantic-release、Changesets，發布流程如何接進 Pipeline 見 [CI/CD 流水線與發布策略](/posts/cicd-release-strategy/)
+**SemVer** 是 `MAJOR.MINOR.PATCH`：不相容變更升 MAJOR、向下相容的新功能升 MINOR、向下相容的修正升 PATCH，有了 Conventional Commits，就能由工具自動決定下一個版本號並產生 Changelog，常見工具有 release-please、semantic-release、Changesets，發布流程如何接進 Pipeline 見 [CI/CD Pipeline 與發布策略](/posts/cicd-release-strategy/)
 
 **Code Review 流程**：作者先自我審查並寫 PR 描述（背景、做法、測試方式）、開 PR 觸發 Lint 與測試與安全掃描、CODEOWNERS 自動指派 Reviewer、Reviewer 依 Checklist 審查並把 Blocking 與 Nit 分開標示、作者修正、Approve、Squash Merge（PR 標題即 Conventional Commit）
 
@@ -352,7 +352,7 @@ PR 盡量控制在數百行以內、只做一件事，大型 PR 的審查品質�
 - 作者 / 審查者 / 狀態（Draft → In Review → Approved → Implemented）/ 最後更新日期
 
 ## 1. 背景（Context）
-為什麼要做？現況的問題是什麼？附上數據或使用者回饋
+為什麼要做？現況的問題是什麼？附上數字或使用者回饋
 
 ## 2. 目標與非目標（Goals / Non-Goals）
 - 目標：可量測的結果（例如：匯出 10 萬筆訂單的時間 < 30 秒）
@@ -365,10 +365,10 @@ PR 盡量控制在數百行以內、只做一件事，大型 PR 的審查品質�
 至少列出一個替代方案，以及不採用的原因
 
 ## 5. 風險與緩解（Risks & Mitigations）
-效能、安全、資料一致性、相依服務、維運成本
+效能、安全、資料一致性、依賴服務、維運成本
 
 ## 6. 上線計畫（Rollout Plan）
-Feature Flag、灰度比例、資料遷移步驟、回滾方式
+Feature Flag、漸進式發布比例、資料遷移步驟、回滾方式
 
 ## 7. 監控與成功指標（Metrics）
 上線後看哪些指標判斷成功？告警條件是什麼？
@@ -512,7 +512,7 @@ docker run --rm -i --network host grafana/k6 run - < knee.js
 kill %1    # 清理
 ```
 
-**Lab 2：用 commitlint 擋下不合規的 commit**，需要 Node.js 20 以上（建議 LTS）與 git：
+**Lab 2：用 commitlint 擋下不合規的 commit**，需要 Node.js 22.12 以上（commitlint 21 的最低要求）與 git：
 
 ```bash
 mkdir commit-demo && cd commit-demo
@@ -587,4 +587,4 @@ git log --oneline
 
 參考：[Grafana k6](https://grafana.com/docs/k6/latest/)、[Locust](https://docs.locust.io/)、[The USE Method](https://www.brendangregg.com/usemethod.html)、[Google SRE Books](https://sre.google/books/)、[Disaster Recovery of Workloads on AWS](https://docs.aws.amazon.com/whitepapers/latest/disaster-recovery-workloads-on-aws/disaster-recovery-options-in-the-cloud.html)、[Conventional Commits](https://www.conventionalcommits.org/)、[commitlint](https://commitlint.js.org/)、[Semantic Versioning](https://semver.org/)、[Google Engineering Practices：Code Review](https://google.github.io/eng-practices/review/)、[Architecture Decision Records](https://adr.github.io/)
 
-這是架構師修煉手冊的最後一篇，從前端、Linux 與網路、容器與資料庫，到 Kubernetes、IaC、可觀測性、安全與架構，每一層都是同一個問題的不同切面：怎麼讓系統在變化與故障中仍然站得住，想從頭走一遍的話，起點在 [Vue 3 現代化開發範式](/posts/vue3-component-design/)
+這是架構師修煉手冊的最後一篇，從 Linux 與網路、容器與資料庫，到 Kubernetes、IaC、可觀測性、安全與架構，每一層都是同一個問題的不同切面：怎麼讓系統在變化與故障中仍然站得住，想從頭走一遍的話，起點在 [Linux 系統與 CLI 自動化](/posts/linux-cli-automation/)

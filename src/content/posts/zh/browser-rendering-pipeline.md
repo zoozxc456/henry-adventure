@@ -16,8 +16,8 @@ seriesOrder: 1
 瀏覽器從收到 HTML 到畫面上出現像素，大致經過下面幾個階段：
 
 <figure class="diagram" tabindex="0">
-  <img src="/diagrams/browser-rendering-pipeline/pipeline.svg" alt="HTML 解析成 DOM，CSS 解析成 CSSOM，兩者合成渲染樹後依序進行排版與繪製" width="900" height="240" loading="lazy" decoding="async">
-  <figcaption>HTML 與 CSS 分別解析，合成渲染樹之後才能排版與繪製</figcaption>
+  <img src="/diagrams/browser-rendering-pipeline/pipeline.svg" alt="HTML 解析成 DOM，CSS 解析成 CSSOM，兩者合成渲染樹後依序進行排版、繪製與合成" width="900" height="240" loading="lazy" decoding="async">
+  <figcaption>HTML 與 CSS 分別解析，合成渲染樹之後才能排版、繪製，最後把各圖層合成（composite）</figcaption>
 </figure>
 
 1. **解析 HTML**：逐步解析成 DOM 樹，遇到 `<script>` 可能會暫停
@@ -69,6 +69,8 @@ JavaScript 則是**解析阻塞資源**：遇到同步的 `<script>` 時，HTML 
 在迴圈裡交錯讀寫，就會讓每一次迴圈都排版一次：
 
 ```js
+const items = [...document.querySelectorAll('.item')] // NodeList 沒有 map，先轉成陣列
+
 // 不好：每次迴圈讀取 offsetHeight 之前，前一次的寫入都會使版面失效，造成多次排版
 for (const el of items) {
   el.style.height = el.offsetHeight + 10 + 'px'

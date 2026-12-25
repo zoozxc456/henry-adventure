@@ -1,6 +1,6 @@
 ---
 title: 橋接模式（Bridge）
-description: "三種通知乘上三種管道，繼承寫出九個子類別，再加一種管道就變十二個，用 5W1H 拆解 Bridge：把兩個會各自變化的維度拆開，用組合取代繼承"
+description: "兩種通知乘上三種管道，繼承寫出六個子類別，再加一種通知就變九個，用 5W1H 拆解 Bridge：把兩個會各自變化的維度拆開，用組合取代繼承"
 pubDate: 2026-06-07
 tags: [design-patterns, csharp, structural]
 series: design-patterns
@@ -49,7 +49,7 @@ Bridge 是 GoF 裡名字最抽象的一個，「把抽象和實作分離」這�
 ## Where：從哪裡下手？
 
 - **類別名稱是兩個詞的笛卡兒積**：`PdfSalesReport`、`ExcelSalesReport`、`PdfInventoryReport`……看到這種命名就是訊號
-- **平行的繼承階層**：Code Smells 裡的「平行繼承體系（Parallel Inheritance Hierarchies）」常常就是缺一座橋
+- **一棵繼承樹裡混了兩個維度**：兩個維度各自獨立變化時，用 Bridge 拆成兩個階層，如果是兩個體系一一對應、加一邊就得補另一邊，那是[平行繼承體系（Parallel Inheritance Hierarchies）](/posts/parallel-inheritance-hierarchies/)，該做的是合併
 
 ## Who：誰該負責？
 
@@ -142,13 +142,13 @@ IMessageSender sender = customer.PreferredChannel switch
 await new OrderShippedNotification(sender).SendAsync(order, ct);
 ```
 
-加 Slack 只多一個 `SlackSender`，加一種通知只多一個 `Notification` 子類別，從相乘變成相加
+加 Slack 只多一個 `SlackSender` 類別，再改挑選管道的那個 `switch`，加一種通知只多一個 `Notification` 子類別，從相乘變成相加
 
-`order.ContactOf(sender)` 這一行是故意留下的缺口：不同管道需要不同的收件資訊，抽象端還是得知道一點點實作端的差異，真實專案裡可以把「收件人」也抽成一個型別交給管道自己解析，重點是別讓這種判斷散在每個子類別裡
+`order.ContactOf(sender)` 這一行是故意留下的缺口：不同管道需要不同的收件資訊，加 Slack 時這裡也要跟著補，抽象端還是得知道一點點實作端的差異，真實專案裡可以把「收件人」也抽成一個型別交給管道自己解析，重點是別讓這種判斷散在每個子類別裡
 
-## 現代 C#：其實你天天在用，只是不叫它 Bridge
+## 現代 C#：你可能已經在用，只是不叫它 Bridge
 
-- **建構子注入就是橋**：`ReportService(IReportExporter exporter)` 這種寫法，`ReportService` 有自己的子類別，`IReportExporter` 有 PDF、Excel 各種實作，本質上就是 Bridge
+- **建構子注入，加上兩邊都會變化，就是橋**：`ReportService(IReportExporter exporter)` 這種寫法，如果 `ReportService` 有自己的子類別，`IReportExporter` 也有 PDF、Excel 各種實作，本質上就是 Bridge
 - **Bridge 是事前的設計**：和 [Adapter](/posts/adapter/) 相反，Bridge 是在一開始就預期兩個維度會各自變化，所以刻意拆開
 - **只有一個維度時不需要**：通知只有一種、管道有好幾種，那就只是一般的介面加 DI，用不著特別叫它 Bridge，硬拆出抽象端的階層只是多一層繼承
 

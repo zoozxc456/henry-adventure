@@ -22,12 +22,14 @@ seriesOrder: 2
 預設的 `addEventListener` 監聽的是冒泡階段，下面的例子確認三者的順序：
 
 ```ts
+document.body.innerHTML = '<div id="outer"><button id="btn">按鈕</button></div>'
 const log: string[] = []
-const outer = document.querySelector('#outer')!
+const outer = document.querySelector<HTMLElement>('#outer')!
+const btn = document.querySelector<HTMLElement>('#btn')!
 outer.addEventListener('click', () => log.push('capture'), { capture: true })
 outer.addEventListener('click', () => log.push('bubble'))
-document.querySelector('#btn')!.addEventListener('click', () => log.push('target'))
-document.querySelector('#btn')!.click()
+btn.addEventListener('click', () => log.push('target'))
+btn.click()
 // log: ['capture', 'target', 'bubble']
 ```
 
@@ -115,7 +117,7 @@ it('once 選項只執行一次', () => {
 ## 常見陷阱
 
 - **在列表的每一列重複綁定事件**：長列表會浪費記憶體，動態新增的列也容易漏綁，改用事件委派
-- **忘了移除監聽器**：在元件卸載時沒有移除事件，會讓已經不存在的元素持續被呼叫，Vue 的 `onUnmounted` 或 `onScopeDispose` 就是放這類清理的地方
+- **忘了移除監聽器**：綁在 `window`、`document` 等長壽物件上的監聽器，元件卸載時沒有移除，處理函式會繼續執行，元件的資料也無法回收，Vue 的 `onUnmounted` 或 `onScopeDispose` 就是放這類清理的地方
 - **用 `event.target` 直接比對**：按鈕內的圖示會讓 `target` 變成圖示元素，改用 `closest` 找出帶有 `data-action` 的按鈕
 - **在 `passive: true` 的監聽器裡呼叫 `preventDefault()`**：瀏覽器會忽略這個呼叫並在主控台警告，因為 passive 就是承諾不會阻止
 

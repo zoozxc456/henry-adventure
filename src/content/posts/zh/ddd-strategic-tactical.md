@@ -67,7 +67,7 @@ public class AdminOrderController
 **這樣寫會出什麼事**
 
 - **詞彙打架**：`Status` 同時裝了銷售、倉儲、帳務三套狀態，改一個流程就要看懂全部
-- **規則無家可歸**：「已送出的訂單不能再加品項」寫在 Service，任何人直接改 `Items` 就繞過去了
+- **規則無家可歸**：「已成立的訂單不能再加品項」寫在 Service，任何人直接改 `Items` 就繞過去了
 - **改動互相牽連**：帳務加一個欄位，銷售的 API 回應也跟著變大，三個團隊被同一個類別綁在一起
 - **貧血模型**：`Order` 只剩 getter / setter，業務知識全躲在一堆 Handler 和 Service 裡
 
@@ -95,7 +95,7 @@ DDD（Eric Evans 在 2003 年提出）的核心主張只有一句：**讓程式�
 回到前面那個 `Order`，用 Bounded Context 切開之後，每個 Context 只留自己在意的東西，名字也換成該部門真正在講的詞：
 
 ```cs
-namespace Sales
+namespace Sales.Domain
 {
     // 銷售眼中的訂單：客戶的購買意圖
     public sealed class Order
@@ -107,27 +107,31 @@ namespace Sales
     }
 }
 
-namespace Warehouse
+namespace Warehouse.Domain
 {
     // 倉儲根本不叫它訂單，叫揀貨單
     public sealed class PickingList
     {
         public PickingListId Id { get; }
-        public OrderId SourceOrderId { get; }   // 只用 ID 參照銷售的訂單
+        public Guid SourceOrderId { get; }      // 只存銷售訂單的 ID，不引用 Sales 的型別
         public IReadOnlyList<PickingLine> Lines { get; }
         public PickerId? AssignedPicker { get; }
     }
 }
 
-namespace Billing
+namespace Billing.Domain
 {
     // 帳務眼中的訂單：一筆應收帳款
-    public sealed class Receivable
+    public enum ReceivableStatus { Open, Settled }
+
+    public sealed class Receivable(
+        ReceivableId id, Guid sourceOrderId, Money amount, DateOnly dueDate, ReceivableStatus status)
     {
-        public ReceivableId Id { get; }
-        public OrderId SourceOrderId { get; }
-        public Money Amount { get; }
-        public DateOnly DueDate { get; }
+        public ReceivableId Id { get; } = id;
+        public Guid SourceOrderId { get; } = sourceOrderId;
+        public Money Amount { get; } = amount;
+        public DateOnly DueDate { get; } = dueDate;
+        public ReceivableStatus Status { get; } = status;
     }
 }
 ```
@@ -138,7 +142,7 @@ namespace Billing
 
 - **同一個詞有不同定義**：業務開會時常出現「你說的訂單是哪一種？」
 - **同一個類別被不同部門的需求輪流修改**：這也是 Divergent Change 這個 Code Smell 的根源
-- **欄位只在特定流程才有值**：像 `PickedAt` 只有出貨後才有意義，代表它屬於另一個模型
+- **欄位只在特定流程才有值**：像 `PickedAt` 只有揀貨後才有意義，代表它屬於另一個模型
 
 ### Context 之間怎麼合作
 
@@ -168,16 +172,25 @@ public class ErpArRecord
 ```cs
 public sealed class ErpReceivableTranslator
 {
-    public Receivable? Translate(ErpArRecord record)
+    // SO_NO 是 ERP 自己的單號，對應到哪張訂單由呼叫端先查好再傳進來
+    public Receivable? Translate(ErpArRecord record, Guid sourceOrderId)
     {
         if (record.STS == "9")
             return null;                      // 作廢的單據在我們的模型裡不存在
 
+        var status = record.STS switch
+        {
+            "0" => ReceivableStatus.Open,
+            "1" => ReceivableStatus.Settled,
+            _ => throw new InvalidOperationException($"Unknown ERP status: {record.STS}"),
+        };
+
         return new Receivable(
             new ReceivableId(record.AR_NO),
-            new OrderId(record.SO_NO),
+            sourceOrderId,
             new Money(record.AMT, record.CURR),
-            DateOnly.ParseExact(record.DUE_DT, "yyyyMMdd"));
+            DateOnly.ParseExact(record.DUE_DT, "yyyyMMdd"),
+            status);
     }
 }
 ```
@@ -228,7 +241,7 @@ public sealed record OrderLine(string Sku, int Quantity, Money UnitPrice)
 
 ### Aggregate：不變條件寫在聚合根裡
 
-把前面散在 Service 的規則搬回 `Order` 自己身上，並把集合藏起來，外面就沒辦法繞過檢查：
+把前面散在 Service 的規則搬回 `Order` 自己身上，並把集合藏起來，外面就沒辦法繞過檢查，這裡是簡化版：`OrderId`、`CustomerId` 的定義和 `Money` 的幣別檢查在[第三篇](/posts/ddd-entity-value-object/)，泛型的 `AggregateRoot<TId>` 和改數量、取消這些方法在[第四篇](/posts/ddd-aggregate-design/)：
 
 ```cs
 public abstract class AggregateRoot
@@ -247,27 +260,36 @@ public interface IDomainEvent
     DateTime OccurredAt { get; }
 }
 
-public sealed record OrderPlaced(Guid OrderId, Money Total, DateTime OccurredAt) : IDomainEvent;
+public sealed record OrderPlaced(
+    OrderId OrderId, CustomerId CustomerId, IReadOnlyList<OrderLine> Lines, Money Total, DateTime OccurredAt) : IDomainEvent;
 
 public enum OrderStatus { Draft, Placed }
 
 public sealed class Order : AggregateRoot
 {
     private const int MaxLines = 20;
+    private const string Currency = "TWD";   // 範例的訂單只收台幣
     private readonly List<OrderLine> _lines = new();
 
-    public Guid Id { get; } = Guid.NewGuid();
+    private Order() { }
+
+    public OrderId Id { get; private init; }
+    public CustomerId CustomerId { get; private init; }
     public OrderStatus Status { get; private set; } = OrderStatus.Draft;
-    public IReadOnlyList<OrderLine> Lines => _lines;
-    public Money Total => _lines.Aggregate(Money.Zero("TWD"), (sum, line) => sum.Add(line.Subtotal));
+    public IReadOnlyList<OrderLine> Lines => _lines.AsReadOnly();
+    public Money Total => _lines.Aggregate(Money.Zero(Currency), (sum, line) => sum.Add(line.Subtotal));
+
+    public static Order Create(CustomerId customerId) =>
+        new() { Id = OrderId.New(), CustomerId = customerId };
 
     public void AddLine(string sku, int quantity, Money unitPrice)
     {
-        // 不變條件寫在聚合根裡，任何呼叫端都繞不過去
-        if (Status != OrderStatus.Draft)
-            throw new InvalidOperationException("Only draft orders can be changed");
+        // 不變條件寫在聚合根裡，每個呼叫端都要經過這裡
+        EnsureDraft();
         if (quantity <= 0)
             throw new ArgumentOutOfRangeException(nameof(quantity));
+        if (unitPrice.Currency != Currency)
+            throw new InvalidOperationException($"Order only accepts {Currency}");
         if (_lines.Count >= MaxLines)
             throw new InvalidOperationException($"An order can have at most {MaxLines} lines");
 
@@ -276,11 +298,18 @@ public sealed class Order : AggregateRoot
 
     public void Place()
     {
+        EnsureDraft();
         if (_lines.Count == 0)
             throw new InvalidOperationException("Cannot place an empty order");
 
         Status = OrderStatus.Placed;
-        Raise(new OrderPlaced(Id, Total, DateTime.UtcNow));
+        Raise(new OrderPlaced(Id, CustomerId, _lines.ToList(), Total, DateTime.UtcNow));
+    }
+
+    private void EnsureDraft()
+    {
+        if (Status != OrderStatus.Draft)
+            throw new InvalidOperationException("Only draft orders can be changed");
     }
 }
 ```
@@ -289,7 +318,7 @@ public sealed class Order : AggregateRoot
 
 **Aggregate 設計的四條守則**
 
-1. **在 Aggregate 內保護不變條件**：「已送出的訂單不能再加品項」必須寫在 `Order` 裡，不是 Handler 裡
+1. **在 Aggregate 內保護不變條件**：「已成立的訂單不能再加品項」必須寫在 `Order` 裡，不是 Handler 裡
 2. **Aggregate 盡量小**：只放必須在同一個交易內保持一致的資料，大 Aggregate 會帶來鎖競爭與載入成本
 3. **Aggregate 之間只用 ID 參照**：`Order` 存 `CustomerId`，而不是整個 `Customer` 物件
 4. **一個交易只修改一個 Aggregate**：跨 Aggregate 的一致性用 Domain Event 達成最終一致
@@ -301,7 +330,7 @@ Repository 的介面屬於領域層，以 Aggregate 為單位，不是以資料�
 ```cs
 public interface IOrderRepository
 {
-    Task<Order?> GetAsync(Guid id, CancellationToken ct);
+    Task<Order?> GetAsync(OrderId id, CancellationToken ct);
     Task AddAsync(Order order, CancellationToken ct);
 }
 ```
@@ -309,25 +338,38 @@ public interface IOrderRepository
 Application Service 只負責協調流程，看起來應該很無聊，如果裡面出現一堆 `if`，通常代表有業務規則漏出來了：
 
 ```cs
-public sealed record PlaceOrderLine(string Sku, int Quantity, decimal UnitPrice);
-public sealed record PlaceOrderCommand(IReadOnlyList<PlaceOrderLine> Lines);
+// 請求裡沒有單價，價格一律由伺服器端查，不能相信客戶端傳來的數字
+public sealed record PlaceOrderLine(string Sku, int Quantity);
+public sealed record PlaceOrderCommand(CustomerId CustomerId, IReadOnlyList<PlaceOrderLine> Lines);
+
+public interface IPriceQueries
+{
+    Task<Money> GetPriceAsync(string sku, CancellationToken ct);
+}
+
+public interface IUnitOfWork
+{
+    Task<int> SaveChangesAsync(CancellationToken ct = default);
+}
 
 public interface IEventPublisher
 {
     Task PublishAsync(IEnumerable<IDomainEvent> events, CancellationToken ct);
 }
 
-public sealed class PlaceOrderHandler(IOrderRepository orders, IEventPublisher publisher)
+public sealed class PlaceOrderHandler(
+    IOrderRepository orders, IPriceQueries prices, IUnitOfWork uow, IEventPublisher publisher)
 {
-    public async Task<Guid> HandleAsync(PlaceOrderCommand command, CancellationToken ct)
+    public async Task<OrderId> HandleAsync(PlaceOrderCommand command, CancellationToken ct)
     {
-        var order = new Order();
+        var order = Order.Create(command.CustomerId);
         foreach (var line in command.Lines)
-            order.AddLine(line.Sku, line.Quantity, new Money(line.UnitPrice, "TWD"));
+            order.AddLine(line.Sku, line.Quantity, await prices.GetPriceAsync(line.Sku, ct));
 
         order.Place();
 
         await orders.AddAsync(order, ct);
+        await uow.SaveChangesAsync(ct);
         await publisher.PublishAsync(order.DomainEvents, ct);   // 正式環境請改用 Outbox
         order.ClearDomainEvents();
 
@@ -336,19 +378,19 @@ public sealed class PlaceOrderHandler(IOrderRepository orders, IEventPublisher p
 }
 ```
 
-> 注意「先存資料庫、再發事件」這兩步之間只要程式崩潰，就會出現訂單存了但事件沒送出的狀況，正式環境要用 Transactional Outbox，在同一個交易裡把事件寫進 outbox 資料表，再由背景程序轉送，[第五篇](/posts/ddd-domain-event-outbox/)會專門處理
+> 注意「先存資料庫、再發事件」這兩步之間只要程式崩潰，就會出現訂單存了但事件沒送出的狀況，正式環境要用 Transactional Outbox，在同一個交易裡把事件寫進 outbox 資料表，再由背景行程轉送，[第五篇](/posts/ddd-domain-event-outbox/)會專門處理
 
 ### 放進專案結構
 
 ```txt
-Ordering/
+Shop/
 ├── src/
-│   ├── Ordering.Domain/            # Order、Money、OrderPlaced、IOrderRepository，不引用 EF Core
-│   ├── Ordering.Application/       # PlaceOrderHandler、IEventPublisher
-│   ├── Ordering.Infrastructure/    # EF Core Repository、Outbox、訊息佇列
-│   └── Ordering.Api/               # Minimal API 與 DI 組裝
+│   ├── Sales.Domain/            # Order、Money、OrderPlaced、IOrderRepository，不引用 EF Core
+│   ├── Sales.Application/       # PlaceOrderHandler、IEventPublisher
+│   ├── Sales.Infrastructure/    # EF Core Repository、Outbox、訊息佇列
+│   └── Shop.Api/                # Minimal API 與 DI 組裝
 └── tests/
-    └── Ordering.Domain.Tests/      # 不需要資料庫，毫秒內跑完
+    └── Sales.Domain.Tests/      # 不需要資料庫，毫秒內跑完
 ```
 
 依賴方向整理成這張圖：
@@ -358,7 +400,7 @@ Ordering/
   <figcaption>依賴一律往內指，Infrastructure 是去實作 Domain 定義的介面，不是反過來依賴它</figcaption>
 </figure>
 
-Domain 專案沒有任何 NuGet 套件與專案參照，所以 `Order` 的規則可以直接 `new` 出來測，不需要 Mock 資料庫
+Domain 專案沒有任何 NuGet 套件與專案參照，所以 `Order` 的規則可以直接在記憶體裡測，不需要 Mock 資料庫
 
 ## When：什麼時候不要用 DDD？
 

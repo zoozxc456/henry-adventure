@@ -158,4 +158,4 @@ public class PricingService(ExchangeRateCache cache) { }
 
 - **[抽象工廠（Abstract Factory）](/posts/abstract-factory/)**、**[建造者（Builder）](/posts/builder/)**：具體工廠和 Director 常常整個應用程式只需要一個
 - **[享元（Flyweight）](/posts/flyweight/)**：同樣是共用實例，Flyweight 共用的是一大群小物件，Singleton 只有一個
-- **[門面（Facade）](/posts/facade/)**：一個子系統通常只需要一個 Facade，常常會以 Singleton 的形式存在
+- **[門面（Facade）](/posts/facade/)**：一個子系統通常只需要一個 Facade，沒有狀態時可以做成 Singleton，但只要它依賴 `DbContext` 這類 Scoped 服務，就要跟著註冊成 Scoped

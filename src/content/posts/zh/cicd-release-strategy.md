@@ -1,11 +1,11 @@
 ---
-title: CI/CD 流水線與發布策略：從 GitHub Actions、分支策略到藍綠與金絲雀
-description: "程式碼合併之後，怎麼安全又可重複地送上線：釐清 CI 與 Continuous Delivery 與 Continuous Deployment 的邊界，用 GitHub Actions 與 GitLab CI 寫完整流水線，比較 GitFlow 與 GitHub Flow 與 Trunk-based，深入 Rolling、藍綠、金絲雀、資料庫 Expand-and-Contract 與 DORA 指標"
+title: CI/CD Pipeline 與發布策略：從 GitHub Actions、分支策略到藍綠與金絲雀
+description: "程式碼合併之後，怎麼安全又可重複地送上線：釐清 CI 與 Continuous Delivery 與 Continuous Deployment 的邊界，用 GitHub Actions 與 GitLab CI 寫出 Pipeline，比較 GitFlow 與 GitHub Flow 與 Trunk-based，深入 Rolling、藍綠、金絲雀、資料庫 Expand-and-Contract 與 DORA 指標"
 pubDate: 2026-11-06
 tags: [cicd, github-actions, devops, deployment]
 series: architect-handbook
 draft: true
-seriesOrder: 14
+seriesOrder: 11
 ---
 
 沒有 CI/CD 的團隊通常長這樣：每個人在自己的分支開發好幾週，合併時衝突一大堆（整合地獄），上線靠某位資深工程師手動 SSH 進機器跑一串指令，而且只敢在週五晚上做（上線恐懼），Henry 在 .NET 專案裡看過太多次，CI/CD 的目標就是把「整合」與「部署」變成頻繁、無聊、可重複的日常
@@ -25,7 +25,7 @@ Commit 或 Merge Request 進來後依序是：Lint 與靜態檢查、Unit 與 In
 | 階段 | 目的 | 設計原則 |
 | --- | --- | --- |
 | Lint、靜態檢查 | 最便宜地擋掉格式與明顯錯誤 | 放最前面，幾十秒內給回饋 |
-| Test | 確認行為正確 | 單元測試要快，整合測試可平行化 |
+| Test | 確認行為正確 | 單元測試要快，整合測試可並行化 |
 | Build | 產出不可變的 Artifact（映像檔、二進位檔） | **只建置一次**，之後各環境共用 |
 | Scan | 找出漏洞與機密外洩 | 高風險漏洞讓 Pipeline 失敗（見 [DevSecOps 應用與容器安全](/posts/devsecops-container-security/)） |
 | Push | 存入 Registry | 以 commit SHA 標籤加 digest 追蹤，不依賴 `latest` |
@@ -44,13 +44,13 @@ Commit 或 Merge Request 進來後依序是：Lint 與靜態檢查、Unit 與 In
 | 概念 | 說明 |
 | --- | --- |
 | Workflow | `.github/workflows/*.yml`，由事件觸發（`push`、`pull_request`、`workflow_dispatch`、`schedule`） |
-| Job | 在一台 Runner 上執行的一組步驟，Job 之間預設平行，用 `needs` 建立依賴 |
+| Job | 在一台 Runner 上執行的一組步驟，Job 之間預設並行，用 `needs` 建立依賴 |
 | Step | 執行 shell 指令（`run`）或呼叫 Action（`uses`） |
 | Runner | GitHub 代管（如 `ubuntu-24.04`）或自架 |
 | Environment | 部署目標（staging、production），可設定審核者、等待時間、專屬 Secret |
 | `GITHUB_TOKEN` | 每次執行自動產生的短期權杖，權限由 `permissions` 控制 |
 
-完整 Workflow：測試、建置、推送 GHCR、分環境部署：
+Workflow 骨架：測試、建置、推送 GHCR、分環境部署（安全掃描的步驟見 [DevSecOps 應用與容器安全](/posts/devsecops-container-security/)），Action 都釘選完整 commit SHA，原因見後面的供應鏈安全：
 
 ```yaml
 # .github/workflows/ci-cd.yml
@@ -61,10 +61,10 @@ on:
     branches: [main]
   pull_request:
 
-# 同一個 PR 有新 commit 時，取消舊的執行，節省 Runner 時間
+# 同一個 PR 有新 commit 時，取消舊的執行，push 到 main 則每次自成一組、都會跑完測試
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 # 預設最小權限，各 Job 再個別放寬
 permissions:
@@ -78,8 +78,8 @@ jobs:
       matrix:
         node: [22, 24]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: ${{ matrix.node }}
           cache: npm
@@ -98,21 +98,21 @@ jobs:
       image: ${{ steps.meta.outputs.image }}
       digest: ${{ steps.push.outputs.digest }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       # GHCR 的映像檔名稱必須全小寫，但 github.repository 可能含大寫
       - id: meta
         run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
 
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - id: push
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           push: true
@@ -126,8 +126,11 @@ jobs:
     environment:
       name: staging
       url: https://staging.example.com
+    concurrency:
+      group: deploy-staging
+      cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - run: ./scripts/deploy.sh staging "${{ needs.build.outputs.image }}@${{ needs.build.outputs.digest }}"
       - run: curl -fsS --retry 5 --retry-delay 5 https://staging.example.com/healthz
 
@@ -137,34 +140,37 @@ jobs:
     environment:
       name: production
       url: https://www.example.com
-    # 部署不可中途取消，同時間只允許一個 Production 部署
+    # 部署不可中途取消，同一時間只允許一個 Production 部署
     concurrency:
       group: deploy-production
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - run: ./scripts/deploy.sh production "${{ needs.build.outputs.image }}@${{ needs.build.outputs.digest }}"
+      - run: curl -fsS --retry 5 --retry-delay 5 https://www.example.com/healthz
 ```
 
 設計重點：
 
-1. **`concurrency`**：PR 上的舊執行會被取消，Production 部署另設群組且 `cancel-in-progress: false`，避免部署做到一半被新的推送打斷
+1. **`concurrency`**：PR 上的舊執行會被取消，`main` 上的執行各自成組，前一次停在等待核准時不會擋住後面的測試，兩個部署 Job 另設群組且 `cancel-in-progress: false`，避免部署做到一半被新的推送打斷，要注意同一群組預設只保留一個等待中的執行，更早的會被取消，要全部依序執行就加 `queue: max`
 2. **`permissions`**：預設只給 `contents: read`，只有 `build` Job 拿到 `packages: write`，降低權杖外洩時的爆炸半徑
 3. **`matrix`**：同時在兩個 Node.js 版本測試，`fail-fast: false` 讓一個版本失敗時仍看得到另一個版本的結果
 4. **快取**：`setup-node` 的 `cache: npm` 快取依賴下載，`build-push-action` 的 `type=gha` 快取 Docker 層
 5. **Build Once**：部署 Job 只拿 `build` 輸出的 `image@digest`，不重新建置
-6. **Environment**：在 Repo Settings 的 Environments 為 `production` 設 Required reviewers，Job 會停在「等待核准」，Environment 專屬的 Secret 也只有該 Job 拿得到（私有 Repo 的可用功能依 GitHub 方案而定）
+6. **Environment**：在 Repo Settings 的 Environments 為 `production` 設 Required reviewers，Job 會停在「等待核准」，有多筆在等時只核准最新的一筆，以免舊版蓋掉新版，Environment 專屬的 Secret 也只有該 Job 拿得到（私有 Repo 的可用功能依 GitHub 方案而定）
 
-換成 .NET 專案，測試那一段只要把 Node 的三行換成 SDK 版本與 `dotnet` 指令，其他結構完全不用動：
+換成 .NET 專案，把 `test` Job 從 `setup-node` 到 `npm test` 的步驟換成下面這段，並拿掉 `matrix`（否則同樣的測試會跑兩次），其他 Job 不用動：
 
 ```yaml
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
         with:
           dotnet-version: 10.0.x
       - run: dotnet restore --locked-mode
       - run: dotnet build --no-restore -c Release
       - run: dotnet test --no-build -c Release
 ```
+
+`--locked-mode` 要先在專案設定 `RestorePackagesWithLockFile` 為 `true` 並提交 `packages.lock.json` 才有作用，兩者都沒有時它照樣成功，等於什麼都沒鎖
 
 **OIDC：告別長期雲端金鑰**
 
@@ -178,14 +184,14 @@ jobs:
       id-token: write     # 允許向 GitHub 申請 OIDC 權杖
       contents: read
     steps:
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: arn:aws:iam::123456789012:role/github-deploy-production
           aws-region: ap-northeast-1
       - run: aws sts get-caller-identity
 ```
 
-雲端 IAM Role 的信任政策要**限制 `sub` 條件**，例如只允許 `repo:my-org/my-app:environment:production`，否則任何能觸發 Workflow 的分支都能扮演這個角色，GCP（Workload Identity Federation）與 Azure（Federated Credentials）是相同概念
+雲端 IAM Role 的信任政策要**限制 `sub` 條件**，例如只允許 `repo:my-org/my-app:environment:production`，並檢查 `aud`，沒有 `sub` 條件時，GitHub 上任何人的 Repo 都能扮演這個角色，寫成 `repo:my-org/my-app:*` 則是自己 Repo 的任何分支都可以，2026 年 7 月 15 日之後建立、改名或轉移的 Repo，`sub` 的前段會多帶不可變的 ID（`repo:my-org@<owner-id>/my-app@<repo-id>:...`），信任政策要照自己 Repo 的實際格式寫，GCP（Workload Identity Federation）與 Azure（Federated Credentials）是相同概念
 
 **供應鏈安全：釘選第三方 Action**
 
@@ -201,7 +207,7 @@ jobs:
 
 其他必做的強化：
 
-- **`pull_request_target`**：會以「目標分支」的權限與 Secret 執行，**絕不要在其中 checkout 並執行 Fork PR 的程式碼**
+- **`pull_request_target`**：會以主 Repo 的權限與 Secret 執行（Workflow 檔固定取自預設分支），2026 年 12 月 2 日起公開 Repo 預設封鎖這個事件，要另設政策才能使用，不論公開或私有都**絕不要在其中 checkout 並執行 Fork PR 的程式碼**
 - **指令注入**：不要把未經處理的 `${{ github.event.pull_request.title }}` 這類使用者可控內容直接塞進 `run:`，先放進 `env:` 再用 `"$VAR"` 引用
 - **自架 Runner**：不要用在公開 Repo，任何人開 PR 都可能在你的機器上執行程式碼
 
@@ -245,6 +251,11 @@ build:
     - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
     - docker build -t "$IMAGE" .
     - docker push "$IMAGE"
+    # push 之後才有 digest，用 dotenv 報告把 image@sha256:... 傳給部署 Job
+    - echo "IMAGE_REF=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")" > build.env
+  artifacts:
+    reports:
+      dotenv: build.env
 
 deploy_staging:
   stage: deploy
@@ -255,11 +266,11 @@ deploy_staging:
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   script:
-    - ./scripts/deploy.sh staging "$IMAGE"
+    - ./scripts/deploy.sh staging "$IMAGE_REF"
 
 deploy_production:
   stage: deploy
-  needs: [deploy_staging]
+  needs: [build, deploy_staging]     # 也要列 build，才拿得到 IMAGE_REF
   environment:
     name: production
     url: https://www.example.com
@@ -268,13 +279,13 @@ deploy_production:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       when: manual
   script:
-    - ./scripts/deploy.sh production "$IMAGE"
+    - ./scripts/deploy.sh production "$IMAGE_REF"
 ```
 
 - **`rules`**：取代舊的 `only` 與 `except`，決定 Job 是否加入 Pipeline，`when: manual` 讓 Production 需要手動按下執行
 - **`needs`**：建立 DAG，Job 一旦依賴完成就開始，不必等整個 stage 結束
-- **`resource_group`**：同一時間只有一個 Production 部署在跑，等同 GitHub 的 `concurrency`
-- **Docker-in-Docker**：`docker:dind` 服務需要 Runner 以 privileged 模式執行，無法開 privileged 時可改用 Kaniko 或 Buildah 這類無 daemon 的建置工具
+- **`resource_group`**：同一時間只有一個 Production 部署在跑，作用類似 GitHub 的 `concurrency`，但其他 Job 會全部排隊等候，不會被取消
+- **Docker-in-Docker**：`docker:dind` 服務需要 Runner 以 privileged 模式執行，無法開 privileged 時可改用 Buildah 或 rootless BuildKit（過去常見的 Kaniko 原專案已封存，新專案不要採用）
 
 | 比較 | cache | artifacts |
 | --- | --- | --- |
@@ -295,7 +306,7 @@ deploy_production:
 | 觸發條件 | `on:` | `workflow: rules` 加上各 Job 的 `rules` |
 | 依賴關係 | `needs` | `stages` 順序加 `needs`（DAG） |
 | 可重用元件 | Marketplace Action、Reusable Workflow | `include`、CI/CD Components、`extends` |
-| 並行控制 | `concurrency` | `resource_group`、`interruptible` |
+| 併發控制 | `concurrency` | `resource_group`、`interruptible` |
 | 手動核准 | Environment Required reviewers | `when: manual` 搭配 Protected Environment |
 | 機密 | Secrets（Repo、Environment、Org） | CI/CD Variables（Protected、Masked、Scoped） |
 | 內建 Registry | GHCR（`ghcr.io`） | GitLab Container Registry（`$CI_REGISTRY`） |
@@ -387,14 +398,22 @@ spec:
         - analysis:
             templates:
               - templateName: success-rate
+            args:
+              - name: canary-hash
+                valueFrom:
+                  podTemplateHashValue: Latest
         - setWeight: 50
         - pause: {duration: 10m}
         - analysis:
             templates:
               - templateName: success-rate
+            args:
+              - name: canary-hash
+                valueFrom:
+                  podTemplateHashValue: Latest
 ```
 
-沒有設定 Traffic Router（Ingress 或 Mesh）時，Argo Rollouts 以 Pod 副本數近似 `setWeight` 的比例，接上 Nginx Ingress、Istio 或 Gateway API 後才能做到精準的請求比例
+沒有設定 Traffic Router（Gateway API 或 Mesh）時，Argo Rollouts 以 Pod 副本數近似 `setWeight` 的比例，接上 Gateway API 或 Istio 後才能做到精準的請求比例（它的 Nginx 整合依賴已退役的 ingress-nginx，新環境不要選）
 
 ## How：資料庫遷移相容性與自動回滾
 
@@ -406,12 +425,13 @@ spec:
 | 2. 雙寫 | 無 | 新版同時寫 `name` 與 `full_name`，仍讀 `name` | ✅ |
 | 3. 回填 | 分批把舊資料複製到 `full_name` | 無 | ✅ |
 | 4. 切換讀取 | 無 | 改讀 `full_name`，仍雙寫 | ✅ |
-| 5. Contract | 確認無人使用後刪除 `name` | 只寫 `full_name` | ⚠️ 刪欄位前務必確認所有舊版已下線 |
+| 5. 停寫舊欄位 | 先放寬 `name` 的 NOT NULL 限制（如果有） | 只寫 `full_name` | ✅ |
+| 6. Contract | 階段 5 的版本全數上線後刪除 `name` | 無 | ⚠️ 只能退到階段 5 的版本，更早的版本會報錯 |
 
 - 遷移與程式部署分開進行，遷移一律「先加、後刪」
 - 大表加索引用 `CREATE INDEX CONCURRENTLY`，回填分批進行，避免長時間鎖表（PostgreSQL 細節見 [效能調優與連線管理](/posts/postgresql-performance/)）
 - 破壞性變更（刪欄位、改型別）永遠延後到至少一個完整發布週期之後
-- EF Core 的 Migration 預設是一次性套用，要做 Expand-and-Contract 就得把一個 Migration 拆成多個、分別跟著不同版本發布，做法是 Migration 單獨一個 Pipeline Job，且永遠先於程式部署
+- EF Core 的 Migration 預設是一次性套用，要做 Expand-and-Contract 就得把一個 Migration 拆成多個、分別跟著不同版本發布，Migration 用獨立的 Pipeline Job 執行，不放在應用啟動或 Init Container，因為每個 Pod 都會各跑一次，時機也不同：Expand 先於程式部署，Contract 要等停用舊欄位的版本全數上線後才跑
 
 部署後驗證要看使用者實際感受到的指標，不是「Pod 有沒有起來」：
 
@@ -430,6 +450,8 @@ kind: AnalysisTemplate
 metadata:
   name: success-rate
 spec:
+  args:
+    - name: canary-hash              # 由 Rollout 傳入新版 Pod 的 hash
   metrics:
     - name: success-rate
       interval: 1m
@@ -440,10 +462,12 @@ spec:
         prometheus:
           address: http://prometheus.monitoring:9090
           query: |
-            sum(rate(http_requests_total{app="api",status!~"5.."}[2m]))
+            sum(rate(http_requests_total{app="api",rollouts_pod_template_hash="{{args.canary-hash}}",status!~"5.."}[2m]))
             /
-            sum(rate(http_requests_total{app="api"}[2m]))
+            sum(rate(http_requests_total{app="api",rollouts_pod_template_hash="{{args.canary-hash}}"}[2m]))
 ```
+
+查詢一定要只算金絲雀的流量，若只用 `app="api"` 把新舊版加在一起，10% 流量的金絲雀就算有 9% 請求失敗，整體成功率仍有 99.1%，照樣通過 99% 的門檻，`rollouts_pod_template_hash` 來自 Argo Rollouts 加在 Pod 上的 Label，Prometheus 要設定 relabel 才會帶進指標，另外金絲雀在觀察期間要有足夠的流量，沒有請求時查不到數值，分析無法通過
 
 指標從哪來、怎麼設計 SLO，見 [可觀測性三要素實戰](/posts/observability-otel/)
 
@@ -451,20 +475,21 @@ spec:
 
 ## Why：用 DORA 指標衡量交付效能
 
-DORA 研究長期追蹤軟體交付效能，歸納出四個關鍵指標，兩個衡量速度、兩個衡量穩定度：
+DORA 研究長期追蹤軟體交付效能，目前列出五個指標，前三個衡量吞吐量、後兩個衡量不穩定度（早期的說法是四個關鍵指標，沒有最後一項）：
 
 | 指標 | 衡量什麼 | 怎麼量 |
 | --- | --- | --- |
 | Deployment Frequency | 多常成功部署到 Production | 每日或每週的 Production 部署次數 |
 | Lead Time for Changes | 從 commit 到在 Production 執行要多久 | commit 時間到部署完成時間的中位數 |
+| Failed Deployment Recovery Time | 部署造成故障後多久恢復（舊稱 Time to Restore） | 故障發生到恢復的時間 |
 | Change Failure Rate | 部署後需要修復（回滾、hotfix）的比例 | 失敗部署數除以總部署數 |
-| Time to Restore | 部署造成故障後多久恢復 | 故障發生到恢復的時間，近年報告改稱 Failed Deployment Recovery Time |
+| Deployment Rework Rate | 為了處理正式環境事故而做的計畫外部署比例 | 計畫外修復部署數除以總部署數 |
 
-- 速度與穩定度並不衝突，研究一再顯示高績效團隊兩者兼具，因為**小批量、頻繁的變更**本身就更容易測試與回滾
+- 吞吐量與穩定度並不衝突，研究一再顯示高績效團隊兩者兼具，因為**小批量、頻繁的變更**本身就更容易測試與回滾
 - 指標是用來找改善方向的，不是拿來考核個人，一旦變成 KPI，就會出現「把一次部署拆成十次」的數字遊戲
-- 這四個數字都能從 CI/CD 平台的部署紀錄、Git 歷史與事件管理系統自動計算
+- 這些數字都能從 CI/CD 平台的部署紀錄、Git 歷史與事件管理系統自動計算
 
-## Lab：GHCR 映像檔流水線 與 Nginx 藍綠、金絲雀切換
+## Lab：GHCR 映像檔 Pipeline 與 Nginx 藍綠、金絲雀切換
 
 Part A 建一個最小的 Node.js 服務，用 GitHub Actions 自動測試、建置並推送映像檔到 GHCR，Part B 在本機（Ubuntu 24.04 加 Docker Engine 與 Compose 外掛）用 Nginx 模擬藍綠切換、金絲雀權重與回滾
 
@@ -555,7 +580,7 @@ git add . && git commit -m "ci: add pipeline" && git push origin main
 
 預期結果：
 
-- Actions 分頁出現 `ci-cd` 執行，`test` 會以 Node 22 與 24 兩個矩陣平行跑，通過後才執行 `build`
+- Actions 分頁出現 `ci-cd` 執行，`test` 會以 Node 22 與 24 兩個矩陣並行跑，通過後才執行 `build`
 - Repo 首頁右側 Packages 出現 `cicd-lab`，標籤為 `sha-<commit>`
 - 開一個 PR 並連續推兩次 commit，第一次的執行會被 `concurrency` 自動取消
 
@@ -580,10 +605,10 @@ bluegreen-lab/
 # compose.yaml
 services:
   blue:
-    image: hashicorp/http-echo
+    image: hashicorp/http-echo:1.0
     command: ["-listen=:5678", "-text=blue v1"]
   green:
-    image: hashicorp/http-echo
+    image: hashicorp/http-echo:1.0
     command: ["-listen=:5678", "-text=green v2"]
   nginx:
     image: nginx:stable-alpine
@@ -682,7 +707,7 @@ probe
 
 Nginx 的加權輪詢是在每個 worker 內各自計算，實際比例會在目標值附近小幅波動
 
-延伸挑戰：把 `docker compose stop green` 模擬成「新版壞掉」，在 `canary 10` 狀態下觀察 `probe` 結果，Nginx 會把失敗的請求重試到 Blue（`proxy_next_upstream` 預設對連線錯誤生效），所以用戶可能看不到錯誤，但 Nginx 的 error log 會出現大量 upstream 連線失敗，這正是金絲雀需要「指標閘門」而不只是看用戶回報的原因：
+延伸挑戰：把 `docker compose stop green` 模擬成「新版壞掉」，在 `canary 10` 狀態下觀察 `probe` 結果，Nginx 會把失敗的請求重試到 Blue（`proxy_next_upstream` 預設對連線錯誤生效），所以用戶可能看不到錯誤，但 Nginx 的 error log 會留下 upstream 連線失敗的紀錄（數量不多，因為預設失敗一次就暫停使用該節點 10 秒），這正是金絲雀需要「指標閘門」而不只是看用戶回報的原因：
 
 ```bash
 docker compose logs nginx | grep -i "connect() failed" | tail -5
@@ -710,7 +735,7 @@ GitHub 上的 Lab Repo 與 GHCR 套件請在網頁上自行刪除
 **技能**
 
 - 把本文的 Workflow 改為用 OIDC 登入任一雲端（AWS、GCP、Azure），並在雲端端限制只有 `main` 分支的 `production` Environment 能扮演部署角色
-- 把 Repo 中所有第三方 Action 改為釘選完整 commit SHA，並設定 Dependabot 自動提出更新 PR
+- 檢查自己的 Repo，把仍以 tag 引用的 Action 全部改為釘選完整 commit SHA，並設定 Dependabot 自動提出更新 PR
 
 **情境**
 
@@ -718,7 +743,7 @@ GitHub 上的 Lab Repo 與 GHCR 套件請在網頁上自行刪除
 
 ## 重點整理
 
-- **Pipeline 設計**：快速回饋放前面（Lint、單元測試），昂貴的檢查平行化，Pipeline 應在 10 分鐘內給出結果，Build Once, Deploy Many，以 digest 推進同一個 Artifact，環境差異只存在於設定，`permissions` 預設唯讀、OIDC 取代長期金鑰、第三方 Action 釘選 SHA
+- **Pipeline 設計**：快速回饋放前面（Lint、單元測試），昂貴的檢查並行化，Pipeline 應在 10 分鐘內給出結果，Build Once, Deploy Many，以 digest 推進同一個 Artifact，環境差異只存在於設定，`permissions` 預設唯讀、OIDC 取代長期金鑰、第三方 Action 釘選 SHA
 - **分支策略**：沒有多版本維護需求就優先選 GitHub Flow 或 Trunk-based，分支越短命越好，未完成的功能用 Feature Flag 隱藏並記得移除
 - **發布策略**：先把 Rolling Update 做對（readiness probe、優雅關閉），再依風險導入藍綠或金絲雀，資料庫變更一律向後相容，以真實使用者指標作為閘門自動回滾，用 DORA 指標追蹤交付效能的趨勢
 

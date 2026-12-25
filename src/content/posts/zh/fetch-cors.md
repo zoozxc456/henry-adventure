@@ -13,7 +13,7 @@ seriesOrder: 4
 
 ## 同源政策：為什麼要擋
 
-來源由協定、網域與 port 三者組成，三者只要有一個不同，就是不同來源，同源政策（Same-Origin Policy）規定：一個來源的頁面，預設不能讀取另一個來源的回應內容
+來源由協定、主機與連接埠（port）三者組成，三者只要有一個不同，就是不同來源，同源政策（Same-Origin Policy）規定：一個來源的頁面，預設不能讀取另一個來源的回應內容
 
 這個限制是為了保護使用者：你打開銀行網站，然後在另一個分頁打開一個惡意網站，惡意網站的 JavaScript 不應該能帶著你的 Cookie 去讀取銀行的資料
 
@@ -27,7 +27,7 @@ seriesOrder: 4
 no-cors-header: error: Failed to fetch
 ```
 
-請求其實已經送到伺服器，伺服器也回應了 `plain`，但瀏覽器發現回應沒有告訴它「這個來源可以讀取」，於是拒絕把內容交給 JavaScript，DevTools 的 Network 面板會看到 200 狀態碼，但主控台會顯示 CORS 相關的錯誤訊息
+請求其實已經送到伺服器，伺服器也回應了 `plain`，但瀏覽器發現回應沒有告訴它「這個來源可以讀取」，於是拒絕把內容交給 JavaScript，Chrome 的 Network 面板會在 Status 欄顯示 `CORS error`，主控台則會說明是缺少哪個標頭
 
 ## 簡單請求與預檢請求
 
@@ -61,9 +61,39 @@ const res = await fetch('http://localhost:4601/cred', {
 
 同一個請求，伺服器若回應 `Access-Control-Allow-Origin: *` 加上 `Allow-Credentials: true`，瀏覽器會拒絕，這次的測試結果是 `credentials-star` 失敗，而 `credentials-origin` 成功回傳 `origin`，這是 CORS 最容易搞混的規則之一：`*` 在不帶憑證時很方便，但一旦涉及 Cookie，就必須寫明確的來源
 
+這兩個條件只管 CORS，Cookie 會不會送出還要看請求是同站還是跨站：同來源要求協定、主機、連接埠都相同，同站只要求可註冊網域與協定相同，所以 `localhost` 的兩個 port 是不同來源、但屬於同站，本機測試看不出跨站的限制，正式環境的差別如下：
+
+- **同站**（例如 `https://app.example.com` 呼叫 `https://api.example.com`）：`SameSite=Lax` 的 Cookie 照樣會送出，滿足上面的 CORS 條件就夠了
+- **跨站**（前後端的可註冊網域不同）：Cookie 必須設成 `SameSite=None; Secure` 才會送出，而且瀏覽器仍可能封鎖第三方 Cookie，Safari 預設就會全部封鎖，所以不要把登入狀態建立在跨站 Cookie 上，細節見 [CSRF 與 SameSite](/posts/csrf-samesite-cookie/)
+
 ## 常見的正確設定
 
-伺服器端的設定通常要依來源白名單處理，而不是把 `*` 寫死，以下是 Express 風格的概念，核心是檢查請求的 `Origin` 是否在允許清單中：
+伺服器端的設定通常要依來源白名單處理，而不是把 `*` 寫死，以下用 Express 示範，核心是檢查請求的 `Origin` 是否在允許清單中：
+
+```ts
+import express from 'express'
+
+const app = express()
+const allowedOrigins = new Set(['https://blog.example.com', 'https://admin.example.com'])
+
+app.use((req, res, next) => {
+  res.vary('Origin') // 不論是否放行都要加
+  const origin = req.headers.origin
+  if (origin && allowedOrigins.has(origin)) {
+    res.set('Access-Control-Allow-Origin', origin)
+    res.set('Access-Control-Allow-Credentials', 'true')
+    res.set('Access-Control-Allow-Methods', 'GET, POST')
+    res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization')
+  }
+  if (req.method === 'OPTIONS') {
+    res.sendStatus(204) // 預檢到這裡結束，不進入路由
+    return
+  }
+  next()
+})
+```
+
+來源在清單內時，回應會帶上這些標頭：
 
 ```http
 Access-Control-Allow-Origin: https://blog.example.com
@@ -72,6 +102,8 @@ Access-Control-Allow-Headers: Content-Type, Authorization
 Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
+
+**不要省略比對、把請求的 `Origin` 原樣回傳**，搭配 `Allow-Credentials: true` 等於對所有網站開放，任何頁面都能帶著使用者的 Cookie 讀取回應
 
 `Vary: Origin` 很重要：當伺服器會因為來源不同而回應不同的 `Access-Control-Allow-Origin`，快取層（例如 CDN）必須知道要依來源分開快取，否則 A 網站的快取回應可能被 B 網站拿到
 
@@ -92,7 +124,7 @@ export default defineConfig({
 })
 ```
 
-代理只影響開發環境，正式環境仍然需要正確的 CORS 設定，或讓前後端共用同一個網域，這也是為什麼「開發時能跑，部署後壞掉」是 CORS 的典型症狀
+代理只影響開發環境，正式環境仍然需要正確的 CORS 設定，或讓前後端共用同一個來源，這也是為什麼「開發時能跑，部署後壞掉」是 CORS 的典型症狀
 
 ## 常見陷阱
 

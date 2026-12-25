@@ -1,6 +1,6 @@
 ---
-title: SSR 還是 CSR？渲染模式選型與 Nuxt 3 混合渲染
-description: "首屏慢、SEO 抓不到、伺服器又不想太貴，這篇從 Web 渲染演進講起，拆解 CSR、SSR、Hydration 的運作，再用 Nuxt 3 的 routeRules 做路由級的混合渲染與選型決策"
+title: SSR 還是 CSR？渲染模式選型與 Nuxt 4 混合渲染
+description: "首屏慢、SEO 抓不到、伺服器又不想太貴，這篇從 Web 渲染演進講起，拆解 CSR、SSR、Hydration 的運作，再用 Nuxt 4 的 routeRules 做路由級的混合渲染與選型決策"
 pubDate: 2026-11-06
 tags: [nuxt, vue, frontend, seo]
 series: frontend-performance
@@ -11,7 +11,7 @@ seriesOrder: 1
 
 ## Why：渲染架構一直在三方之間擺盪
 
-Web 渲染技術的演進，就是在「伺服器負載」、「網路頻寬」、「用戶端算力」之間找平衡：
+Web 渲染技術的演進，就是在「伺服器負載」、「網路頻寬」、「客戶端算力」之間找平衡：
 
 | 年代 | 主流做法 | 特徵 |
 | --- | --- | --- |
@@ -45,7 +45,7 @@ CSR 的哲學是：伺服器只託管靜態檔，渲染、狀態、API 請求全
 
 ## What：SSR 與 Hydration
 
-SSR 的哲學是：請求進來時，Node.js 伺服器先跑組件程式、打後端 API，輸出組好的完整 HTML，連同初始狀態一起送給瀏覽器
+SSR 的哲學是：請求進來時，Node.js 伺服器先跑元件程式、打後端 API，輸出組好的完整 HTML，連同初始狀態一起送給瀏覽器
 
 1. **瀏覽器請求 `/products/1`**
 2. **Nuxt 伺服器呼叫後端 API**：透過 `useFetch` 拿資料
@@ -60,15 +60,15 @@ Hydration 是 SSR 和 CSR 之間的橋：伺服器給的靜態 HTML 先畫出來
 如果伺服器渲染出來的 HTML 和瀏覽器重新算出來的 Virtual DOM 不一樣，Vue 會發出警告，嚴重時甚至丟掉既有 DOM 重畫，白白浪費效能，常見原因：
 
 - **時間不一致**：兩端各自呼叫 `Date.now()`、`new Date()`，結果不同
-- **讀取瀏覽器專屬物件**：伺服器上沒有 `window`、`document`、`localStorage`
+- **依執行環境渲染不同內容**：用 `typeof window` 之類的判斷，讓兩端輸出不同的 HTML（在伺服器端直接讀 `window`、`document` 則是另一種問題，會直接報錯）
 - **隨機值**：兩端各產生一次亂數 ID
 
-## How：Nuxt 3 的 SSR 實務
+## How：Nuxt 4 的 SSR 實務
 
-Nuxt 3 的 `useFetch`、`useAsyncData` 會在 SSR 時於伺服器端執行，資料序列化進 HTML，瀏覽器 Hydration 時直接重用，不會再打一次 API
+Nuxt 4 的 `useFetch`、`useAsyncData` 會在 SSR 時於伺服器端執行，資料序列化進 HTML，瀏覽器 Hydration 時直接重用，不會再打一次 API
 
 ```vue
-<!-- pages/products/[id].vue -->
+<!-- app/pages/products/[id].vue -->
 <template>
   <div class="product-page">
     <div v-if="pending">載入中...</div>
@@ -86,20 +86,32 @@ Nuxt 3 的 `useFetch`、`useAsyncData` 會在 SSR 時於伺服器端執行，資
 <script setup lang="ts">
 const route = useRoute()
 
-const { data: product, pending } = await useFetch(`/api/products/${route.params.id}`, {
+const { data: product, pending, error } = await useFetch(`/api/products/${route.params.id}`, {
   key: `product-${route.params.id}`,
 })
+
+// 失敗時回傳對應的狀態碼，搜尋引擎才不會把空白頁當成正常頁面
+if (error.value) {
+  throw createError({
+    status: error.value.status ?? 500,
+    statusText: 'Product unavailable',
+    fatal: true,
+  })
+}
 
 // SSR 階段就把 meta 寫進 HTML，社群分享抓得到
 useSeoMeta({
   title: () => product.value?.name ?? '商品詳情',
   ogTitle: () => product.value?.name,
   description: () => product.value?.description,
+  ogDescription: () => product.value?.description,
+  // 分享縮圖，要用絕對網址
+  ogImage: () => product.value?.imageUrl,
 })
 </script>
 ```
 
-> `pending` 是 Nuxt 3 時期的命名，較新版本也提供 `status`，升級時留意一下官方文件
+> 本篇以 Nuxt 4 為準，Nuxt 3 已在 2026 年 7 月 31 日終止支援，不再有安全修補，另外，Nuxt 4 的 `pending` 只在請求進行中為 `true`，要分辨 `idle`、`success`、`error` 時用 `status`
 
 ## How：用 routeRules 做混合渲染
 
@@ -110,7 +122,7 @@ useSeoMeta({
 - **Edge Rendering**：部署到 Cloudflare Workers、Vercel Edge，在離使用者近的地方渲染，降低 TTFB
 - **Route-Level Rendering**：在設定檔依路由決定用哪一種
 
-Nuxt 3 的 `routeRules` 一個檔案就能搞定：
+Nuxt 4 的 `routeRules` 一個檔案就能搞定：
 
 ```ts
 // nuxt.config.ts
@@ -122,11 +134,13 @@ export default defineNuxtConfig({
     '/products/**': { swr: 3600 },
     // 後台：關閉 SSR，純 CSR
     '/admin/**': { ssr: false },
-    // API 代理
-    '/api/**': { cors: true },
+    // API：代理到後端服務
+    '/api/**': { proxy: 'https://api.example.com/**' },
   },
 })
 ```
+
+`swr` 的快取由所有使用者共用，只適合不分使用者的公開內容，而且價格、庫存可能是舊的，不能接受就縮短時間，或在瀏覽器端另外取得
 
 ## Which：CSR、SSR、SSG 指標對照
 
@@ -135,7 +149,7 @@ export default defineNuxtConfig({
 | SEO | 較差，看爬蟲能不能跑 JS | 極佳，直接輸出完整 HTML | 極佳，靜態 HTML |
 | TTFB | 極快，只回靜態檔 | 較慢，要等 Node.js 和 API | 極快，CDN 命中 |
 | FCP / LCP | 較慢，要等 JS 和 API | 極快，拿到 HTML 就畫 | 極快 |
-| TTI | 和 FCP 差不多 | 可能晚於 FCP，要等 Hydration | 可能晚於 FCP |
+| 可互動時間 | 和 FCP 差不多 | 可能晚於 FCP，要等 Hydration | 可能晚於 FCP |
 | 維運成本 | 極低，CDN 託管 | 較高，要養 CPU 密集的 Node.js | 極低，CDN 託管 |
 | 開發複雜度 | 低 | 中高，要處理 Mismatch 和 Node.js 限制 | 中等 |
 
@@ -144,7 +158,7 @@ export default defineNuxtConfig({
 選型不要追熱點，依序問四個問題：
 
 1. **這個頁面需要 SEO 或社群分享（OG 標籤）嗎？** 不需要就選 CSR，例如管理後台、SaaS 工具、內部系統
-2. **內容即時性和個人化要求高嗎？** 不高（部落格、文件、官網）就往靜態走，高（電商、新聞、社群）就往 SSR 走
+2. **內容即時性和個人化要求高嗎？** 不高（部落格、官網、商品介紹）就往靜態走，高（即時庫存、個人化推薦、社群動態）就往 SSR 走
 3. **靜態這條路：資料量大到建置太久嗎？** 不會就 SSG，會就 ISR / SWR
 4. **SSR 這條路：伺服器資源和維運預算夠嗎？** 夠就完整 SSR，不夠就 Hybrid，核心頁 SSR，其他 CSR
 
@@ -155,13 +169,13 @@ export default defineNuxtConfig({
 
 ## Where：三個落地建議
 
-- **混合渲染是現代解答**：C 端商品頁走 SSR / SWR，權限嚴格的 B 端後台關掉 SSR，資源和效能兩邊都顧到
-- **SSR 前面一定要有快取**：Node.js 服務前加 Nginx 或 CDN 快取，流量暴增時才不會把 Event Loop 塞爆
+- **混合渲染是現代解答**：C 端商品頁走 SWR，需要即時資料的頁面走 SSR，權限嚴格的 B 端後台關掉 SSR，資源和效能兩邊都顧到
+- **公開頁面的 SSR 前面要有快取**：Node.js 服務前加 Nginx 或 CDN 快取，流量暴增時才不會把 Event Loop 塞爆，含登入者資料的頁面則要回 `private` 或 `no-store`，不能進共用快取，否則 A 使用者的頁面可能送給 B 使用者，標頭寫法見[前端快取與 CDN](/posts/frontend-caching-cdn/)
 - **嚴格區分 Server 與 Client 邏輯**：不支援 SSR 的套件一律包進 `<ClientOnly>`
 
 ## 自我檢查
 
-- 為什麼 SSR 的 FCP 很快，TTI 卻可能比 FCP 晚？
+- 為什麼 SSR 的 FCP 很快，頁面卻可能還不能互動？
 - 列出兩種會造成 Hydration Mismatch 的寫法，以及怎麼修
 - `useFetch` 為什麼不會在瀏覽器重複打一次 API？
 - 一個同時有官網、商品頁、會員後台的專案，`routeRules` 你會怎麼配？

@@ -1,25 +1,25 @@
 ---
 title: Docker 容器化實戰：Namespace、Cgroups、Dockerfile 到 Compose
-description: "容器不是輕量級 VM，而是被隔離的 Linux 進程，這篇從 Namespace 與 Cgroups 講起，拆解映像檔分層與 BuildKit，整理多階段建置、映像檔瘦身、Volume 與 Compose 編排的生產級寫法，最後用一個 Lab 全部串起來"
+description: "容器不是輕量級 VM，而是被隔離的 Linux 行程，這篇從 Namespace 與 Cgroups 講起，拆解映像檔分層與 BuildKit，整理多階段建置、映像檔瘦身、Volume 與 Compose 編排的生產級寫法，最後用一個 Lab 全部串起來"
 pubDate: 2026-11-06
 tags: [docker, containers, dotnet, devops]
 series: architect-handbook
 draft: true
-seriesOrder: 7
+seriesOrder: 4
 ---
 
 「在我電腦上明明可以跑」是軟體交付最古老的難題，程式碼一樣，但 OS 版本、函式庫、環境變數各不相同，容器把程式和所有執行期依賴打包成一個不可變的映像檔，讓開發、測試、正式環境跑的是同一份東西
 
 Henry 剛開始用 Docker 時，把它當成「比較快的 VM」，直到遇到容器記憶體吃光整台主機、`docker stop` 每次都要等 10 秒、映像檔肥到 1GB，才回頭把原理補齊，範例以 Ubuntu 24.04 加官方 apt 套件庫的 Docker Engine 為準，主機使用 cgroup v2
 
-## What：容器是被隔離的進程
+## What：容器是被隔離的行程
 
 | 比較 | 虛擬機 | 容器 |
 | --- | --- | --- |
 | 隔離層級 | 硬體虛擬化，每台有自己的核心 | 作業系統層級，**與主機共用核心** |
-| 啟動時間 | 數十秒到數分鐘 | 毫秒到數秒，只是啟動一個進程 |
+| 啟動時間 | 數十秒到數分鐘 | 毫秒到數秒，只是啟動一個行程 |
 | 映像大小 | GB 等級 | MB 到數百 MB |
-| 資源開銷 | 每台都要預留記憶體給 Guest OS | 幾乎等同直接執行進程 |
+| 資源開銷 | 每台都要預留記憶體給 Guest OS | 幾乎等同直接執行行程 |
 | 安全邊界 | 強，Hypervisor 隔離 | 較弱，核心漏洞可能影響所有容器 |
 | 跨 OS | Linux 主機可以跑 Windows VM | Linux 容器需要 Linux 核心，Mac / Windows 上的 Docker Desktop 背後其實跑了一台 Linux VM |
 
@@ -36,11 +36,11 @@ Henry 剛開始用 Docker 時，把它當成「比較快的 VM」，直到遇到
 
 ## How：Namespace 決定看得到什麼
 
-容器裡的進程以為自己是 PID 1、有自己的網卡和 hostname，其實它只是主機上一個普通進程
+容器裡的行程以為自己是 PID 1、有自己的網卡和 hostname，其實它只是主機上一個普通行程
 
 | Namespace | 隔離什麼 | Docker 預設 | 容器內的效果 |
 | --- | --- | --- | --- |
-| PID | 進程編號 | 獨立 | 主程式是 PID 1，看不到主機其他進程 |
+| PID | 行程編號 | 獨立 | 主程式是 PID 1，看不到主機其他行程 |
 | NET | 網卡、IP、路由、Port | 獨立（bridge） | 自己的 `eth0` 和 IP |
 | MNT | 掛載點 | 獨立 | `/` 是映像檔內容 |
 | UTS | hostname | 獨立 | 預設是容器 ID 前 12 碼 |
@@ -85,7 +85,7 @@ docker info --format '{{.CgroupDriver}} / cgroup v{{.CgroupVersion}}'   # 預期
 
 `docker run --memory 256m --cpus 0.5` 說穿了，就是把數字寫進這幾個檔案
 
-> 不設記憶體上限就是允許吃光主機，`memory.max` 預設是 `max`，容器記憶體洩漏時，最後可能由主機的 OOM Killer 隨機挑進程殺，連 sshd 或資料庫都會遭殃，被 cgroup OOM Kill 的容器以 **exit code 137** 結束，`docker inspect -f '{{.State.OOMKilled}}' <容器>` 會是 `true`
+> 不設記憶體上限就是允許吃光主機，`memory.max` 預設是 `max`，容器記憶體洩漏時，最後由主機的 OOM Killer 依 `oom_score` 挑行程殺，記憶體用量大的資料庫往往先遭殃，不一定是洩漏的那個容器，被 cgroup OOM Kill 的容器以 **exit code 137** 結束，`docker inspect -f '{{.State.OOMKilled}}' <容器>` 會是 `true`
 
 .NET 從 Core 3.0 起就會讀 cgroup 限制來決定 GC 堆積上限和執行緒數量，所以在容器裡設好 `--memory`，GC 會自己收斂，不用額外調參數
 
@@ -122,10 +122,10 @@ RUN tar -xzf /tmp/sdk.tar.gz -C /opt && rm /tmp/sdk.tar.gz
 
 Docker Engine 23.0 起 BuildKit 是預設建置器：
 
-- **平行建置**：互不依賴的 Stage 同時建置，用不到的 Stage 直接跳過
+- **並行建置**：互不依賴的 Stage 同時建置，用不到的 Stage 直接跳過
 - **Cache Mount**：`RUN --mount=type=cache` 讓套件下載快取跨建置保留，但不寫進映像檔
 - **Secret Mount**：`RUN --mount=type=secret` 建置時安全使用私有 Token，不留在任何一層
-- **遠端快取**：`--cache-to` / `--cache-from` 把快取推到 Registry，CI 每次都是新機器也能命中，CI 整合在 [CI/CD 流水線與發布策略](/posts/cicd-release-strategy/)
+- **遠端快取**：`--cache-to` / `--cache-from` 把快取推到 Registry，CI 每次都是新機器也能命中，CI 整合在 [CI/CD Pipeline 與發布策略](/posts/cicd-release-strategy/)
 
 Dockerfile 第一行建議寫 `# syntax=docker/dockerfile:1`，讓 BuildKit 用最新的穩定版語法
 
@@ -154,18 +154,20 @@ COPY . .
 # .dockerignore
 .git
 .gitignore
-node_modules
-dist
-bin
-obj
-*.log
-.env
-.env.*
+**/node_modules
+**/dist
+**/bin
+**/obj
+**/*.log
+**/.env
+**/.env.*
 Dockerfile*
 compose*.yaml
 .vscode
 coverage
 ```
+
+規則以 Context 根目錄為準，只寫 `bin` 或 `.env` 擋不到 `Api/bin`、`Api/.env`，要加 `**/` 才會比對每一層，尤其 `obj` 沒擋掉時，`COPY . .` 會用本機的版本蓋掉容器裡剛還原的結果
 
 **多階段建置**
 
@@ -175,7 +177,7 @@ Go 服務靜態編譯加 Distroless 的版本：
 
 ```dockerfile
 # syntax=docker/dockerfile:1
-FROM golang:1.25 AS build
+FROM golang:1.27 AS build
 WORKDIR /src
 
 COPY go.mod go.sum ./
@@ -221,9 +223,11 @@ EXPOSE 8080
 ENTRYPOINT ["dotnet", "Api.dll"]
 ```
 
-chiseled 映像檔沒有 Shell 和套件管理器，概念上和 Distroless 一樣，.NET 8 起的官方映像檔預設聽 8080，並內建非 root 的 `app` 使用者（`$APP_UID`），實際可用的標籤請以 MCR 上的清單為準
+chiseled 映像檔沒有 Shell 和套件管理器，概念上和 Distroless 一樣，.NET 8 起的官方映像檔預設聽 8080，並內建非 root 的 `app` 使用者（`$APP_UID`）
 
-Node.js 則把正式依賴和建置分成兩個 Stage，讓 BuildKit 平行跑：
+> 一般的 chiseled 映像檔不含 ICU 和時區資料，只能跑 Globalization Invariant 模式，`TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei")` 會丟例外，需要時區或多語系格式就改用 `aspnet:10.0-noble-chiseled-extra`
+
+Node.js 則把正式依賴和建置分成兩個 Stage，讓 BuildKit 並行跑：
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -309,8 +313,10 @@ docker run -d -v "$PWD/nginx.conf:/etc/nginx/nginx.conf:ro" -p 127.0.0.1:8080:80
 docker run -d --tmpfs /tmp:size=64m myapp
 
 # 腳本裡推薦用 --mount，參數錯了會直接報錯
-docker run -d --mount type=volume,source=pgdata,target=/var/lib/postgresql/data postgres:17
+docker run -d --mount type=volume,source=uploads,target=/data myapp
 ```
+
+> 資料庫的 Volume 同一時間只能掛給一個執行中的資料庫容器，PostgreSQL 靠鎖檔防止重複啟動，但兩個容器的 PID 和 IPC Namespace 各自獨立，這道檢查可能失效，兩個實例同時寫同一份 `pgdata` 會毀損資料，要換容器先停掉舊的
 
 > Bind Mount 的 UID 不一致：容器內以 UID 1000 執行，寫入主機上 UID 1001 的目錄就會 Permission denied，解法是讓兩邊 UID 對齊（`docker run --user "$(id -u):$(id -g)"`），或改用 Named Volume，權限觀念見 [Linux 系統與 CLI 自動化](/posts/linux-cli-automation/)
 
@@ -354,18 +360,20 @@ services:
     depends_on:
       db:
         condition: service_healthy   # db 健康檢查通過才啟動 api
-        restart: true                # db 重啟時 api 跟著重啟
+        restart: true                # 用 Compose 重啟或更新 db 時，api 跟著重啟
   db:
     image: postgres:17
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U app -d app"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U app -d app"]
       interval: 5s
       timeout: 3s
       retries: 10
       start_period: 10s
 ```
 
-Compose 先啟動 db，每 5 秒跑一次 `pg_isready`，回報 healthy 之後才啟動 api，api 一起來就連得上
+Compose 先啟動 db，每 5 秒跑一次 `pg_isready`，回報 healthy 之後才啟動 api，`-h 127.0.0.1` 不能省，官方映像檔第一次初始化時會先起一個只聽 Unix Socket 的暫時伺服器，不指定的話會太早回報 healthy
+
+`service_healthy` 只管第一次啟動，db 之後當掉、由 restart policy 自動拉起時，api 不會跟著重啟，應用本身仍要有連線重試
 
 | condition | 意義 |
 | --- | --- |
@@ -420,8 +428,10 @@ Compose 適合單機部署、開發和測試，需要跨主機排程、自動擴
 ```
 
 ```bash
-sudo systemctl restart docker   # 只對之後新建的容器生效，既有容器要重建
+sudo systemctl restart docker   # 會停掉所有容器，設定只對之後新建的容器生效，既有容器要重建
 ```
+
+> 重啟 Docker daemon 預設會停掉這台主機上**所有**執行中的容器，沒設 restart policy 的不會自己回來，正式環境要排維護時段，或先在 `daemon.json` 加 `"live-restore": true`，用 `sudo systemctl reload docker` 載入，之後重啟 daemon 時容器會繼續跑
 
 也可以改用 `"log-driver": "local"`，預設就會輪替並壓縮，要集中收集日誌請看 [可觀測性三要素](/posts/observability-otel/)
 
@@ -431,7 +441,7 @@ sudo systemctl restart docker   # 只對之後新建的容器生效，既有容�
 docker system df                              # 映像檔、容器、Volume、建置快取各佔多少
 docker image prune                            # 懸空映像檔
 docker image prune -a --filter "until=168h"   # 超過 7 天且沒被使用的映像檔
-docker builder prune --keep-storage 10GB      # 建置快取只留 10GB
+docker builder prune --reserved-space 10GB    # 建置快取只留 10GB，舊版參數叫 --keep-storage
 docker container prune                        # 已停止的容器
 ```
 
@@ -440,11 +450,11 @@ docker container prune                        # 已停止的容器
 `docker stop` 先送 SIGTERM，等 10 秒（`-t` 可調）再送 SIGKILL，容器內的 PID 1 有兩個特殊之處：
 
 1. **核心不會對 PID 1 套用訊號的預設行為**：程式沒自己註冊 SIGTERM 處理，SIGTERM 會被忽略，只能等 10 秒被強制殺掉
-2. **PID 1 要負責回收殭屍進程**：主程式產生子進程卻不 `wait()`，殭屍會越積越多
+2. **PID 1 要負責回收殭屍行程**：主程式產生子行程卻不 `wait()`，殭屍會越積越多
 
 | 寫法 | PID 1 是誰 | 結果 |
 | --- | --- | --- |
-| `CMD node server.js`（Shell form） | `/bin/sh -c` | SIGTERM 送給 sh，不一定轉給 node，每次關閉都等滿 10 秒 |
+| `CMD node server.js`（Shell form） | `/bin/sh -c` | sh 不會轉發 SIGTERM，要等滿 10 秒，有些 Shell 會直接 exec 成 node，行為不固定，不要賭 |
 | `CMD ["node", "server.js"]`（Exec form） | node | 收得到 SIGTERM，但程式要自己處理 |
 | Exec form + `docker run --init`（Compose 寫 `init: true`） | tini | tini 轉送訊號並回收殭屍，最省心 |
 
@@ -455,7 +465,7 @@ process.on('SIGTERM', () => {
 });
 ```
 
-ASP.NET Core 的 Generic Host 預設就會處理 SIGTERM，用 Exec form 啟動即可，關機等待時間可以用 `HostOptions.ShutdownTimeout` 調整，記得比 `docker stop -t` 短
+ASP.NET Core 的 Generic Host 預設就會處理 SIGTERM，但要用 Exec form 啟動，而且關機等待時間 `HostOptions.ShutdownTimeout` 預設是 30 秒（.NET 6 起），比 `docker stop` 的 10 秒長，跑得久的請求會被 SIGKILL 砍斷，要嘛用 `docker stop -t 35`（Compose 寫 `stop_grace_period: 35s`），要嘛把 `ShutdownTimeout` 降到 10 秒以下
 
 | `--restart` | 行為 | 建議 |
 | --- | --- | --- |
@@ -518,7 +528,7 @@ func main() {
 // go.mod
 module demo
 
-go 1.25
+go 1.27
 ```
 
 ```txt
@@ -532,7 +542,7 @@ db_password.txt
 
 ```dockerfile
 # Dockerfile.naive
-FROM golang:1.25
+FROM golang:1.27
 WORKDIR /src
 COPY . .
 RUN go build -o /app .
@@ -540,9 +550,9 @@ CMD ["/app"]
 ```
 
 ```dockerfile
-# Dockerfile
 # syntax=docker/dockerfile:1
-FROM golang:1.25 AS build
+# Dockerfile（syntax 一定要在第一行，前面有註解就會失效）
+FROM golang:1.27 AS build
 WORKDIR /src
 # 這個範例沒有外部依賴，有依賴的專案要一併 COPY go.sum 並先 go mod download
 COPY go.mod ./
@@ -656,7 +666,7 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U app -d app"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U app -d app"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -683,6 +693,7 @@ secrets:
 > `postgres:18` 起官方映像檔的預設資料目錄改成帶版本號的路徑，並建議把 Volume 掛到 `/var/lib/postgresql` 而不是 `/var/lib/postgresql/data`，升級主版本前一定要讀映像檔的 Release Notes，掛錯路徑資料會寫進容器的可寫層，容器一刪就沒了，這個 Lab 用 `postgres:17` 和傳統路徑
 
 ```bash
+docker rm -f limited                    # Step 3 的容器還佔著 8080，不移除 app 會啟動失敗
 openssl rand -base64 24 > db_password.txt
 docker compose up -d --build --wait
 docker compose ps                       # app 和 db 都是 (healthy)
@@ -742,7 +753,7 @@ cd ~ && rm -rf ~/docker-lab
 
 ## 重點整理
 
-- **核心原理**：容器是被 Namespace 隔離、被 Cgroups 限制的進程，懂這點就能用 `nsenter`、`/proc`、`/sys/fs/cgroup` 除錯，每個正式容器都要設記憶體上限，把 exit code 137 加 `OOMKilled=true` 納入告警
+- **核心原理**：容器是被 Namespace 隔離、被 Cgroups 限制的行程，懂這點就能用 `nsenter`、`/proc`、`/sys/fs/cgroup` 除錯，每個正式容器都要設記憶體上限，把 exit code 137 加 `OOMKilled=true` 納入告警
 - **Dockerfile**：多階段建置、Distroless 或 slim、非 root 使用者三件套，指令依變動頻率排列，搭配 `.dockerignore` 和 Cache Mount，機密只走 Secret Mount
 - **資料與編排**：狀態放 Named Volume，資料庫備份用原生工具，Compose 用 `healthcheck` 加 `service_healthy` 管啟動順序，`daemon.json` 設日誌輪替，定期看 `docker system df`
 

@@ -39,7 +39,9 @@ it('textContent 不會解析 HTML，惡意內容只會是文字', () => {
 
 `onerror` 是在圖片載入失敗時執行的屬性，只要 HTML 被解析，攻擊就會發生，`textContent` 把整段當成文字節點，完全不經過 HTML 解析器
 
-同樣的道理也適用於 React 與 Vue 的模板插值（`{{ }}`），它們預設都會做轉義，危險的寫法是 Vue 的 `v-html`、React 的 `dangerouslySetInnerHTML`，它們的名字就是在提醒你要小心
+同樣的道理也適用於 React 的 `{ }` 與 Vue 的 `{{ }}` 插值，它們預設都會做轉義，危險的寫法是 Vue 的 `v-html`、React 的 `dangerouslySetInnerHTML`，它們的名字就是在提醒你要小心
+
+伺服器端樣板則要看資料放在哪裡：HTML 內文與屬性交給樣板引擎的自動轉義，放進 URL 或內嵌在 `<script>` 裡的 JSON 需要各自的編碼方式
 
 ## 第二層：富文本要先清理
 
@@ -72,18 +74,20 @@ it('DOMPurify 會移除 onerror 但保留安全的標籤', () => {
 內容安全政策（Content Security Policy）是一個 HTTP 回應標頭，告訴瀏覽器哪些來源的腳本可以執行，它的目標是即使前兩層有漏洞，攻擊者注入的腳本也無法執行：
 
 ```http
-Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-RANDOM'
+Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-RANDOM'; object-src 'none'; base-uri 'none'
 ```
 
-`'self'` 只允許同網站的腳本檔案，`'nonce-RANDOM'` 允許帶有相同 nonce 屬性的內聯腳本，nonce 必須每次回應都隨機產生，攻擊者無法預測，所以注入的腳本沒有正確的 nonce，瀏覽器會拒絕執行
+`'self'` 只允許同來源（協定、主機、連接埠都相同）的腳本檔案，子網域不算在內，`'nonce-RANDOM'` 允許帶有相同 nonce 屬性的內聯腳本，nonce 必須每次回應都隨機產生，攻擊者無法預測，所以注入的腳本沒有正確的 nonce，瀏覽器會拒絕執行
 
-在本機用 Node.js 搭配 `Content-Security-Policy` 標頭做了實測，頁面包含三種腳本：
+`object-src 'none'` 停用 `<object>` 與 `<embed>`，`base-uri 'none'` 禁止用 `<base>` 改寫相對路徑，後者不會沿用 `default-src`，一定要另外寫，漏掉時攻擊者只要注入一個 `<base>`，帶有正確 nonce 的相對路徑腳本就會改從他的網站載入
+
+在本機用 Node.js 搭配上面的 `Content-Security-Policy` 標頭做了實測，頁面包含三種腳本：
 
 - 沒有 nonce 的內聯 `<script>`：**沒有執行**
 - 帶有正確 nonce 的內聯 `<script>`：**執行了**
 - 內聯的 `onclick` 事件屬性：**沒有執行**
 
-這三個結果說明了 CSP 的重點：內聯的事件屬性（`onclick`）也會被擋，它們必須改寫成 `addEventListener` 寫在腳本裡，或在 CSP 中授權
+這三個結果說明了 CSP 的重點：內聯的事件屬性（`onclick`）也會被擋，加上 nonce 也沒有用，因為 nonce 只對 `<script>` 與 `<style>` 有效，它們應該改寫成 `addEventListener` 寫在腳本裡
 
 ## CSP 的限制
 
@@ -94,9 +98,9 @@ Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-RANDOM'
 
 ## 常見陷阱
 
-- **以為 React 或 Vue 就不會有 XSS**：只要使用 `v-html`、`dangerouslySetInnerHTML`，或把使用者的 URL 放進 `href` 且沒有檢查協定（例如 `javascript:`），就有風險
+- **以為 React 或 Vue 就不會有 XSS**：只要使用 `v-html`、`dangerouslySetInnerHTML`，或把使用者的 URL 放進 `href` 且沒有檢查協定（例如 `javascript:`，React 19 起會擋下，Vue 不會），就有風險
 - **在 `innerHTML` 之前用字串替換過濾**：`<scr<script>ipt>` 這類寫法會繞過簡單的替換，應該用解析器做清理
-- **CSP 只在開發環境設定**：正式環境沒有設定時，防禦就不存在，應該把 CSP 納入部署流程的檢查
+- **CSP 只在開發環境設定**：正式環境沒有設定時，防禦就不存在，應該把 CSP 納入部署流程的檢查，既有網站先用 `Content-Security-Policy-Report-Only` 觀察違規紀錄，確認沒有誤擋再正式啟用
 
 ## 自我檢查
 

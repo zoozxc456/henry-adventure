@@ -7,12 +7,12 @@ series: design-patterns
 seriesOrder: 3
 ---
 
-[上一篇的 Factory Method](/posts/factory-method/) 一次只建立一種產品，可是真實系統常常要「一組」產品，而且這組產品必須互相搭配：Windows 的按鈕要配 Windows 的核取方塊，SQL Server 的連線要配 SQL Server 的命令，混搭就出事，Abstract Factory 就是用來保證這件事
+[上一篇的 Factory Method](/posts/factory-method/) 一次只建立一種產品，可是真實系統常常要「一組」產品，而且這組產品必須互相搭配：Windows 的按鈕要配 Windows 的核取方塊，SQL Server 的連線要配 SQL Server 的命令，混搭就出事，Abstract Factory 就是用來守住這件事
 
 ## What：是什麼？
 
 - **定義**：一種建立型模式，提供一個介面來建立一系列相關或相互依賴的物件，而不必指定它們的具體類別
-- **核心本質**：把「產品家族」的建立抽象化，重點不在建立單一產品，而在保證建立出來的這一組產品風格一致、彼此相容
+- **核心本質**：把「產品家族」的建立抽象化，重點不在建立單一產品，而在讓建立出來的這一組產品風格一致、彼此相容
 - **四個角色**：Abstract Product（每種產品的介面）、Concrete Product（某個家族的具體產品）、Abstract Factory（宣告每種產品的建立方法）、Concrete Factory（某個家族的具體工廠）
 
 <figure class="diagram" tabindex="0">
@@ -34,7 +34,7 @@ seriesOrder: 3
 
 **為什麼要用 Abstract Factory**
 
-- **保證相容**：同一個工廠產出的產品，一定屬於同一個家族
+- **維持相容**：配對只寫在具體工廠裡，只要工廠寫對，客戶端拿到的一定是同一個家族
 - **徹底解耦**：客戶端只認得抽象介面，完全不知道現在用的是哪個家族
 
 ## When：何時使用？
@@ -95,7 +95,7 @@ public class Application
 - **違反開放封閉原則**：每多一種作業系統（例如 Linux），`RenderUI` 就要再改一次
 - **緊密耦合**：`Application` 認得所有具體類別
 
-### 使用後：讓工廠保證家族一致
+### 使用後：讓工廠負責家族一致
 
 **步驟 1：定義抽象產品與抽象工廠**
 
@@ -155,7 +155,7 @@ builder.Services.AddSingleton<IGUIFactory>(
     OperatingSystem.IsMacOS() ? new MacFactory() : new WinFactory());
 ```
 
-混搭的 bug 從此不可能發生：`MacFactory` 根本沒有能力產出 `WinCheckbox`
+客戶端再也沒有機會混搭：配對只寫在 `MacFactory` 一個地方，編譯器一樣擋不住你在裡面回傳 `WinCheckbox`，但要錯也只會錯在這裡，一個單元測試就能守住
 
 ## .NET 裡的 Abstract Factory
 
@@ -183,7 +183,7 @@ DbParameter parameter = factory.CreateParameter()!;
 
 ## 優缺點
 
-- **保證產品相容**：同一個工廠產出的產品，一定屬於同一個家族
+- **維持產品相容**：配對集中在具體工廠，客戶端沒有機會混搭
 - **單一職責**：建立物件的程式碼集中在工廠裡
 - **開放封閉**：新增一個家族，只要新增一個具體工廠和它的產品
 - **類別數量多**：介面與類別一下子多出很多，前期成本高

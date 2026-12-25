@@ -71,8 +71,9 @@ public class ProductRepository(AppDbContext db, IMemoryCache cache, ILogger<Prod
         if (cache.TryGetValue($"product:{id}", out Product? cached))
             return cached;
 
-        var product = await db.Products.FindAsync([id], ct);
-        cache.Set($"product:{id}", product, TimeSpan.FromMinutes(5));
+        var product = await db.Products.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id, ct);
+        if (product is not null)
+            cache.Set($"product:{id}", product, TimeSpan.FromMinutes(5));
         return product;
     }
 
@@ -99,7 +100,7 @@ public interface IProductRepository
 public class ProductRepository(AppDbContext db) : IProductRepository
 {
     public async Task<Product?> GetAsync(int id, CancellationToken ct) =>
-        await db.Products.FindAsync([id], ct);
+        await db.Products.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id, ct);
 }
 ```
 
@@ -108,12 +109,16 @@ public class ProductRepository(AppDbContext db) : IProductRepository
 ```cs
 public class CachedProductRepository(IProductRepository inner, IMemoryCache cache) : IProductRepository
 {
-    public Task<Product?> GetAsync(int id, CancellationToken ct) =>
-        cache.GetOrCreateAsync($"product:{id}", entry =>
-        {
-            entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(5);
-            return inner.GetAsync(id, ct);
-        });
+    public async Task<Product?> GetAsync(int id, CancellationToken ct)
+    {
+        if (cache.TryGetValue($"product:{id}", out Product? cached))
+            return cached;
+
+        var product = await inner.GetAsync(id, ct);
+        if (product is not null)   // 查無資料不快取，免得剛上架的商品一直查不到
+            cache.Set($"product:{id}", product, TimeSpan.FromMinutes(5));
+        return product;
+    }
 }
 
 public class LoggingProductRepository(IProductRepository inner, ILogger<LoggingProductRepository> logger)
@@ -128,6 +133,8 @@ public class LoggingProductRepository(IProductRepository inner, ILogger<LoggingP
     }
 }
 ```
+
+`IMemoryCache` 裡的 `Product` 會被多個請求共用，所以查詢用 `AsNoTracking()`，不讓快取的物件掛在某個 `DbContext` 上，拿到的人也只能讀、不能改它
 
 **步驟 3：在 DI 決定怎麼包**
 
@@ -157,7 +164,7 @@ await writer.WriteAsync(json);
 ```
 
 - **`DelegatingHandler`**：`HttpClient` 的訊息處理管線，每個 handler 持有 `InnerHandler`，在送出請求前後加上自己的行為，重試、記錄、加 Token 都是這樣疊上去的，`AddHttpMessageHandler<T>()` 就是在註冊裝飾器
-- **ASP.NET Core Middleware**：每個 Middleware 拿到 `next`，可以在呼叫前後做事，結構上很接近 Decorator，也很接近[責任鏈](/posts/chain-of-responsibility/)，差別在於 Middleware 可以選擇不呼叫 `next` 直接回應
+- **ASP.NET Core Middleware**：每個 Middleware 拿到 `next`，可以在呼叫前後做事，結構上很接近 Decorator，也很接近[責任鏈](/posts/chain-of-responsibility/)，差別在於 Middleware 常常刻意不呼叫 `next`，直接回應
 
 ## 現代 C#：用之前想一下有沒有更現成的管線
 
@@ -176,7 +183,7 @@ await writer.WriteAsync(json);
 ## 相關模式
 
 - **[轉接器（Adapter）](/posts/adapter/)**：Adapter 改變介面，Decorator 保持介面、增加行為
-- **[代理（Proxy）](/posts/proxy/)**：結構幾乎一樣，差在意圖：Proxy 控制對物件的存取，通常由它自己管理被代理物件的生命週期，Decorator 增加行為，由外部決定怎麼組合
+- **[代理（Proxy）](/posts/proxy/)**：結構相同，看意圖：替原本的功能加料、可層層疊加的叫 Decorator，控制要不要碰到真正物件的叫 Proxy，快取兩邊都說得通，另外 Proxy 通常自己管理被代理物件的生命週期，Decorator 由外部決定怎麼組合
 - **[組合（Composite）](/posts/composite/)**：都是遞迴結構，但 Decorator 只包一個物件
-- **[責任鏈（Chain of Responsibility）](/posts/chain-of-responsibility/)**：鏈上的節點可以中斷傳遞，Decorator 一般都會把呼叫傳下去
+- **[責任鏈（Chain of Responsibility）](/posts/chain-of-responsibility/)**：鏈上的節點可以中斷傳遞，Decorator 一般會把呼叫傳下去，但快取命中時可以不傳
 - **[策略（Strategy）](/posts/strategy/)**：Decorator 改變物件的外皮，Strategy 改變物件的內在

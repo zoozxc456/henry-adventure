@@ -1,6 +1,6 @@
 ---
 title: 中介者模式（Mediator）
-description: "倉儲、物流、發票、通知四個元件互相呼叫，改一個牽動三個，用 5W1H 拆解 Mediator：讓物件不再直接對話，改由一個中介者協調，也談談 MediatR 到底算不算 Mediator"
+description: "倉儲、物流、發票、通知四個元件一個呼叫一個，改流程就要翻遍每個元件，用 5W1H 拆解 Mediator：讓物件不再直接對話，改由一個中介者協調，也談談 MediatR 到底算不算 Mediator"
 pubDate: 2026-06-07
 tags: [design-patterns, csharp, behavioral]
 series: design-patterns
@@ -12,7 +12,7 @@ seriesOrder: 17
 ## What：是什麼？
 
 - **定義**：一種行為型模式，用一個中介物件封裝一組物件之間的互動，讓這些物件不需要直接參照彼此
-- **核心本質**：把「誰該在什麼時候通知誰」的協調邏輯，從各個物件身上抽出來，集中到一個地方，N 個物件之間原本最多 N × (N - 1) 條相依，變成 N 條
+- **核心本質**：把「誰該在什麼時候通知誰」的協調邏輯，從各個物件身上抽出來，集中到一個地方，N 個物件之間原本最多 N × (N - 1) 條依賴，變成 N 條
 - **兩個角色**：Mediator（定義溝通介面、負責協調）、Colleague（參與者，只認得 Mediator，有事就通知它）
 
 ## Why：為什麼？
@@ -24,7 +24,7 @@ seriesOrder: 17
 
 **為什麼是個問題（壞處）**
 
-- **網狀相依**：每個元件都認得好幾個其他元件，改一個要檢查一圈
+- **網狀依賴**：每個元件都認得好幾個其他元件，改一個要檢查一圈
 - **元件無法重用**：倉儲元件裡寫死了「完成後要叫物流」，換一個不需要物流的流程（例如門市自取）就用不了
 - **流程散落各處**：要回答「出貨的完整流程是什麼」，得在四個類別之間跳來跳去
 
@@ -35,7 +35,7 @@ seriesOrder: 17
 
 ## When：何時使用？
 
-- **一組物件之間的溝通複雜，相依關係混亂而且難以理解**
+- **一組物件之間的溝通複雜，依賴關係混亂而且難以理解**
 - **想重用某個元件，但它參照了太多其他元件**
 - **協調規則經常改變**：調整流程時，希望只改一個地方
 - **不該使用**：只有兩三個物件、互動很單純時，Mediator 只是多一層繞路
@@ -43,7 +43,7 @@ seriesOrder: 17
 ## Where：從哪裡下手？
 
 - **建構子注入了好幾個「同層級」服務的服務**：例如 `WarehouseService` 注入了 `ShippingService`，`ShippingService` 又注入了 `InvoiceService`
-- **循環相依**：DI 容器報出循環相依的錯誤，常常就是缺一個中介者
+- **循環依賴**：DI 容器報出循環依賴的錯誤，常常代表協調邏輯散在元件裡，不過改用中介者之後，Colleague 和 Mediator 仍然互相依賴，DI 的循環還是要另外打破，後面的範例會示範
 - **UI 表單**：欄位之間互相影響（選了國家才能選城市、勾選某項才能輸入某欄），這是 GoF 書裡的經典場景
 
 ## Who：誰該負責？
@@ -60,7 +60,7 @@ seriesOrder: 17
 
 ## 實戰：訂單出貨流程
 
-### 使用前：元件互相呼叫
+### 使用前：元件直接呼叫下一個
 
 ```cs
 public class WarehouseService(ShippingService shipping)
@@ -139,6 +139,7 @@ public class FulfillmentMediator(
         switch (evt)
         {
             case FulfillmentEvent.Picked when order.DeliveryMethod == DeliveryMethod.StorePickup:
+                await invoice.IssueAsync(order, ct);   // 自取不經過物流，發票在這裡開
                 await notification.NotifyReadyForPickupAsync(order, ct);
                 break;
             case FulfillmentEvent.Picked:
@@ -165,9 +166,9 @@ public class FulfillmentMediator(
 | --- | --- | --- |
 | 協調的對象 | 一群彼此需要互動的 Colleague | 請求和它唯一的 Handler |
 | 流程邏輯 | 寫在 Mediator 裡 | 沒有，它只負責找到對的 Handler |
-| 解決的問題 | 物件之間的網狀相依 | 讓 Controller 不直接依賴 Handler |
+| 解決的問題 | 物件之間的網狀依賴 | 讓 Controller 不直接依賴 Handler |
 
-MediatR 比較接近「行程內的訊息分派器」，`Send` 對應一個 Handler，像 [Command](/posts/command/)，`Publish` 對應多個 Handler，像 [Observer](/posts/observer/)，它好用在 Pipeline Behavior 能統一處理驗證、日誌、交易，但如果專案只是把 `service.DoAsync()` 換成 `mediator.Send(new DoCommand())`，換到的只是更難追的呼叫鏈，另外，MediatR 從 2025 年起改為商業授權，新專案採用前要先確認授權條件
+MediatR 比較接近「行程內的訊息分派器」，`Send` 對應一個 Handler，像 [Command](/posts/command/)，`Publish` 對應多個 Handler，像 [Observer](/posts/observer/)，它好用在 Pipeline Behavior 能統一處理驗證、日誌、交易，但如果專案只是把 `service.DoAsync()` 換成 `mediator.Send(new DoCommand())`，換到的只是更難追的呼叫鏈，另外，MediatR 從 v13（2025 年 7 月）起改為開源與商業雙授權，符合條件的個人和公司可以用免費的社群授權，v12.5 和更早的版本維持 Apache 2.0 但不再提供支援，新專案採用前要先確認授權條件
 
 ## 現代 C#：用事件取代中介者？
 

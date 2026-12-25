@@ -11,7 +11,7 @@ seriesOrder: 19
 
 ## What：是什麼？
 
-- **定義**：一種行為型模式，定義物件之間一對多的相依關係，當一個物件的狀態改變時，所有訂閱它的物件都會自動收到通知
+- **定義**：一種行為型模式，定義物件之間一對多的依賴關係，當一個物件的狀態改變時，所有訂閱它的物件都會自動收到通知
 - **核心本質**：發布者只負責「宣告發生了什麼事」，不知道、也不在乎有誰在聽，訂閱者各自決定要怎麼反應
 - **四個角色**：Subject（發布者，維護訂閱者清單）、Observer（訂閱者介面，定義被通知時的回呼）、Concrete Subject、Concrete Observer
 
@@ -55,7 +55,7 @@ seriesOrder: 19
 1. **定義事件**：用過去式命名，描述「已經發生的事」，例如 `OrderPlaced`
 2. **發布者提供訂閱的方式**：C# 用 `event`，或自己維護一份訂閱者清單
 3. **狀態改變時通知所有訂閱者**
-4. **訂閱者各自註冊**：通常在啟動時由 DI 完成
+4. **訂閱者各自註冊**：用 `event` 時要訂閱在實際發布的那個物件上，用 Handler 介面時由 DI 在啟動時註冊
 
 ## 實戰：訂單成立後的後續動作
 
@@ -95,13 +95,14 @@ public sealed record OrderPlacedEventArgs(Order Order);
 **步驟 2：發布者只宣告事實**
 
 ```cs
-public class OrderService(IOrderRepository orders)
+public class OrderService(IOrderRepository orders, IInventoryService inventory)
 {
     public event EventHandler<OrderPlacedEventArgs>? OrderPlaced;
 
     public async Task PlaceAsync(Order order, CancellationToken ct)
     {
         await orders.AddAsync(order, ct);
+        await inventory.DeductAsync(order, ct);   // 必要步驟，失敗就中止，實務上要和訂單放在同一個交易
         OrderPlaced?.Invoke(this, new OrderPlacedEventArgs(order));
     }
 }
@@ -114,6 +115,8 @@ orderService.OrderPlaced += (_, e) => emailSender.SendConfirmation(e.Order);
 orderService.OrderPlaced += (_, e) => loyaltyService.AddPoints(e.Order);
 ```
 
+扣庫存是下單的必要步驟，所以留在 `PlaceAsync` 直接呼叫，只有寄信和積分改成訂閱，`event` 的處理器沒有回傳值、不能被 `await`，這裡呼叫的是同步版本的 `SendConfirmation` 和 `AddPoints`
+
 加一個「同步到 CRM」的需求，只多一行訂閱，`OrderService` 一個字都不用動
 
 ### 但 C# 的 event 有幾個必須知道的限制
@@ -121,24 +124,30 @@ orderService.OrderPlaced += (_, e) => loyaltyService.AddPoints(e.Order);
 - **同步執行**：`Invoke` 會依序呼叫每個訂閱者，其中一個很慢，下單就跟著慢
 - **例外會中斷後面的訂閱者**：第一個訂閱者丟例外，後面的就不會被呼叫，而且例外會冒回發布者
 - **沒有非同步版本**：`async void` 的事件處理器丟出的例外沒有人接得住，是出名的陷阱
+- **訂閱綁在單一實例上**：`OrderService` 如果註冊成 Scoped，每個請求都是新的實例，只在啟動時訂閱一次，後面的請求都不會通知到
 - **記憶體洩漏**：訂閱者註冊了事件卻沒有取消，發布者的生命週期比較長時，訂閱者就永遠不會被回收
 
-所以 `event` 適合 UI 和單一程序內、生命週期很短的情況，伺服器端的業務流程，通常需要更穩當的做法
+所以 `event` 適合 UI 和單一行程內、生命週期很短的情況，伺服器端的業務流程，通常需要更穩當的做法
 
 ## 伺服器端的做法：Domain Event 與 Outbox
 
-在後端系統裡，Observer 最常見的形態是 Domain Event：Aggregate 在內部記錄發生了什麼事，交易提交之後再交給各個 Handler 處理，這樣寄信失敗就不會讓訂單失敗，而且可以搭配 Outbox 保證事件不會因為程序當掉而遺失，完整的做法寫在 [Domain Event 與 Outbox](/posts/ddd-domain-event-outbox/) 裡，這裡只列出最小的形狀：
+在後端系統裡，Observer 最常見的形態是 Domain Event：Aggregate 在內部記錄發生了什麼事，交易提交之後再交給各個 Handler 處理，這樣寄信失敗就不會讓訂單失敗，而且可以搭配 Outbox 保證事件不會因為行程當掉而遺失，完整的做法寫在 [Domain Event 與 Outbox](/posts/ddd-domain-event-outbox/) 裡，這裡只列出最小的形狀：
 
 ```cs
+public sealed record OrderPlaced(OrderId OrderId);   // 要能存進 Outbox，所以只帶 Id
+
 public interface IDomainEventHandler<TEvent>
 {
     Task HandleAsync(TEvent domainEvent, CancellationToken ct);
 }
 
-public class SendConfirmationEmail(IEmailSender email) : IDomainEventHandler<OrderPlaced>
+public class SendConfirmationEmail(IOrderRepository orders, IEmailSender email) : IDomainEventHandler<OrderPlaced>
 {
-    public Task HandleAsync(OrderPlaced e, CancellationToken ct) =>
-        email.SendConfirmationAsync(e.OrderId, ct);
+    public async Task HandleAsync(OrderPlaced e, CancellationToken ct)
+    {
+        var order = await orders.GetAsync(e.OrderId, ct);
+        await email.SendConfirmationAsync(order, ct);
+    }
 }
 
 builder.Services.AddScoped<IDomainEventHandler<OrderPlaced>, SendConfirmationEmail>();
@@ -153,7 +162,7 @@ DI 容器收集同一個事件的所有 Handler，分派器逐一呼叫，並各
 - **`INotifyPropertyChanged`**：資料繫結的基礎，屬性一變，繫結的 UI 就收到通知
 - **`IObservable<T>` 與 `IObserver<T>`**：BCL 內建的推送式介面，Rx（Reactive Extensions）建立在它上面，適合處理事件流，例如即時的感測器資料
 - **`IChangeToken`**：ASP.NET Core 設定重新載入的機制，`IOptionsMonitor<T>` 的 `OnChange` 就是在訂閱設定檔的變化
-- **`System.Threading.Channels`**：行程內的生產者與消費者佇列，適合把「通知」和「處理」分開，消費者在背景慢慢處理
+- **`System.Threading.Channels`**：行程內的生產者與消費者佇列，不是 Observer，每筆訊息只會被一個消費者取走，不會廣播，但常拿來把「通知」和「處理」分開，消費者在背景慢慢處理
 
 ## 現代 C#：選擇哪一種
 
@@ -161,7 +170,7 @@ DI 容器收集同一個事件的所有 Handler，分派器逐一呼叫，並各
 | --- | --- |
 | UI 的狀態更新、元件之間的通知 | `event`，記得取消訂閱 |
 | 伺服器端、訂閱者可能失敗、不想拖累主流程 | Domain Event 加 Handler，必要時加 Outbox |
-| 跨服務的通知 | 訊息佇列（MassTransit、Azure Service Bus 這類），本質上是分散式的 Observer |
+| 跨服務的通知 | 訊息代理的發布／訂閱（Azure Service Bus 的 topic、RabbitMQ 的 exchange 這類），本質上是分散式的 Observer |
 | 連續的事件流、需要過濾合併 | Rx 的 `IObservable<T>` |
 | 其實只有一個固定的下游 | 直接呼叫方法 |
 
@@ -170,7 +179,7 @@ DI 容器收集同一個事件的所有 Handler，分派器逐一呼叫，並各
 - **解耦發布者和訂閱者**
 - **開放封閉**：新增訂閱者不必修改發布者
 - **執行期動態訂閱**
-- **通知順序不保證**：不要依賴訂閱者的執行順序
+- **不要依賴通知順序**：C# 的 `event` 雖然依訂閱順序呼叫，模式本身和其他實作不保證
 - **除錯困難**：從「下單」這一行看不出後面發生了什麼事，要去找所有的訂閱者
 - **容易記憶體洩漏**：忘記取消訂閱
 

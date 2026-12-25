@@ -59,7 +59,7 @@ seriesOrder: 18
 
 ## 實戰：商品編輯的復原功能
 
-後台的商品編輯頁可以連續修改價格、庫存、上架狀態，每一步都要能復原
+後台的商品編輯頁可以連續修改價格、上架狀態，每一步都要能復原
 
 ### 使用前：為了保存狀態公開所有欄位
 
@@ -130,8 +130,9 @@ public class EditHistory(Product product)
 
     public void Do(Action<Product> edit)
     {
-        _undo.Push(product.Save());
-        edit(product);
+        var snapshot = product.Save();
+        edit(product);           // 編輯丟例外就不留快照
+        _undo.Push(snapshot);
     }
 
     public void Undo()
@@ -147,17 +148,19 @@ history.Do(p => p.Publish());
 history.Undo();   // 回到未上架
 ```
 
-`internal` 是 C# 裡最實際的折衷：同一個組件裡的程式碼仍然看得到快照內容，但跨組件的 Caretaker 完全看不到，想要更嚴格，可以讓 `Snapshot` 成為 `Product` 的私有巢狀類別，只對外公開一個空的標記介面
+`internal` 是 C# 裡最實際的折衷：同一個 assembly 裡的程式碼仍然看得到快照內容，但跨 assembly 的 Caretaker 完全看不到，想要更嚴格，可以讓 `Snapshot` 成為 `Product` 的私有巢狀類別，只對外公開一個空的標記介面
+
+這個範例的欄位都是數值和字串，直接指定就好，欄位如果是集合或可變物件，`Save` 和 `Restore` 都要複製一份內容，否則快照和原物件共用同一份資料，之後一改，快照也跟著變，深淺複製的差別可以看[原型模式](/posts/prototype/)
 
 ## .NET 裡的 Memento
 
-- **EF Core 的 `OriginalValues`**：DbContext 追蹤實體時，會保存一份載入當下的屬性值快照，`entry.CurrentValues.SetValues(entry.OriginalValues)` 就能把實體還原成剛載入時的樣子，這份快照由 EF Core 保管，實體本身完全不知道
+- **EF Core 的 `OriginalValues`**：DbContext 追蹤實體時，會保存一份屬性值快照，`entry.CurrentValues.SetValues(entry.OriginalValues)` 就能把屬性還原成載入時或上次 `SaveChanges` 時的值，但不包含導覽屬性和集合，這份快照由 EF Core 從外面建立和保管，實體本身完全不知道，所以目的相同，嚴格說不是 GoF 的 Memento
 - **序列化快照**：把物件序列化成 JSON 存起來、需要時再反序列化，是最常見的簡易做法，但要注意它通常需要公開的屬性或額外的設定，等於又在封裝上開了一個洞
 
 ## 現代 C#：不可變物件和事件溯源
 
 - **不可變的 `record`**：如果 `Product` 本身是不可變的，每次修改都產生一個新物件，那「保存快照」只是保留舊的參考，Memento 自然消失
-- **事件溯源（Event Sourcing）**：不保存狀態，而是保存每一次變化的事件，任何時間點的狀態都能重播出來，可以看成是把 Memento 推到極致，但它是一整套架構決策，不是一個模式就能帶進來的
+- **事件溯源（Event Sourcing）**：不保存狀態，而是保存每一次變化的事件，任何時間點的狀態都能重播出來，走的是和 Memento 相反的路，為了加速重播而定期存下的快照，才是 Memento，它是一整套架構決策，不是一個模式就能帶進來的
 - **記憶體成本**：每一步都存完整快照，物件大、步驟多時會很可觀，必要時限制歷史深度，或改存差異
 
 ## 優缺點

@@ -59,5 +59,5 @@
         <rect x="400" y="352" width="160" height="48" rx="6" fill="#f6f5ea"/>
         <rect x="400" y="352" width="160" height="48" rx="6" fill="#17261f" stroke="#17261f" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
         <text x="480" y="375" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">walwriter</text>
-        <text x="480" y="389" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">archiver → pg_wal</text>
+        <text x="480" y="389" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">pg_wal → archiver</text>
       </svg>

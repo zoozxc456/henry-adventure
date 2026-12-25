@@ -13,7 +13,7 @@ seriesOrder: 4
 
 - **定義**：一組必須在同一個交易內保持一致的 Entity 與 Value Object
 - **Aggregate Root（聚合根）**：這組物件對外唯一的入口，外界只能拿到它、只能呼叫它的方法
-- **不變條件（Invariant）**：任何時候都必須成立的業務規則，例如「已送出的訂單不能再改品項」、「一張訂單最多 20 個品項」
+- **不變條件（Invariant）**：任何時候都必須成立的業務規則，例如「已成立的訂單不能再改品項」、「一張訂單最多 20 個品項」
 - **存取單位**：Repository 以 Aggregate 為單位載入與儲存，一次就是一整組
 
 重點在「一致性」三個字，Aggregate 不是用來表達「誰屬於誰」的資料結構，而是畫出「哪些規則必須同時成立」的範圍
@@ -35,7 +35,7 @@ public sealed class Customer : AggregateRoot<CustomerId>
 ```
 
 - **載入成本**：只是要下一張新訂單，卻要把上千張歷史訂單全部載進記憶體
-- **鎖競爭**：同一位客戶在手機和電腦同時下單，兩個交易都在改同一個 `Customer`，其中一個一定衝突失敗
+- **鎖競爭**：同一位客戶在手機和電腦同時下單，兩個交易都在改同一個 `Customer`，要守住它的版本，其中一個就得衝突重來
 - **規則其實不存在**：「下新訂單」和「舊訂單」之間根本沒有需要同時成立的規則
 
 **畫太小：OrderLine 自己是一個 Aggregate**
@@ -50,7 +50,7 @@ public interface IOrderLineRepository
 await orderLines.AddAsync(new OrderLine(orderId, "A001", 5, price), ct);
 ```
 
-「已送出不能改」、「最多 20 個品項」這些規則都需要看到整張訂單才能判斷，`OrderLine` 自己存取就繞過去了
+「已成立不能改」、「最多 20 個品項」這些規則都需要看到整張訂單才能判斷，`OrderLine` 自己存取就繞過去了
 
 ## How：四條守則落到程式碼
 
@@ -75,7 +75,8 @@ public interface IDomainEvent
     DateTime OccurredAt { get; }
 }
 
-public sealed record OrderPlaced(OrderId OrderId, CustomerId CustomerId, Money Total, DateTime OccurredAt) : IDomainEvent;
+public sealed record OrderPlaced(
+    OrderId OrderId, CustomerId CustomerId, IReadOnlyList<OrderLine> Lines, Money Total, DateTime OccurredAt) : IDomainEvent;
 public sealed record OrderCancelled(OrderId OrderId, string Reason, DateTime OccurredAt) : IDomainEvent;
 ```
 
@@ -87,14 +88,15 @@ public enum OrderStatus { Draft, Placed, Cancelled }
 public sealed class Order : AggregateRoot<OrderId>
 {
     private const int MaxLines = 20;
+    private const string Currency = "TWD";   // 範例的訂單只收台幣
     private readonly List<OrderLine> _lines = new();
 
     private Order() { }   // 給 EF Core 用
 
     public CustomerId CustomerId { get; private set; }
     public OrderStatus Status { get; private set; }
-    public IReadOnlyList<OrderLine> Lines => _lines;
-    public Money Total => _lines.Aggregate(Money.Zero("TWD"), (sum, line) => sum.Add(line.Subtotal));
+    public IReadOnlyList<OrderLine> Lines => _lines.AsReadOnly();
+    public Money Total => _lines.Aggregate(Money.Zero(Currency), (sum, line) => sum.Add(line.Subtotal));
 
     public static Order Create(CustomerId customerId) =>
         new() { Id = OrderId.New(), CustomerId = customerId, Status = OrderStatus.Draft };
@@ -104,10 +106,15 @@ public sealed class Order : AggregateRoot<OrderId>
         EnsureDraft();
         if (quantity <= 0)
             throw new ArgumentOutOfRangeException(nameof(quantity));
+        if (unitPrice.Currency != Currency)
+            throw new InvalidOperationException($"Order only accepts {Currency}");
 
         var index = _lines.FindIndex(l => l.Sku == sku);
         if (index >= 0)
         {
+            if (_lines[index].UnitPrice != unitPrice)
+                throw new InvalidOperationException($"Unit price of {sku} has changed");
+
             _lines[index] = _lines[index] with { Quantity = _lines[index].Quantity + quantity };   // 同一個 SKU 合併數量
             return;
         }
@@ -138,7 +145,7 @@ public sealed class Order : AggregateRoot<OrderId>
             throw new InvalidOperationException("Cannot place an empty order");
 
         Status = OrderStatus.Placed;
-        Raise(new OrderPlaced(Id, CustomerId, Total, DateTime.UtcNow));
+        Raise(new OrderPlaced(Id, CustomerId, _lines.ToList(), Total, DateTime.UtcNow));
     }
 
     public void Cancel(string reason)
@@ -164,15 +171,16 @@ public sealed class Order : AggregateRoot<OrderId>
 - **集合唯讀**：外面拿到的是 `IReadOnlyList<OrderLine>`，`Add` 不到也 `Remove` 不到
 - **用工廠方法建立**：`Order.Create` 保證新訂單一定有 ID、有客戶、狀態是 Draft
 - **`Total` 是算出來的**：不存一個可能跟品項對不上的欄位
+- **同一個 SKU 只有一個單價**：合併數量時單價不同就丟例外，不會默默用舊價格算
 - **`Cancel` 是冪等的**：重複取消不會丟例外、也不會重複發事件，後面處理訊息重送時會很感謝自己
 
 ### 守則二：Aggregate 盡量小
 
 只放「必須在同一個交易內一致」的東西，判斷方式是反過來問：**如果這兩個東西短暫不一致，業務會出事嗎？**
 
-- **訂單品項與訂單狀態**：會出事，已送出的訂單被加了品項，金額就對不上了，所以放一起
+- **訂單品項與訂單狀態**：會出事，已成立的訂單被加了品項，金額就對不上了，所以放一起
 - **訂單與客戶的累積消費金額**：晚幾秒更新沒關係，所以分開
-- **訂單與庫存**：庫存晚幾秒扣沒關係，只要最後有扣、扣不到時有補救，所以分開
+- **訂單與庫存**：畫面上的庫存晚幾秒更新沒關係，下單和扣庫存之間也接受最終一致，扣不到就走補償，所以分開
 
 ### 守則三：Aggregate 之間只用 ID 參照
 
@@ -196,7 +204,7 @@ await uow.SaveChangesAsync(ct);
 它在小系統裡可以跑，但兩個 Aggregate 從此分不開，庫存的鎖也會拖住下單，DDD 的做法是用領域事件串起來，接受「最終一致」：
 
 <figure class="diagram" tabindex="0">
-  <img src="/diagrams/ddd-aggregate-design/order-compensation.svg" alt="銷售下單後發出 OrderPlaced，庫存保留成功回傳 StockReserved，失敗回傳 StockReservationFailed，銷售取消訂單並發出 OrderCancelled 補償" width="640" height="592" loading="lazy" decoding="async">
+  <img src="/diagrams/ddd-aggregate-design/order-compensation.svg" alt="銷售下單後發出 OrderPlaced，倉儲保留庫存，成功回傳 StockReserved，失敗回傳 StockReservationFailed，銷售取消訂單並發出 OrderCancelled 補償" width="640" height="592" loading="lazy" decoding="async">
   <figcaption>虛線是非同步的領域事件，藍色是失敗時的補償路徑</figcaption>
 </figure>
 
@@ -217,23 +225,32 @@ public sealed class CancelOrderWhenStockUnavailable(IOrderRepository orders, IUn
 }
 ```
 
-> 守則是預設值，不是法律，Inventory 收到 `OrderPlaced` 時，一張訂單有好幾個 SKU，要嘛全部保留、要嘛全部不保留，實務上可以在同一個交易裡改這幾個 `StockItem`，因為它們在同一個 Context、同一個資料庫，而且「全有或全無」本身就是業務規則，破例可以，但要知道自己在破例、為什麼破例
+倉儲這時候還沒有揀貨單，不用做事；如果是揀到一半客戶才取消，倉儲就要靠 `OrderCancelled` 把貨攔下來，[下一篇](/posts/ddd-domain-event-outbox/)會寫這個消費者
+
+> 守則是預設值，不是法律，Warehouse 收到 `OrderPlaced` 時，一張訂單有好幾個 SKU，要嘛全部保留、要嘛全部不保留，實務上可以在同一個交易裡改這幾個 `StockItem`，因為它們在同一個 Context、同一個資料庫，而且「全有或全無」本身就是業務規則，破例可以，但要知道自己在破例、為什麼破例
 
 ## 規則需要別的 Aggregate 的資料怎麼辦？
 
-例如「訂單金額不能超過客戶的可用信用額度」，信用額度在 Customer 那邊，不要把 `Customer` 整個傳進 `Order`，而是**把需要的值當參數傳進去**：
+例如「訂單金額不能超過客戶的可用信用額度」，信用額度在 Customer 那邊，不要把 `Customer` 整個傳進 `Order`，而是**把需要的值當參數傳進去**，只有這一節的 `Place` 多了參數，其他範例都是沒有參數的版本：
 
 ```cs
+// 加在 Money 裡，跟 Add 一樣先擋掉不同幣別
+public bool IsGreaterThan(Money other) =>
+    other.Currency == Currency
+        ? Amount > other.Amount
+        : throw new InvalidOperationException("Currency mismatch");
+
+// Order
 public void Place(Money availableCredit)
 {
     EnsureDraft();
     if (_lines.Count == 0)
         throw new InvalidOperationException("Cannot place an empty order");
-    if (Total.Amount > availableCredit.Amount)
+    if (Total.IsGreaterThan(availableCredit))
         throw new InvalidOperationException("Credit limit exceeded");
 
     Status = OrderStatus.Placed;
-    Raise(new OrderPlaced(Id, CustomerId, Total, DateTime.UtcNow));
+    Raise(new OrderPlaced(Id, CustomerId, _lines.ToList(), Total, DateTime.UtcNow));
 }
 ```
 
@@ -257,9 +274,9 @@ public sealed class PlaceOrderHandler(IOrderRepository orders, ICreditQueries cr
 
 規則還是寫在 `Order` 裡，`Order` 也不需要認識 `Customer`，代價是查詢和下單之間額度可能被別人用掉，如果業務要求絕對不能超額，那「額度」和「下單」就屬於同一個一致性邊界，要重新思考 Aggregate 怎麼畫
 
-## 並行衝突：樂觀並行控制
+## 併發衝突：樂觀並行控制
 
-Aggregate 是一致性邊界，也是並行控制的單位，兩個客服同時修改同一張草稿訂單，後存的那個不能默默蓋掉前一個，EF Core 從加一個版本欄位開始：
+Aggregate 是一致性邊界，也是併發控制的單位，兩個客服同時修改同一張草稿訂單，後存的那個不能默默蓋掉前一個，EF Core 從加一個版本欄位開始：
 
 ```cs
 // SQL Server 用 rowversion，PostgreSQL 可以改用系統欄位 xmin
@@ -290,20 +307,34 @@ public void AddLine(string sku, int quantity, Money unitPrice)
 
 ### 漏洞二：版本沒有跟著畫面走
 
-客服 B 的畫面停在十分鐘前，按下儲存時，後端重新載入訂單，拿到的是**最新**版本，存檔當然對得上，客服 A 剛改的就被蓋掉了，要比對的是「B 當初看到的版本」，所以查詢訂單時要把版本一起回傳，修改時再送回來：
+客服 B 的畫面停在十分鐘前，按下儲存時，後端重新載入訂單，拿到的是**最新**版本，存檔當然對得上，客服 A 剛改的就被蓋掉了，要比對的是「B 當初看到的版本」，所以查詢訂單時要把版本一起回傳，它是影子屬性，`Order` 上看不到，要用 `EF.Property` 取出來：
 
 ```cs
-public sealed record AddLineRequest(string Sku, int Quantity, decimal UnitPrice, byte[] Version);
+public sealed record OrderDetail(Guid Id, string Status, byte[] Version);
 
-public sealed class AddOrderLineHandler(IOrderRepository orders, IUnitOfWork uow)
+var detail = await db.Orders
+    .AsNoTracking()
+    .Where(o => o.Id == id)
+    .Select(o => new OrderDetail(o.Id.Value, o.Status.ToString(), EF.Property<byte[]>(o, "RowVersion")))
+    .SingleOrDefaultAsync(ct);
+```
+
+修改時再把它送回來，請求裡沒有單價，價格由伺服器端查，不能相信客戶端傳來的數字：
+
+```cs
+public sealed record AddLineRequest(string Sku, int Quantity, byte[] Version);
+
+public sealed class AddOrderLineHandler(IOrderRepository orders, IPriceQueries prices, IUnitOfWork uow)
 {
     public async Task HandleAsync(OrderId id, AddLineRequest request, CancellationToken ct)
     {
         var order = await orders.GetAsync(id, ct)
             ?? throw new InvalidOperationException($"Order {id} not found");
 
+        var unitPrice = await prices.GetPriceAsync(request.Sku, ct);
+
         orders.ExpectVersion(order, request.Version);   // 用畫面當初看到的版本，不是剛讀到的
-        order.AddLine(request.Sku, request.Quantity, new Money(request.UnitPrice, "TWD"));
+        order.AddLine(request.Sku, request.Quantity, unitPrice);
 
         await uow.SaveChangesAsync(ct);
     }
@@ -340,7 +371,7 @@ app.MapPost("/orders/{id}/lines", async (OrderId id, AddLineRequest request, Add
 
 ## 用單元測試守住不變條件
 
-規則都在 `Order` 裡，而 `Order` 不依賴任何資料庫和框架，所以直接 `new` 出來測，一個測試幾毫秒：
+規則都在 `Order` 裡，而 `Order` 不依賴任何資料庫和框架，所以直接在記憶體裡測，一個測試幾毫秒：
 
 ```cs
 [TestFixture]

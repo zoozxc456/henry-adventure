@@ -34,6 +34,33 @@ seriesOrder: 1
    - 痛點：要為團隊的程式碼品質負責，花大量時間在 Code Review 指導他人，卻缺少一個能傳承經驗的框架
    - 收穫：得到一套教學與溝通工具（5W1H），能結構化地做 Code Review，幫團隊成員快速定位問題並理解背後原因
 
+## 名稱與分類的出處
+
+壞味道與重構手法的名稱取自 Martin Fowler《Refactoring》第一版（1999），書中列了 22 種壞味道，第 23 種 Dead Code 和五大分類則來自 Mika Mäntylä 的[壞味道分類](https://mmantyla.github.io/BadCodeSmellsTaxonomy)，他的五類沒有收 Incomplete Library Class 和 Comments，這個系列分別放進模組二和模組四
+
+第二版（2018）改了不少名字，手邊是第二版的話可以這樣對照：
+
+| 本系列（第一版） | 第二版 |
+| --- | --- |
+| Long Method | Long Function |
+| Switch Statements | Repeated Switches |
+| Lazy Class | Lazy Element |
+| Inappropriate Intimacy | Insider Trading |
+| Parallel Inheritance Hierarchies、Incomplete Library Class | 未收錄 |
+| Extract Method、Inline Method、Move Method | Extract Function、Inline Function、Move Function |
+| Rename Method、Add Parameter、Remove Parameter | Change Function Declaration |
+| Parameterize Method | Parameterize Function |
+| Replace Method with Method Object | Replace Function with Command |
+| Replace Parameter with Method Call | Replace Parameter with Query |
+| Replace Parameter with Explicit Methods | Remove Flag Argument |
+| Replace Data Value with Object、Replace Type Code with Class | Replace Primitive with Object |
+| Replace Type Code with State/Strategy、Extract Subclass | Replace Type Code with Subclasses |
+| Replace Inheritance with Delegation | Replace Superclass with Delegate |
+| Introduce Null Object | Introduce Special Case |
+| Encapsulate Field | Encapsulate Variable |
+| Consolidate Duplicate Conditional Fragments | Slide Statements |
+| Extract Interface、Hide Method、Replace Array with Object、Duplicate Observed Data、Introduce Foreign Method、Introduce Local Extension、Change Bidirectional Association to Unidirectional | 未收錄 |
+
 ## 系列目錄
 
 ### 模組一：臃腫者（The Bloaters）
@@ -48,7 +75,7 @@ seriesOrder: 1
 
 ### 模組二：物件導向的濫用者（The Object-Orientation Abusers）
 
-> 違反封裝、繼承、多型等物件導向設計原則的壞味道
+> 沒有善用封裝、繼承、多型等物件導向特性的壞味道
 
 6. [Switch 陳述式（Switch Statements）](/posts/switch-statements/)
 7. [暫時欄位（Temporary Field）](/posts/temporary-field/)
@@ -58,7 +85,7 @@ seriesOrder: 1
 
 ### 模組三：變更的妨礙者（The Change Preventers）
 
-> 讓程式碼變得僵硬，一個小變更就得改很多地方
+> 變更的原因和要改的位置對不起來：一個類別為了很多種原因被改，或一個變更得改很多類別
 
 11. [發散式變更（Divergent Change）](/posts/divergent-change/)
 12. [霰彈式修改（Shotgun Surgery）](/posts/shotgun-surgery/)
@@ -84,6 +111,6 @@ seriesOrder: 1
 22. [訊息鏈（Message Chains）](/posts/message-chains/)
 23. [中間人（Middle Man）](/posts/middle-man/)
 
-### 總結：建立持續改善的文化
+### 總結：23 種壞味道的共通點
 
-> 回顧 23 種 Code Smells 的共通模式、把 5W1H 內化成日常的思考習慣、用靜態分析工具自動偵測，以及建立團隊 Code Review 與持續重構的文化，簡短的回顧收在[中間人](/posts/middle-man/)的最後
+> 23 種 Code Smells 反覆指向的那幾件事，以及怎麼搭配靜態分析工具和 Code Review 持續小步重構，簡短的回顧收在[中間人](/posts/middle-man/)的最後

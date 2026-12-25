@@ -1,11 +1,11 @@
 ---
 title: Linux 系統與 CLI 自動化：權限、systemd 到排錯工具箱
-description: "維運每天只做三件事：搞懂系統怎麼運作、把重複工作自動化、出事時查得出來，這篇從 FHS、權限、進程、systemd 講到生產級 Bash、Cron 與 systemd Timer，最後整理一套分層排錯 SOP 和一個完整 Lab"
+description: "維運每天只做三件事：搞懂系統怎麼運作、把重複工作自動化、出事時查得出來，這篇從 FHS、權限、行程、systemd 講到生產級 Bash、Cron 與 systemd Timer，最後整理一套分層排錯 SOP 和一個完整 Lab"
 pubDate: 2026-11-06
 tags: [linux, bash, systemd, devops]
 series: architect-handbook
 draft: true
-seriesOrder: 4
+seriesOrder: 1
 ---
 
 .NET 應用從 IIS 搬到 Linux 之後，Henry 發現真正難的不是程式碼，而是半夜 on-call 時，面對一台陌生主機不知道從哪裡查起，這篇把維運最常用的三件事整理起來：系統怎麼運作、重複的工作怎麼自動化、出事時怎麼查
@@ -30,7 +30,7 @@ seriesOrder: 4
 | `/proc`、`/sys` | 核心與硬體資訊的虛擬檔案系統 | `/proc/cpuinfo`、`/proc/<pid>/` |
 | `/dev` | 裝置檔 | `/dev/sda`、`/dev/null` |
 
-Linux 把硬碟、終端機、進程資訊甚至 Socket 都抽象成檔案，所以同一套 `cat`、`grep`、`ls` 就能看幾乎所有系統狀態：
+Linux 把硬碟、終端機、行程資訊甚至 Socket 都抽象成檔案，所以同一套 `cat`、`grep`、`ls` 就能看幾乎所有系統狀態：
 
 ```bash
 cat /proc/loadavg                              # 系統負載
@@ -41,7 +41,7 @@ sudo du -sh /var/log/* | sort -h               # 哪個日誌目錄最肥
 lsblk                                          # 磁碟與分割區
 ```
 
-> 磁碟明明還有空間卻寫不進檔案？每個檔案都佔一個 inode，大量小檔（Session、快取）可能先把 inode 用完，用 `df -i` 檢查，反過來，`df` 顯示滿了但 `du` 加總不到，通常是檔案被 `rm` 掉了卻還被進程開著，用 `sudo lsof +L1` 找出來，重啟那個進程空間才會真的釋放
+> 磁碟明明還有空間卻寫不進檔案？每個檔案都佔一個 inode，大量小檔（Session、快取）可能先把 inode 用完，用 `df -i` 檢查，反過來，`df` 顯示滿了但 `du` 加總不到，通常是檔案被 `rm` 掉了卻還被行程開著，用 `sudo lsof +L1` 找出來，重啟那個行程空間才會真的釋放
 
 ## What：權限是「誰 × 能做什麼」
 
@@ -78,6 +78,7 @@ chmod -R g+rX /srv/app                # 大寫 X：只對目錄（或已可執�
 # 目錄和檔案分開設
 find /srv/app -type d -exec chmod 750 {} +
 find /srv/app -type f -exec chmod 640 {} +
+chmod 750 /srv/app/bin/server          # 上一行會拿掉所有檔案的 x，執行檔要補回來
 
 # 擁有者與群組
 chown -R deploy:www-data /srv/app
@@ -91,8 +92,8 @@ namei -l /srv/app/public/index.html
 **umask：新檔案的預設權限**
 
 - **基準**：新檔案從 `666` 開始、新目錄從 `777` 開始，再遮掉 umask 指定的位元
-- **預設 `022`**：檔案 `644`、目錄 `755`
-- **多人共用 `002`**：檔案 `664`、目錄 `775`
+- **`022`**：檔案 `644`、目錄 `755`，root 和 systemd 服務的預設值
+- **`002`**：檔案 `664`、目錄 `775`，適合多人共用，Ubuntu 一般使用者登入後通常就是這個值
 - **systemd 服務**：unit file 寫 `UMask=0027`，服務產生的檔案預設不給其他人讀
 
 **特殊權限：SUID、SGID、Sticky Bit**
@@ -105,13 +106,14 @@ namei -l /srv/app/public/index.html
 
 ```bash
 chmod 2775 /srv/shared                    # SGID + rwxrwxr-x
-find / -perm -4000 -type f 2>/dev/null    # 資安稽核：列出所有 SUID 程式
+sudo find / -perm -4000 -type f 2>/dev/null   # 資安稽核：列出所有 SUID 程式，沒 sudo 會漏掉讀不到的目錄
 ```
 
 當「一個擁有者加一個群組」不夠用，例如 CI Runner 要讀部署目錄，但不想把它加進群組，就用 ACL：
 
 ```bash
-setfacl -m u:ci-runner:rX /srv/app        # 額外授權讀取與進入
+setfacl -R -m u:ci-runner:rX /srv/app     # 既有的目錄與檔案：額外授權讀取與進入
+setfacl -R -d -m u:ci-runner:rX /srv/app  # 預設 ACL：之後新增的檔案自動繼承
 getfacl /srv/app                          # ls -l 權限尾端會多一個 +
 ```
 
@@ -121,19 +123,19 @@ getfacl /srv/app                          # ls -l 權限尾端會多一個 +
 - **起點是 `750` / `640`**：目錄 750、檔案 640，永遠不要 `chmod 777`
 - **sudo 權限放 `/etc/sudoers.d/`**：用 `visudo -f` 編輯，語法錯了才不會把自己鎖在門外
 
-## What：進程、狀態與訊號
+## What：行程、狀態與訊號
 
-每個進程都有 PID 和父進程 PPID，PID 1 是 systemd，是所有使用者空間進程的祖先，進程用 `fork()` 複製自己、`exec()` 載入新程式，結束後由父進程呼叫 `wait()` 回收
+每個行程都有 PID 和父行程 PPID，PID 1 是 systemd，是所有使用者空間行程的祖先，行程用 `fork()` 複製自己、`exec()` 載入新程式，結束後由父行程呼叫 `wait()` 回收
 
 | 狀態 | 代碼 | 說明 | 維運意義 |
 | --- | --- | --- | --- |
 | Running / Runnable | R | 在 CPU 上或排隊等 CPU | 長期多於核心數代表 CPU 不夠 |
-| Interruptible Sleep | S | 等事件（網路、計時器） | 絕大多數進程的常態 |
+| Interruptible Sleep | S | 等事件（網路、計時器） | 絕大多數行程的常態 |
 | Uninterruptible Sleep | D | 等 I/O，訊號打不斷 | 大量 D 代表磁碟或 NFS 有問題，`kill -9` 也殺不掉 |
 | Stopped | T | 被 SIGSTOP 或 Ctrl+Z 暫停 | 用 `fg` 或 SIGCONT 恢復 |
-| Zombie | Z | 已結束但父進程還沒回收 | 本身不佔資源，大量出現代表父程式有 bug |
+| Zombie | Z | 已結束但父行程還沒回收 | 不佔 CPU 和記憶體，但會佔一個 PID，大量出現代表父程式有 bug，PID 用完就開不了新行程 |
 
-狀態之間的轉換：fork 之後進入 R，等網路或計時器就進 S、等磁碟 I/O 就進 D，事件到了再回 R，收到 SIGSTOP 進 T、SIGCONT 回 R，結束後變成 Z，直到父進程 `wait` 回收
+狀態之間的轉換：fork 之後進入 R，等網路或計時器就進 S、等磁碟 I/O 就進 D，事件到了再回 R，收到 SIGSTOP 進 T、SIGCONT 回 R，結束後變成 Z，直到父行程 `wait` 回收
 
 | 訊號 | 編號 | 預設行為 | 使用時機 |
 | --- | --- | --- | --- |
@@ -141,7 +143,7 @@ getfacl /srv/app                          # ls -l 權限尾端會多一個 +
 | SIGINT | 2 | 終止 | 終端機按 Ctrl+C |
 | SIGKILL | 9 | 強制終止，不能攔截 | 最後手段，程式來不及清理，可能留下壞資料 |
 | SIGTERM | 15 | 終止，可攔截 | **優雅關閉的標準訊號**，`kill` 和 `systemctl stop` 的預設 |
-| SIGSTOP / SIGCONT | 19 / 18 | 暫停 / 繼續 | 除錯時凍結進程 |
+| SIGSTOP / SIGCONT | 19 / 18 | 暫停 / 繼續 | 除錯時凍結行程 |
 
 ASP.NET Core 的 Generic Host 收到 SIGTERM 會觸發 `IHostApplicationLifetime.ApplicationStopping`，正在處理的請求有機會跑完，這也是為什麼 `kill -9` 要留到最後
 
@@ -152,7 +154,7 @@ ps -ef --forest                    # 樹狀顯示父子關係
 pgrep -a nginx                     # 依名稱找 PID
 kill -15 <PID>                     # 先禮
 kill -9 <PID>                      # 後兵
-sudo lsof -p <PID>                 # 該進程開了哪些檔案與連線
+sudo lsof -p <PID>                 # 該行程開了哪些檔案與連線
 sudo lsof -i :8080                 # 誰佔了 8080
 sudo renice +10 -p <PID>           # 降低優先權
 ```
@@ -180,7 +182,7 @@ htop 常用鍵：`F4` 過濾、`F5` 樹狀、`F6` 選排序欄位、`F9` 送訊�
 
 systemd 是 PID 1，負責開機、服務生命週期、日誌（journald）、排程（timer）和資源限制（cgroups），所有東西都用 Unit 描述：`.service`、`.timer`、`.socket`、`.target`、`.mount`
 
-一個生產級的 service unit 長這樣，部署 .NET 服務時 `ExecStart` 換成 `dotnet /srv/app/Api.dll` 就能直接用：
+一個生產級的 service unit 長這樣，部署 .NET 服務時 `ExecStart` 換成 `dotnet /srv/app/Api.dll`，並**刪掉 `ExecReload`**，ASP.NET Core 沒有處理 SIGHUP，收到就直接結束，而 systemd 把 SIGHUP 當成正常結束，`Restart=on-failure` 不會把它拉回來：
 
 ```ini
 # /etc/systemd/system/app.service
@@ -194,14 +196,14 @@ StartLimitBurst=5
 [Service]
 Type=simple
 User=app
-Group=app
+Group=www-data
 WorkingDirectory=/srv/app
 EnvironmentFile=-/etc/app/app.env
 ExecStart=/srv/app/bin/server --port 8080
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=5s
-TimeoutStopSec=30s
+TimeoutStopSec=35s
 UMask=0027
 
 # 資源限制
@@ -220,21 +222,24 @@ WantedBy=multi-user.target
 ```
 
 - **`After` + `Wants`**：等網路就緒才啟動，只寫 `After` 只管順序，不會主動拉起依賴
-- **`Type=simple`**：`ExecStart` 本身就是主進程，會自己 fork 到背景的傳統程式才用 `forking`
+- **`User` / `Group`**：用專屬帳號執行，群組設 `www-data`，才進得去前面設成 `deploy:www-data`、`750` 的 `/srv/app`
+- **`Type=simple`**：`ExecStart` 本身就是主行程，會自己 fork 到背景的傳統程式才用 `forking`
 - **`Restart=on-failure`**：異常結束自動重啟，搭配 `StartLimitBurst` 避免無限重啟風暴
 - **`EnvironmentFile=-`**：從檔案讀環境變數，`-` 表示檔案不存在也不報錯，機密不要直接寫進 unit file
-- **`ProtectSystem=strict`**：整個檔案系統對服務唯讀，只有 `ReadWritePaths` 可寫
+- **`ProtectSystem=strict`**：整個檔案系統對服務唯讀，只有 `ReadWritePaths` 可寫，列出的目錄要先建好，不存在的話服務會啟動失敗
+- **`TimeoutStopSec`**：超過就送 SIGKILL，要比應用自己的關機等待時間長，ASP.NET Core 預設是 30 秒
 - **`NoNewPrivileges=true`**：禁止透過 SUID 程式提權
 - **`MemoryMax`**：用 cgroups 限制記憶體，超過就被 OOM Kill，不會拖垮整台機器
 
 寫完可以跑 `systemd-analyze security app.service` 看暴露分數，逐項補強
 
 ```bash
+sudo install -d -o app -g www-data -m 750 /srv/app/storage /var/log/app   # 先建好可寫目錄
 sudo systemctl daemon-reload          # 改了 unit file 一定要做
 sudo systemctl enable --now app       # 開機自啟並立即啟動
 systemctl status app                  # 狀態 + 最近幾行日誌
 sudo systemctl restart app            # 重啟，會中斷既有連線
-sudo systemctl reload app             # 重新載入設定，要有 ExecReload
+sudo systemctl reload app             # 重新載入設定，要有 ExecReload 且程式會處理該訊號
 systemctl is-active app               # 腳本判斷用
 systemctl list-units --type=service --state=failed
 systemctl cat app                     # 最終生效的內容（含 drop-in）
@@ -318,12 +323,12 @@ main() {
   # 先寫暫存檔，成功才改名，永遠不會留下半成品
   TMP_FILE="$(mktemp "${BACKUP_DIR}/.backup.XXXXXX")"
   log INFO "archiving ${SRC_DIR}"
-  tar -czf "$TMP_FILE" -C "$(dirname -- "$SRC_DIR")" "$(basename -- "$SRC_DIR")"
+  tar -czf "$TMP_FILE" -C "$(dirname -- "$SRC_DIR")" -- "$(basename -- "$SRC_DIR")"
   mv -- "$TMP_FILE" "${BACKUP_DIR}/app-${TIMESTAMP}.tar.gz"
   TMP_FILE=""
 
   log INFO "removing backups older than ${RETENTION_DAYS} days"
-  find "$BACKUP_DIR" -maxdepth 1 -type f -name 'app-*.tar.gz' -mtime +"$RETENTION_DAYS" -delete
+  find "$BACKUP_DIR" -maxdepth 1 -type f -name 'app-*.tar.gz' -mmin +"$(( RETENTION_DAYS * 1440 ))" -delete
 
   log INFO "done: ${BACKUP_DIR}/app-${TIMESTAMP}.tar.gz"
 }
@@ -339,6 +344,8 @@ main "$@"
 4. **`trap cleanup EXIT`**：成功、失敗、被 Ctrl+C 中斷都會清掉暫存檔
 5. **日誌寫 stderr**：交給 systemd 或 cron 統一收集
 6. **冪等**：`mkdir -p`、重複執行不會壞事
+
+> 備份途中檔案還在變動時，GNU tar 會回傳 1，這支腳本會當成失敗並刪掉暫存檔，要備份持續寫入的目錄，先停止寫入，或對檔案系統快照打包
 
 上線前用 ShellCheck 把關：
 
@@ -382,7 +389,7 @@ ls /etc/cron.d/            # 系統層級排程，多一個執行身分欄位
 
 1. **PATH 極簡**：通常只有 `/usr/bin:/bin`，指令寫絕對路徑，或在 crontab 頂端宣告 `PATH=`
 2. **`%` 是特殊字元**：在 crontab 裡代表換行，`date +%F` 要寫成 `date +\%F`
-3. **輸出無聲消失**：沒導向的輸出會嘗試寄信，多數伺服器沒設郵件就直接不見，一律加 `>> /var/log/xxx.log 2>&1`
+3. **輸出無聲消失**：沒導向的輸出會嘗試寄信，多數伺服器沒設郵件就直接不見，一律加 `>> /var/log/xxx.log 2>&1`，一般使用者寫不進 `/var/log`，重導向一失敗指令就不會執行，所以這類排程要放 root 的 crontab（`sudo crontab -e`），或導向自己有權限的路徑
 4. **任務重疊**：上一輪還沒跑完下一輪就開始，用 `flock` 加鎖
 
 ```bash
@@ -467,12 +474,12 @@ curl -sS -X POST https://api.example.com/v1/orders \
   -d '{"sku":"A001","qty":2}'
 ```
 
-> `-w` 的時間都是從開始累計到該階段完成，`ttfb - tls` 約等於後端處理時間，`connect - dns` 約等於一次網路往返，如果 `dns` 就花了好幾秒，問題不在你的服務
+> `-w` 的時間都是從開始累計到該階段完成，`ttfb - tls` 約等於後端處理時間加一次網路往返，`connect - dns` 約等於一次網路往返，如果 `dns` 就花了好幾秒，問題不在你的服務
 
 **ss：誰在聽、誰在連**
 
 ```bash
-sudo ss -tulpn                                 # 所有監聽中的 Port 與進程
+sudo ss -tulpn                                 # 所有監聽中的 Port 與行程
 ss -tn state established '( dport = :5432 )'   # 目前連到 PostgreSQL 的連線
 ss -tan state time-wait | wc -l                # TIME_WAIT 數量
 ss -s                                          # 各狀態總覽
@@ -522,11 +529,13 @@ sed -n '100,120p' app.log                                  # 第 100–120 行
 sed -n '/2026-11-06T10:00/,/2026-11-06T10:10/p' app.log    # 某段時間區間
 sed 's/password=[^& ]*/password=***/g' app.log             # 遮蔽敏感資訊再分享
 
-# 就地修改，-i.bak 先留備份
+# 就地修改，-i.bak 先留備份，動手前先確認有另一個 sudo 帳號能登入
 sudo sed -i.bak 's/^#\?PermitRootLogin .*/PermitRootLogin no/' /etc/ssh/sshd_config
 sudo sshd -T | grep -i permitrootlogin                     # 確認最終生效的值
 sudo sshd -t && sudo systemctl reload ssh                  # 先驗語法再套用（RHEL 系服務名為 sshd）
 ```
+
+> `PermitRootLogin no` 會擋掉所有 root 連線，如果這台只有 root 能登入，套用後就再也進不去，先用另一個有 sudo 權限的帳號登入成功，套用時保留目前的連線，開新連線測過再關
 
 > 兩個陷阱：第一，Ubuntu 的 `sshd_config` 開頭會 `Include /etc/ssh/sshd_config.d/*.conf`，而 sshd 是「第一個出現的值生效」，只改主檔可能沒用，一定要用 `sshd -T` 確認，第二，macOS 的 BSD sed 用 `-i` 時必須帶參數（`sed -i '' ...`），在 Mac 寫好的腳本搬到 Linux 前要注意
 
@@ -699,7 +708,7 @@ sudo userdel demo
 **知識**
 
 - 目錄權限 `drwxr--r--`，群組成員 `ls` 看得到檔名卻 `cat` 不了任何檔案，為什麼？
-- 一個 `D` 狀態的進程連 `kill -9` 都殺不掉，原因是什麼？該從哪裡下手？
+- 一個 `D` 狀態的行程連 `kill -9` 都殺不掉，原因是什麼？該從哪裡下手？
 - 4 核心主機 load average 8，`top` 卻顯示 CPU `id` 還有 70%，瓶頸最可能在哪？
 
 **技能**

@@ -60,7 +60,7 @@ seriesOrder: 14
 
 ## 實戰：退款簽核流程
 
-退款金額 1,000 以下客服可以直接核准，10,000 以下要主管，100,000 以下要財務，再高就要財務長
+退款金額 1,000 以下客服可以直接核准，10,000 以下要主管，100,000 以下要財務，1,000,000 以下要財務長，再高就沒有人能核准
 
 ### 使用前：一個方法裡寫滿所有層級
 
@@ -78,7 +78,7 @@ public class RefundService
         else if (request.Amount <= 1_000_000)
             return ApprovalResult.ApprovedBy("財務長");
         else
-            return ApprovalResult.Rejected("金額超過可簽核上限");
+            return ApprovalResult.Rejected("沒有人能核准這筆退款");
     }
 }
 ```
@@ -135,6 +135,12 @@ public class FinanceApprover : RefundApprover
     protected override string Role => "財務";
     protected override bool CanApprove(RefundRequest r) => r.Amount <= 100_000;
 }
+
+public class CfoApprover : RefundApprover
+{
+    protected override string Role => "財務長";
+    protected override bool CanApprove(RefundRequest r) => r.Amount <= 1_000_000;
+}
 ```
 
 **步驟 3：組裝鏈**
@@ -142,21 +148,28 @@ public class FinanceApprover : RefundApprover
 ```cs
 var chain = new CustomerServiceApprover();
 chain.SetNext(new ManagerApprover(history))
-     .SetNext(new FinanceApprover());
+     .SetNext(new FinanceApprover())
+     .SetNext(new CfoApprover());
 
 var result = chain.Handle(new RefundRequest(CustomerId: "C001", Amount: 8_000));
 ```
 
-主管的規則多了一個「本月退款次數」的條件，只動了 `ManagerApprover` 一個類別
+和使用前相比，這裡刻意替主管多加了「本月退款次數」的條件，規則只動到 `ManagerApprover` 一個類別
 
 ## .NET 裡的責任鏈
 
 - **ASP.NET Core Middleware**：每個 Middleware 拿到 `next`，可以處理後呼叫 `next(context)` 往下傳，也可以直接寫回應不呼叫 `next`，例如驗證失敗直接回 401，這正是責任鏈的「截斷」
 
 ```cs
+var apiKey = app.Configuration["ApiKey"];
+if (string.IsNullOrEmpty(apiKey))
+    throw new InvalidOperationException("沒有設定 ApiKey");
+var expected = Encoding.UTF8.GetBytes(apiKey);
+
 app.Use(async (context, next) =>
 {
-    if (!context.Request.Headers.ContainsKey("X-Api-Key"))
+    var provided = Encoding.UTF8.GetBytes(context.Request.Headers["X-Api-Key"].ToString());
+    if (!CryptographicOperations.FixedTimeEquals(provided, expected))   // 比對內容，不能只看標頭在不在
     {
         context.Response.StatusCode = StatusCodes.Status401Unauthorized;
         return;   // 鏈在這裡斷掉，後面的 Middleware 都不會執行
@@ -166,7 +179,7 @@ app.Use(async (context, next) =>
 ```
 
 - **`HttpClient` 的 `DelegatingHandler`**：每個 handler 持有 `InnerHandler`，可以在本機直接回應（例如快取命中）而不送出請求
-- **例外篩選**：ASP.NET Core 的 `IExceptionHandler`（.NET 8 起）可以註冊多個，依序嘗試，回傳 `true` 代表已處理，後面的就不會被呼叫
+- **例外處理**：ASP.NET Core 的 `IExceptionHandler`（.NET 8 起）可以用 `AddExceptionHandler<T>()` 註冊多個，由 `UseExceptionHandler()` 依序嘗試，回傳 `true` 代表已處理，後面的就不會被呼叫
 
 ## 現代 C#：用 DI 注入一串處理者就好
 
@@ -194,6 +207,7 @@ public class RefundService(IEnumerable<IRefundApprover> approvers)
 builder.Services.AddScoped<IRefundApprover, CustomerServiceApprover>();
 builder.Services.AddScoped<IRefundApprover, ManagerApprover>();
 builder.Services.AddScoped<IRefundApprover, FinanceApprover>();
+builder.Services.AddScoped<IRefundApprover, CfoApprover>();
 ```
 
 `IEnumerable<T>` 的順序就是註冊的順序，鏈的組裝集中在 DI，處理者也不必知道「下一個」是誰，缺點是順序藏在註冊程式碼裡，最好加個測試鎖住它
@@ -208,7 +222,7 @@ builder.Services.AddScoped<IRefundApprover, FinanceApprover>();
 
 ## 相關模式
 
-- **[裝飾器（Decorator）](/posts/decorator/)**：結構很像，但 Decorator 一定會往下傳、只負責加料，責任鏈的處理者可以截斷
+- **[裝飾器（Decorator）](/posts/decorator/)**：結構很像，看意圖：Decorator 負責加料，一般會往下傳，但快取命中時可以不傳，責任鏈是在決定由誰處理，處理者隨時可以截斷
 - **[命令（Command）](/posts/command/)**：鏈上傳遞的請求，常常就是一個 Command 物件
 - **[組合（Composite）](/posts/composite/)**：在樹狀結構裡，子節點處理不了的請求往父節點傳，也是一條責任鏈
 - **[中介者（Mediator）](/posts/mediator/)**、**[觀察者（Observer）](/posts/observer/)**：同樣在處理「發送者和接收者怎麼連起來」，責任鏈是依序傳遞直到有人處理，Observer 是廣播給所有訂閱者

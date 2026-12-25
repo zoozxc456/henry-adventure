@@ -60,7 +60,7 @@ seriesOrder: 21
 
 ## 實戰：格式化電話號碼
 
-CRM 系統裡有個 `PhoneNumber`，存著電話的國碼、區碼和號碼，`Customer` 持有一個 `PhoneNumber`，我們需要顯示格式化後的完整電話，例如 `+886 (02) 21234567`
+CRM 系統裡有個 `PhoneNumber`，存著電話的國碼、區碼和號碼，`Customer` 持有一個 `PhoneNumber`，我們需要顯示格式化後的完整電話，例如 `+886 2 21234567`（國際格式要去掉區碼開頭的 0）
 
 ### 重構前
 
@@ -81,7 +81,7 @@ public class Customer
 
     // 100% 都在存取 Phone 的資料，完全沒碰 Customer 自己的欄位
     public string GetFormattedPhoneNumber()
-        => $"+{Phone.CountryCode} ({Phone.AreaCode}) {Phone.Number}";
+        => $"+{Phone.CountryCode} {Phone.AreaCode} {Phone.Number}";
 }
 ```
 
@@ -108,7 +108,7 @@ public class PhoneNumber
     public string Number { get; set; }
 
     // 直接使用自己的欄位，內聚性很高
-    public string ToFormattedString() => $"+{CountryCode} ({AreaCode}) {Number}";
+    public string ToFormattedString() => $"+{CountryCode} {AreaCode} {Number}";
 }
 ```
 
@@ -131,7 +131,7 @@ public class Customer
 var customer = new Customer
 {
     Name = "林小姐",
-    Phone = new PhoneNumber { CountryCode = "886", AreaCode = "02", Number = "21234567" },
+    Phone = new PhoneNumber { CountryCode = "886", AreaCode = "2", Number = "21234567" },
 };
 
 Console.WriteLine($"客戶電話: {customer.GetFormattedPhoneNumber()}");

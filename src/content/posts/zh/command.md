@@ -13,7 +13,7 @@ seriesOrder: 15
 
 - **定義**：一種行為型模式，把一個請求封裝成一個物件，讓你可以用不同的請求參數化其他物件、把請求排隊或記錄下來，並支援可復原的操作
 - **核心本質**：方法呼叫是「當下立刻發生、發生完就消失」的，Command 把它變成資料：有名字、有參數、可以存起來，也可以晚一點、在別的地方、由別人執行
-- **四個角色**：Command（宣告 `Execute` 的介面）、Concrete Command（保存參數，知道要呼叫哪個 Receiver）、Receiver（真正做事的業務物件）、Invoker（觸發 Command 的人，例如按鈕、排程器、佇列消費者）
+- **五個角色**：Command（宣告 `Execute` 的介面）、Concrete Command（保存參數，知道要呼叫哪個 Receiver）、Receiver（真正做事的業務物件）、Invoker（觸發 Command 的人，例如按鈕、排程器、佇列消費者）、Client（建立 Concrete Command、指定 Receiver，再交給 Invoker 的程式碼）
 
 ## Why：為什麼？
 
@@ -37,14 +37,14 @@ seriesOrder: 15
 ## When：何時使用？
 
 - **需要復原或重做（Undo / Redo）**
-- **需要把操作排隊、排程或在另一個程序執行**：背景工作、訊息佇列
+- **需要把操作排隊、排程或在另一個行程執行**：背景工作、訊息佇列
 - **需要完整的操作紀錄**：稽核、重播、除錯
 - **不該使用**：只是單純呼叫一個方法，沒有排隊、復原、記錄的需求，多包一層 Command 只是多一個類別
 
 ## Where：從哪裡下手？
 
 - **UI 和 API 的入口**：按鈕、選單、快捷鍵、API 端點觸發的同一個動作
-- **背景工作與佇列**：要被序列化後送到另一個程序執行的工作
+- **背景工作與佇列**：要被序列化後送到另一個行程執行的工作
 - **需要稽核的後台操作**：調價、調庫存、改權限
 
 ## Who：誰該負責？
@@ -73,7 +73,7 @@ public class PricingController(AppDbContext db) : ControllerBase
     {
         var products = await db.Products.Where(p => p.CategoryId == id).ToListAsync();
         foreach (var product in products)
-            product.Price *= 1 + percentage / 100;
+            product.Price = Math.Round(product.Price * (1 + percentage / 100), 0, MidpointRounding.AwayFromZero);
         await db.SaveChangesAsync();
         return Ok();
     }
@@ -82,7 +82,7 @@ public class PricingController(AppDbContext db) : ControllerBase
 
 ### 問題點
 
-- **沒辦法復原**：原本的價格沒有被保存，而且連續乘上百分比也不保證能精確除回來
+- **沒辦法復原**：原本的價格沒有被保存，而且四捨五入過，靠百分比也反算不回來
 - **沒有紀錄**：誰、什麼時候、調了哪些商品，事後完全查不到
 - **沒辦法排程**：營運想要「明天零點生效」，只能另外寫一套
 
@@ -105,24 +105,33 @@ public interface IUndoableCommand
 public class AdjustCategoryPriceCommand(IProductRepository products, int categoryId, decimal percentage)
     : IUndoableCommand
 {
-    private Dictionary<int, decimal> _originalPrices = new();
+    private Dictionary<int, (decimal Original, decimal Adjusted)> _changes = new();
 
-    public string Description => $"分類 {categoryId} 調價 {percentage}%";
+    public string Description =>
+        $"分類 {categoryId} 調價 {percentage}%：" +
+        string.Join("、", _changes.Select(c => $"商品 {c.Key} {c.Value.Original} → {c.Value.Adjusted}"));
 
     public async Task ExecuteAsync(CancellationToken ct)
     {
         var items = await products.GetByCategoryAsync(categoryId, ct);
-        _originalPrices = items.ToDictionary(p => p.Id, p => p.Price);   // 記下原價，而不是靠反算
+        // 記下調價前後的價格，而不是靠反算；Math.Round 預設逢五取偶，四捨五入要明確指定
+        _changes = items.ToDictionary(p => p.Id, p => (
+            Original: p.Price,
+            Adjusted: Math.Round(p.Price * (1 + percentage / 100), 0, MidpointRounding.AwayFromZero)));
         foreach (var product in items)
-            product.ChangePrice(Math.Round(product.Price * (1 + percentage / 100), 0));
+            product.ChangePrice(_changes[product.Id].Adjusted);
         await products.SaveAsync(ct);
     }
 
     public async Task UndoAsync(CancellationToken ct)
     {
-        var items = await products.GetByIdsAsync(_originalPrices.Keys, ct);
+        var items = await products.GetByIdsAsync(_changes.Keys, ct);
         foreach (var product in items)
-            product.ChangePrice(_originalPrices[product.Id]);
+        {
+            var (original, adjusted) = _changes[product.Id];
+            if (product.Price == adjusted)   // 之後又被別人改過價的就跳過，不要蓋掉
+                product.ChangePrice(original);
+        }
         await products.SaveAsync(ct);
     }
 }
@@ -131,7 +140,7 @@ public class AdjustCategoryPriceCommand(IProductRepository products, int categor
 **步驟 3：Invoker 負責執行、記錄與復原**
 
 ```cs
-public class CommandInvoker(ILogger<CommandInvoker> logger)
+public class CommandInvoker(ICurrentUser user, ILogger<CommandInvoker> logger)
 {
     private readonly Stack<IUndoableCommand> _history = new();
 
@@ -139,27 +148,37 @@ public class CommandInvoker(ILogger<CommandInvoker> logger)
     {
         await command.ExecuteAsync(ct);
         _history.Push(command);
-        logger.LogInformation("已執行：{Command}", command.Description);
+        logger.LogInformation("{User} 已執行：{Command}", user.Name, command.Description);
     }
 
     public async Task UndoLastAsync(CancellationToken ct)
     {
-        if (_history.TryPop(out var command))
+        if (_history.TryPeek(out var command))
         {
             await command.UndoAsync(ct);
-            logger.LogInformation("已復原：{Command}", command.Description);
+            _history.Pop();   // 復原成功才移除，失敗還能再試
+            logger.LogInformation("{User} 已復原：{Command}", user.Name, command.Description);
         }
     }
 }
 ```
 
-這是單一程序內的簡化版本，`_history` 放在記憶體裡，重新啟動就沒了，真實的後台要把 Command 的參數和原價存進資料庫，復原時再讀回來，但結構是一樣的
+**步驟 4：Client 建立 Command，交給 Invoker**
+
+```cs
+var command = new AdjustCategoryPriceCommand(products, categoryId: 3, percentage: 10);
+await invoker.RunAsync(command, ct);
+
+await invoker.UndoLastAsync(ct);   // 按錯了，復原
+```
+
+這是單一使用者、單一行程內的簡化版本，`_history` 放在記憶體裡，重新啟動就沒了，Web 後台更不能這樣用：`CommandInvoker` 註冊成 Scoped，每個請求拿到的都是空的歷史，註冊成 Singleton，所有人共用同一份，會復原到別人的操作，`Stack<T>` 也不是執行緒安全的，真實的後台要把操作者、Command 的參數和前後價格存進資料庫，復原時再讀回來重建 Command，但結構是一樣的
 
 ## .NET 裡的 Command
 
 - **`System.Windows.Input.ICommand`**：WPF、.NET MAUI 的 MVVM 寫法，按鈕綁定到一個有 `Execute` 和 `CanExecute` 的物件，View 完全不知道按下去會做什麼，這是最接近 GoF 原版的實作
 - **`DbCommand`**：把一段 SQL 和參數封裝成物件，交給連線執行，名字和精神都是 Command
-- **背景工作框架**：Hangfire 這類函式庫把「呼叫某個方法」序列化存進資料庫，再由背景程序取出執行，本質上是把 Command 持久化
+- **背景工作框架**：Hangfire 這類函式庫把「呼叫某個方法」序列化存進資料庫，再由背景行程取出執行，本質上是把 Command 持久化
 
 ## CQRS 與 MediatR 的 Command
 
@@ -184,8 +203,8 @@ public class PlaceOrderHandler(IOrderRepository orders) : IRequestHandler<PlaceO
 ## 現代 C#：先問自己需要哪一種
 
 - **要復原**：用 GoF 原版，Command 自己保存狀態並實作 `Undo`
-- **要排隊、跨程序**：用「資料加 Handler」的 CQRS 版本，Command 必須是可序列化的純資料
-- **只是想把 Controller 和業務邏輯分開**：一個 Application Service 的方法就夠了，不一定要每個動作都變成 Command 類別，Henry 看過太多專案為了「統一架構」，讓一個簡單的查詢也要經過 Command、Handler、Validator、Behavior 四個檔案
+- **要排隊、跨行程**：用「資料加 Handler」的 CQRS 版本，Command 必須是可序列化的純資料
+- **只是想把 Controller 和業務邏輯分開**：一個 Application Service 的方法就夠了，不一定要每個動作都變成 Command 類別，Henry 看過太多專案為了「統一架構」，讓一個簡單的操作也要經過 Command、Handler、Validator、Behavior 四個檔案
 
 ## 優缺點
 

@@ -23,7 +23,7 @@
     <div class="diagram-container">
       <svg viewBox="0 0 640 150" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="pnpm-layout-title pnpm-layout-desc">
         <title id="pnpm-layout-title">pnpm 的 node_modules 結構</title>
-        <desc id="pnpm-layout-desc">pnpm 把套件內容存在全域 store，以硬連結放進專案的 .pnpm 目錄，再用符號連結只暴露直接依賴</desc>
+        <desc id="pnpm-layout-desc">pnpm 把套件內容存在全域 store，以硬連結或寫入時複製放進專案的 .pnpm 目錄，再用符號連結只暴露直接依賴</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4b5a50"/></marker>
           <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#1f5c8f"/></marker>
@@ -31,7 +31,7 @@
         <rect width="100%" height="100%" fill="#f6f5ea"/>
         <path d="M 170,70 L 245,70" fill="none" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#arrow)"/>
         <path d="M 395,70 L 470,70" fill="none" stroke="#1f5c8f" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
-        <rect x="175.0" y="52" width="64" height="12" rx="2" fill="#f6f5ea"/><text x="207" y="61" fill="#56645a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">HARD LINK</text>
+        <rect x="172.0" y="52" width="70" height="12" rx="2" fill="#f6f5ea"/><text x="207" y="61" fill="#56645a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">LINK / CLONE</text>
         <rect x="406.0" y="52" width="52" height="12" rx="2" fill="#f6f5ea"/><text x="432" y="61" fill="#56645a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">SYMLINK</text>
         <rect x="20" y="40" width="150" height="60" rx="6" fill="#f6f5ea"/><rect x="20" y="40" width="150" height="60" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
         <text x="95.0" y="68.0" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">全域 Store</text><text x="95.0" y="83.0" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">每個檔案只存一份</text>

@@ -61,7 +61,7 @@ seriesOrder: 2
 3. **處理複雜判斷式：分解條件（Decompose Conditional）**
    把複雜的 `if/else` 拆成多個更小、更清楚的判斷方法
 4. **終極手段：方法物件化（Replace Method with Method Object）**
-   如果方法極度複雜，上面的技巧都簡化不了，就把整個方法變成一個類別：用屬性管理區域變數，用方法劃分內部邏輯
+   如果方法極度複雜，上面的技巧都簡化不了，就把整個方法變成一個類別：把區域變數變成欄位，用方法劃分內部邏輯
 
 ## 實戰：重構訂單處理流程
 
@@ -169,19 +169,13 @@ public class RefactoredOrderProcessor
 {
     public void ProcessOrder(Order order)
     {
-        try
-        {
-            ValidateOrder(order);
-            CalculateTotalAmount(order);
-            ApplyDiscounts(order);
-            SaveOrderToDatabase(order);
-            SendNotifications(order);
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"處理訂單時發生錯誤: {ex.Message}");
-            // 可加入更多錯誤處理邏輯
-        }
+        if (!ValidateOrder(order)) return;
+
+        var total = CalculateTotalAmount(order);
+        order.TotalAmount = ApplyDiscounts(total, order.CustomerId);
+
+        SaveOrderToDatabase(order);
+        SendNotifications(order);
     }
     // ... 其他提煉出來的方法如下 ...
 }
@@ -192,49 +186,60 @@ public class RefactoredOrderProcessor
 驗證邏輯：
 
 ```cs
-private void ValidateOrder(Order order)
+private bool ValidateOrder(Order order)
 {
     if (order == null)
-        throw new ArgumentNullException(nameof(order), "訂單物件不得為空。");
-
+    {
+        Console.WriteLine("錯誤：訂單物件不得為空。");
+        return false;
+    }
     if (string.IsNullOrEmpty(order.CustomerId))
-        throw new ArgumentException("客戶 ID 不得為空。");
-
+    {
+        Console.WriteLine("錯誤：客戶 ID 不得為空。");
+        return false;
+    }
     if (!order.Items.Any())
-        throw new InvalidOperationException("訂單必須包含至少一個品項。");
+    {
+        Console.WriteLine("錯誤：訂單必須包含至少一個品項。");
+        return false;
+    }
 
     Console.WriteLine("訂單驗證通過...");
+    return true;
 }
 ```
 
 計算總額：
 
 ```cs
-private void CalculateTotalAmount(Order order)
+private decimal CalculateTotalAmount(Order order)
 {
-    order.TotalAmount = order.Items.Sum(item => item.Price * item.Quantity);
-    Console.WriteLine($"計算訂單原始總額為: {order.TotalAmount:C}");
+    var total = order.Items.Sum(item => item.Price * item.Quantity);
+    Console.WriteLine($"計算訂單原始總額為: {total:C}");
+    return total;
 }
 ```
 
 折扣邏輯：
 
 ```cs
-private void ApplyDiscounts(Order order)
+private decimal ApplyDiscounts(decimal total, string customerId)
 {
     // 滿額折扣
-    if (order.TotalAmount > 2000)
+    if (total > 2000)
     {
-        order.TotalAmount *= 0.9m;
-        Console.WriteLine($"套用滿額折扣後，金額為: {order.TotalAmount:C}");
+        total *= 0.9m;
+        Console.WriteLine($"套用滿額折扣後，金額為: {total:C}");
     }
 
     // VIP 折扣
-    if (order.CustomerId.StartsWith("VIP"))
+    if (customerId.StartsWith("VIP"))
     {
-        order.TotalAmount *= 0.95m;
-        Console.WriteLine($"套用VIP折扣後，最終金額為: {order.TotalAmount:C}");
+        total *= 0.95m;
+        Console.WriteLine($"套用VIP折扣後，最終金額為: {total:C}");
     }
+
+    return total;
 }
 ```
 
@@ -267,4 +272,4 @@ private void SendNotifications(Order order)
 - **職責單一**：每個 `private` 方法只專注做好一件事
 - **易於維護**：要改折扣規則，只需要進 `ApplyDiscounts`，不必擔心影響其他邏輯
 - **易於複用**：`CalculateTotalAmount` 目前是 `private`，但可以輕易改成 `public`，或移到更合適的類別（例如 `Order` 自己）來複用
-- **可測試性提升**：可以為 `ApplyDiscounts`、`CalculateTotalAmount` 各自寫單元測試
+- **可測試性提升**：`ApplyDiscounts`、`CalculateTotalAmount` 的輸入和輸出都很明確，之後移到獨立類別（或改成 `public`），就能各自寫單元測試

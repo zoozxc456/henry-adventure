@@ -115,11 +115,16 @@ Microtask 有一個容易被忽略的風險：因為「清空才結束」，如�
 
 ```js
 function processInChunks(items, chunkSize, handle) {
-  return new Promise(resolve => {
+  return new Promise((resolve, reject) => {
     let i = 0
     function next() {
-      const end = Math.min(i + chunkSize, items.length)
-      for (; i < end; i++) handle(items[i])
+      try {
+        const end = Math.min(i + chunkSize, items.length)
+        for (; i < end; i++) handle(items[i])
+      } catch (e) {
+        reject(e) // setTimeout 回呼裡丟的錯不會自動變成 reject，要自己接
+        return
+      }
       if (i < items.length) {
         setTimeout(next, 0) // 排進下一個 macrotask，中間讓出主執行緒
       } else {
@@ -140,7 +145,7 @@ processInChunks(data, 100_000, x => { sum += x }).then(() => console.log('sum', 
 選擇切分手段時：
 
 - **`setTimeout(fn, 0)`**：相容性最好，但瀏覽器對巢狀計時器有最低延遲限制，連續使用時每輪可能多等幾毫秒
-- **`scheduler.yield()`**：專為讓出主執行緒設計，讓出後還能以較高優先權繼續，Chromium 系瀏覽器已支援，使用前先檢查 `globalThis.scheduler?.yield`
+- **`scheduler.yield()`**：專為讓出主執行緒設計，讓出後還能以較高優先權繼續，Chrome 129、Firefox 142 起支援，Safari 到 2026 年底仍未支援，使用前先檢查 `globalThis.scheduler?.yield`
 - **Web Worker**：計算量真的很大時，直接搬到另一條執行緒，不佔用主執行緒
 
 ## 三個落地建議

@@ -1,13 +1,13 @@
 ---
 title: 樣板方法模式（Template Method）
-description: "CSV、Excel、JSON 三種匯入器的流程一模一樣，只差解析那一步，卻各寫了一份，用 5W1H 拆解 Template Method：在基底類別固定流程，把會變的步驟留給子類別，對照 BackgroundService 與 ASP.NET Core 的 Handler"
+description: "CSV、Excel、JSON 三種匯入器的流程幾乎一樣，主要差在解析那一步，卻各寫了一份，用 5W1H 拆解 Template Method：在基底類別固定流程，把會變的步驟留給子類別，對照 BackgroundService 與 ASP.NET Core 的 Handler"
 pubDate: 2026-06-07
 tags: [design-patterns, csharp, behavioral]
 series: design-patterns
 seriesOrder: 22
 ---
 
-如果一段流程的骨架永遠一樣，只有其中一兩步會因情況而異，最直覺的做法是複製貼上再改那幾行，Template Method 給了另一個答案：把骨架寫在基底類別，把會變的步驟宣告成可覆寫的方法，子類別只填空，它也是整個 .NET 框架最常使用的擴充方式，只是現代 C# 有更輕的替代品
+如果一段流程的骨架永遠一樣，只有其中一兩步會因情況而異，最直覺的做法是複製貼上再改那幾行，Template Method 給了另一個答案：把骨架寫在基底類別，把會變的步驟宣告成可覆寫的方法，子類別只填空，它也是 .NET 框架裡很常見的擴充方式，只是現代 C# 有更輕的替代品
 
 ## What：是什麼？
 
@@ -68,20 +68,22 @@ public class CsvProductImporter(IProductRepository products, ILogger<CsvProductI
 {
     public async Task ImportAsync(Stream file, CancellationToken ct)
     {
-        var rows = ParseCsv(file);                          // 只有這一行不同
+        var rows = ParseCsv(file);                          // 每種格式不同
         var valid = rows.Where(r => r.Price > 0).ToList();   // 驗證
         await products.UpsertAsync(valid, ct);               // 寫入
         logger.LogInformation("匯入 {Count} 筆商品", valid.Count);
     }
 }
 
-public class ExcelProductImporter(IProductRepository products, ILogger<ExcelProductImporter> logger)
+public class ExcelProductImporter(
+    IProductRepository products, ILogger<ExcelProductImporter> logger, IWarehouseNotifier notifier)
 {
     public async Task ImportAsync(Stream file, CancellationToken ct)
     {
         var rows = ParseExcel(file);
         var valid = rows.Where(r => r.Price > 0).ToList();   // 複製貼上
         await products.UpsertAsync(valid, ct);
+        await notifier.NotifyAsync(valid.Count, ct);         // 只有 Excel 要多通知倉儲
         logger.LogInformation("匯入 {Count} 筆商品", valid.Count);
     }
 }
@@ -101,7 +103,7 @@ public abstract class ProductImporter(IProductRepository products, ILogger logge
     public async Task ImportAsync(Stream file, CancellationToken ct)
     {
         var rows = Parse(file);                       // 子類別必須實作
-        var valid = rows.Where(IsValid).ToList();     // 有預設行為，可覆寫
+        var valid = rows.Where(IsValid).ToList();     // 共用的驗證，不開放覆寫
         await products.UpsertAsync(valid, ct);
         await OnImportedAsync(valid.Count, ct);       // Hook，預設什麼都不做
         logger.LogInformation("匯入 {Count} 筆商品", valid.Count);
@@ -109,7 +111,7 @@ public abstract class ProductImporter(IProductRepository products, ILogger logge
 
     protected abstract IEnumerable<ProductRow> Parse(Stream file);
 
-    protected virtual bool IsValid(ProductRow row) => row.Price > 0;
+    private static bool IsValid(ProductRow row) => row.Price > 0;
 
     protected virtual Task OnImportedAsync(int count, CancellationToken ct) => Task.CompletedTask;
 }
@@ -131,16 +133,16 @@ public class ExcelProductImporter(
 }
 ```
 
-驗證只有一份，新增 JSON 匯入器只要實作 `Parse`，想漏掉驗證都難，因為流程不在子類別手上
+驗證只有一份，新增 JSON 匯入器只要實作 `Parse`，不會再漏掉驗證，因為流程和驗證規則都不在子類別手上
 
 ## .NET 裡的 Template Method
 
-這是整個 .NET 框架最常見的擴充模式之一：
+這是 .NET 框架裡很常見的擴充方式：
 
 - **`BackgroundService`**：你覆寫 `ExecuteAsync`，框架決定何時呼叫它、何時取消、停止時怎麼收尾
 - **`Controller` 的 `OnActionExecuting`、`OnActionExecuted`**：覆寫這些方法，就是在 Action 執行流程的前後插入步驟
 - **`Stream`**：自訂 Stream 時只要實作 `Read`、`Write`、`Seek` 等抽象成員，`CopyToAsync` 這些方法由基底類別用你的實作組出來
-- **`DbContext.OnModelCreating` 與 `OnConfiguring`**：EF Core 在建立模型的流程中呼叫這個 Hook，你覆寫它來提供設定
+- **`DbContext.OnModelCreating` 與 `OnConfiguring`**：EF Core 在建立模型時呼叫前者，在每個 context 實例初始化時呼叫後者，你覆寫它們來提供設定
 - **`AuthenticationHandler<TOptions>`**：自訂驗證方案時，覆寫 `HandleAuthenticateAsync`，其他由框架處理
 
 ## 現代 C#：繼承是強耦合，先看有沒有組合的做法
@@ -153,18 +155,28 @@ public interface IProductParser
     IEnumerable<ProductRow> Parse(Stream file);
 }
 
-public class ProductImporter(IProductParser parser, IProductRepository products)
+public class ProductImporter(
+    IProductParser parser,
+    IProductRepository products,
+    ILogger<ProductImporter> logger,
+    Func<int, CancellationToken, Task>? onImported = null)
 {
     public async Task ImportAsync(Stream file, CancellationToken ct)
     {
         var rows = parser.Parse(file);
         var valid = rows.Where(r => r.Price > 0).ToList();
         await products.UpsertAsync(valid, ct);
+        if (onImported is not null)
+            await onImported(valid.Count, ct);
+        logger.LogInformation("匯入 {Count} 筆商品", valid.Count);
     }
 }
+
+// Excel 要多通知倉儲，組裝時傳進去就好
+var excelImporter = new ProductImporter(excelParser, products, logger, notifier.NotifyAsync);
 ```
 
-流程在 `ProductImporter`，變化的部分是注入的 `IProductParser`，同樣的效果，沒有繼承，也更好測試，兩者怎麼選：
+流程在 `ProductImporter`，變化的部分是注入的 `IProductParser` 和選用的 `onImported`，同樣的效果，沒有繼承，也更好測試，兩者怎麼選：
 
 | | Template Method | Strategy |
 | --- | --- | --- |

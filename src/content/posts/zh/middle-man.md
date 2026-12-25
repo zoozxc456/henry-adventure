@@ -37,7 +37,7 @@ seriesOrder: 24
 
 ## Where：從哪裡下手？
 
-- 為了「解耦」而建立的服務層或外觀層（Facade），檢查它們是真的增加了價值，還是單純在轉發
+- 為了「解耦」而建立的服務層或門面層（Facade），檢查它們是真的增加了價值，還是單純在轉發
 - 經歷過大量 Hide Delegate 重構的程式碼周邊
 
 ## Who：誰該負責？
@@ -57,11 +57,11 @@ seriesOrder: 24
 
 中間人並不總是壞事，以下情況是刻意且必要的設計：
 
-- **為了隔離相依**：刻意建立一層，隔開系統的兩個模組，避免它們直接依賴彼此，例如 DDD 裡的防腐層（Anti-Corruption Layer）
+- **為了隔離依賴**：刻意建立一層，隔開系統的兩個模組，避免它們直接依賴彼此，例如 DDD 裡的防腐層（Anti-Corruption Layer）
 - **特定的設計模式**：很多模式本來就會產生中間人
   - **代理模式**（Proxy）：控制對真實物件的存取，例如延遲載入、權限檢查、快取
   - **裝飾器模式**（Decorator）：不改原物件，動態替它增加功能，例如在 Repository 外面包一層記錄 log
-  - **外觀模式**（Facade）：替複雜的子系統提供單一、簡化的介面
+  - [**門面模式**](/posts/facade/)（Facade）：替複雜的子系統提供單一、簡化的介面
 
 這些中間人都承擔了實際的職責（存取控制、功能擴充、簡化介面），判斷的關鍵是：**這一層有沒有加上自己的東西**，只有純轉發的才是壞味道
 
@@ -99,7 +99,7 @@ public class Manager
     public string GetDepartmentName() => _department.Name;
     public int GetDepartmentEmployeeCount() => _department.EmployeeCount;
     public decimal GetDepartmentBudget() => _department.Budget;
-    public string GetDepartmentSummary() => $"由經理 {Name} 負責的 " + _department.GetSummary();
+    public string GetDepartmentSummary() => _department.GetSummary();
 }
 
 public class ReportService
@@ -118,7 +118,7 @@ public class ReportService
 - **不必要的複雜度**：追程式碼時，得多跳一次才找得到真正實作的地方
 - **程式碼臃腫**：`Department` 每多一個公開成員，`Manager` 就可能要跟著多一個轉發方法
 - **維護成本高**：`Department` 的介面一變，`Manager` 也得同步修改
-- **掩蓋真實的相依**：`ReportService` 看起來只依賴 `Manager`，實際上它要的是 `Department` 的資料
+- **掩蓋真實的依賴**：`ReportService` 看起來只依賴 `Manager`，實際上它要的是 `Department` 的資料
 
 ### 重構後
 
@@ -166,9 +166,11 @@ public class ReportService
 
 - **程式碼更精簡**：一堆不必要的轉發方法消失了
 - **降低維護成本**：`Department` 新增成員時，不必再同步修改 `Manager`
-- **相依更透明**：一眼就看得出 `ReportService` 需要的資料來自 `Department`
+- **依賴更透明**：一眼就看得出 `ReportService` 需要的資料來自 `Department`
 - **執行路徑更直接**：少一次跳轉，效能差異微乎其微，但讀程式的人少繞一步路
 
 ## 系列回顧
 
-23 種壞味道到這裡全部走完了，回頭看會發現它們反覆指向同幾件事：**資料和行為要待在一起、每個類別只有一個改變的理由、不要為了不存在的未來付出代價**，5W1H 的六個問題，最後都是在幫你檢查這幾件事有沒有做到，想從頭複習可以回到[系列目錄](/posts/code-smells-5w1h/)
+23 種壞味道到這裡全部走完了，回頭看會發現它們反覆指向同幾件事：**資料和行為要待在一起、每個類別只有一個改變的理由、不要為了不存在的未來付出代價**，5W1H 的六個問題，最後都是在幫你檢查這幾件事有沒有做到
+
+平常可以讓靜態分析工具先抓機械式的問題（例如[無用的程式碼](/posts/dead-code/)那篇的 .NET 分析器），Code Review 時用同一套壞味道名稱溝通，看到就小步重構，不要等到累積成大工程，想從頭複習可以回到[系列目錄](/posts/code-smells-5w1h/)

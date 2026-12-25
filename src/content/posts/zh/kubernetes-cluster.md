@@ -5,7 +5,7 @@ pubDate: 2026-11-06
 tags: [kubernetes, devops, container, infrastructure]
 series: architect-handbook
 draft: true
-seriesOrder: 12
+seriesOrder: 9
 ---
 
 當服務從 3 台主機長到 300 台，人工決定「哪個容器跑在哪台機器」、「機器掛了容器搬去哪」、「流量導到哪些副本」已經不可能，Kubernetes 把這些決策自動化：你宣告「我要 5 個副本、每個 0.5 核 CPU」，剩下的由叢集持續維持，Henry 是從 .NET 服務被丟進 K8s 開始碰它的，所以這篇會多留意 ASP.NET Core 那一側要配合的地方
@@ -35,7 +35,7 @@ Kubernetes 是一套**宣告式**系統：你只描述期望狀態（Desired Sta
 | --- | --- |
 | kubelet | 每台 Node 的代理人：接收分派到本機的 Pod，透過 CRI 呼叫 Container Runtime 建容器、執行 Probe、回報狀態 |
 | Container Runtime | 真正建立容器的程式（containerd、CRI-O），1.24 已移除 dockershim，不再直接用 Docker Engine，但 Docker 建的映像檔完全相容 |
-| kube-proxy | 監看 Service 與 EndpointSlice，在每台 Node 寫入 iptables、nftables 或 IPVS 轉發規則，部分 eBPF CNI（如 Cilium）可完全取代它 |
+| kube-proxy | 監看 Service 與 EndpointSlice，在每台 Node 寫入 iptables 或 nftables 轉發規則（IPVS 模式已在 1.35 棄用），部分 eBPF CNI（如 Cilium）可完全取代它 |
 | CNI Plugin | 為 Pod 配置網路介面與 IP、打通跨 Node 的 Pod 網路（Flannel、Calico、Cilium） |
 | CSI Driver | 讓 K8s 能掛載各種儲存（雲端磁碟、NFS、Ceph） |
 
@@ -63,7 +63,7 @@ sudo etcdutl snapshot status /var/backups/etcd-$(date +%F).db -w table
 
 1. `kubectl` 以 HTTPS 加憑證或 Token 把 Deployment 送給 API Server，API Server 依序做認證、RBAC 授權、Mutating Admission、Schema 驗證、Validating Admission，通過後寫入 etcd
 2. Controller Manager Watch 到新 Deployment，建立 ReplicaSet，ReplicaSet Controller 再建立 3 個 Pod，此時 Pod 還沒有指派 Node
-3. Scheduler Watch 到待調度的 Pod，Filter 與 Score 之後把結果寫入 `nodeName`
+3. Scheduler Watch 到待排程的 Pod，Filter 與 Score 之後把結果寫入 `nodeName`
 4. 目標 Node 的 kubelet Watch 到指派給自己的 Pod，透過 CRI 拉映像檔、建容器，CNI 配置 Pod IP，最後回報 Running 與 Ready
 
 三個觀察重點：
@@ -86,7 +86,7 @@ sudo etcdutl snapshot status /var/backups/etcd-$(date +%F).db -w table
 
 **Init Container 與原生 Sidecar**
 
-- **Init Container**：在主容器啟動前依序執行、必須成功結束，適合做資料庫 Migration、等待相依服務、下載設定
+- **Init Container**：在主容器啟動前依序執行、必須成功結束，適合等待依賴的服務、下載設定，資料庫 Migration 不要放這裡，因為每個 Pod 啟動都會各跑一次，多副本時會重複甚至同時執行，應該用獨立的 Pipeline Job 跑（見 [CI/CD Pipeline 與發布策略](/posts/cicd-release-strategy/)）
 - **原生 Sidecar**：在 `initContainers` 設 `restartPolicy: Always`，它會在主容器之前啟動、與主容器並行、在主容器結束後才被終止，1.29 起預設啟用、1.33 GA，解決了過去 Sidecar（Log 收集、Service Mesh Proxy）啟動與關閉順序不可控、讓 Job 無法結束的問題
 
 ```yaml
@@ -106,7 +106,7 @@ spec:
 | --- | --- | --- |
 | startupProbe | 成功前暫停另外兩種 Probe，超過門檻視為啟動失敗並重啟容器 | 啟動很慢的應用（Java、大型模型載入） |
 | livenessProbe | **重啟容器** | 程式是否卡死、是否還能回應 |
-| readinessProbe | **從 Service 的 Endpoints 移除**，不接流量，但不重啟 | 是否已準備好服務（快取載入完、相依服務可用） |
+| readinessProbe | **不接 Service 流量**（在 EndpointSlice 標為未就緒），但不重啟 | 這個 Pod 是否已準備好服務（快取載入完、必要的依賴可用） |
 
 ```yaml
 containers:
@@ -125,11 +125,12 @@ containers:
     readinessProbe:
       httpGet: { path: /ready, port: 8080 }
       periodSeconds: 5
+      failureThreshold: 6       # 連續失敗約 30 秒才停止接流量，容忍依賴短暫抖動
 ```
 
-> livenessProbe 千萬不要檢查外部相依（資料庫、下游 API），資料庫短暫抖動時，所有 Pod 會同時被判定死亡並一起重啟，把一次小故障放大成全站中斷，相依服務的可用性放在 readinessProbe，或由應用自行降級
+> livenessProbe 千萬不要檢查外部依賴（資料庫、下游 API），資料庫短暫抖動時，所有 Pod 會同時被判定死亡並一起重啟，把一次小故障放大成全站中斷，readinessProbe 檢查所有副本共用的資料庫也有類似風險：所有 Pod 同時變成未就緒，Service 就沒有任何可用後端，所以只檢查「少了它這個 Pod 就完全無法服務」的依賴，並放寬 `failureThreshold`，其餘由應用以逾時、熔斷器與降級處理
 
-ASP.NET Core 的 Health Checks 剛好對得上這個分工，用 tag 把「活著」和「準備好」分成兩個端點：
+ASP.NET Core 的 Health Checks 剛好對得上這個分工，用 tag 把「活著」和「準備好」分成兩個端點，這裡假設每個請求都要用到資料庫，才把它放進 `/ready`：
 
 ```cs
 builder.Services.AddHealthChecks()
@@ -142,9 +143,9 @@ app.MapHealthChecks("/ready",   new() { Predicate = r => r.Tags.Contains("ready"
 
 **優雅終止**
 
-Pod 被刪除時，API Server 把它標成 Terminating（開始計算 `terminationGracePeriodSeconds`，預設 30 秒），**同時**做兩件事：從 Service 的 Endpoints 移除，以及通知 kubelet 執行 preStop Hook 並送出 SIGTERM，容器處理完進行中的請求後自行結束，寬限期到了還沒結束就 SIGKILL
+Pod 被刪除時，API Server 把它標成 Terminating（開始計算 `terminationGracePeriodSeconds`，預設 30 秒），**同時**做兩件事：在 EndpointSlice 把它標為終止中、不再導入新流量，以及通知 kubelet 執行 preStop Hook 並送出 SIGTERM，容器處理完進行中的請求後自行結束，寬限期到了還沒結束就 SIGKILL
 
-關鍵是「移除 Endpoints」與「送 SIGTERM」是**同時發生**的，各節點更新轉發規則需要一點時間，應用若收到 SIGTERM 立刻退出，仍會有少量請求被導到已關閉的 Pod 而出現 502，常見作法是加一個短暫的 preStop 等待：
+關鍵是「停止導入流量」與「送 SIGTERM」是**同時發生**的，各節點更新轉發規則需要一點時間，應用若收到 SIGTERM 立刻退出，仍會有少量請求被導到已關閉的 Pod 而出現 502，常見作法是加一個短暫的 preStop 等待：
 
 ```yaml
 spec:
@@ -153,9 +154,11 @@ spec:
     - name: api
       lifecycle:
         preStop:
-          exec:
-            command: ["sh", "-c", "sleep 10"]
+          sleep:
+            seconds: 10
 ```
+
+`sleep` 動作由 kubelet 執行（1.30 起預設啟用、1.34 GA），不需要映像檔裡有任何工具，舊文章常見的 `exec` 加 `sh -c "sleep 10"` 是在容器內執行，chiseled 這類沒有 shell 的映像檔會直接失敗，等於完全沒有等待
 
 應用本身也要正確處理 SIGTERM，並確保主程式是 PID 1 或用 `exec` 啟動，否則訊號傳不進去（Dockerfile 寫法見 [Docker 容器化實戰](/posts/docker-containerization/)），.NET 的 Generic Host 預設就會接 SIGTERM 觸發關閉，要注意的是關閉逾時：
 
@@ -168,15 +171,17 @@ builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSe
 
 | 設定 | 影響 |
 | --- | --- |
-| `requests` | **調度依據**：Scheduler 只會把 Pod 放到剩餘可分配資源大於等於 requests 的 Node |
+| `requests` | **排程依據**：Scheduler 只會把 Pod 放到剩餘可分配資源大於等於 requests 的 Node |
 | `limits.cpu` | 超過時被 CFS **節流**，程式變慢但不會被殺 |
 | `limits.memory` | 超過時被核心 **OOM Kill**，容器以 exit code 137 結束、顯示 `OOMKilled` |
 
 | QoS 等級 | 條件 | Node 資源不足時 |
 | --- | --- | --- |
-| Guaranteed | 每個容器 CPU 與記憶體的 requests 等於 limits | 最後才被驅逐 |
-| Burstable | 至少一個容器有設 requests 或 limits，但不符合 Guaranteed | 依超用程度驅逐 |
-| BestEffort | 完全沒設定 | **最先被驅逐** |
+| Guaranteed | 每個容器 CPU 與記憶體的 requests 等於 limits | 通常最後才被驅逐 |
+| Burstable | 至少一個容器有設 requests 或 limits，但不符合 Guaranteed | 超用 requests 時優先被驅逐 |
+| BestEffort | 完全沒設定 | **通常最先被驅逐** |
+
+kubelet 其實不看 QoS 等級，而是依序比較「用量是否超過 requests」、Pod Priority、「超用多少」，上表是這個排序通常會有的結果
 
 ```yaml
 resources:
@@ -237,7 +242,7 @@ kubectl rollout undo deployment/api --to-revision=3
 kubectl rollout restart deployment/api             # 不改設定、逐一重建 Pod
 ```
 
-`maxUnavailable: 0` 加 `maxSurge: 1` 是最保守的零停機設定：永遠先起一個新 Pod、等它 Ready 才砍一個舊 Pod，前提是 readinessProbe 必須正確，否則「新 Pod 還沒準備好就接流量」依然會出錯，藍綠與金絲雀等進階發布策略見 [CI/CD 流水線與發布策略](/posts/cicd-release-strategy/)
+`maxUnavailable: 0` 加 `maxSurge: 1` 是最保守的零停機設定：永遠先起一個新 Pod、等它 Ready 才砍一個舊 Pod，前提是 readinessProbe 必須正確，否則「新 Pod 還沒準備好就接流量」依然會出錯，藍綠與金絲雀等進階發布策略見 [CI/CD Pipeline 與發布策略](/posts/cicd-release-strategy/)
 
 **StatefulSet：有狀態服務的穩定身分**
 
@@ -268,6 +273,12 @@ spec:
       containers:
         - name: postgres
           image: postgres:17
+          env:
+            - name: POSTGRES_PASSWORD   # 沒有設定時容器會拒絕啟動
+              valueFrom:
+                secretKeyRef: { name: db-secret, key: password }   # 需先建立這個 Secret
+            - name: PGDATA              # 磁碟根目錄可能有 lost+found，initdb 會拒絕使用，所以放子目錄
+              value: /var/lib/postgresql/data/pgdata
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql/data
@@ -286,7 +297,7 @@ spec:
 - **專屬儲存**：`volumeClaimTemplates` 為每個 Pod 建各自的 PVC（`data-db-0`…），Pod 被重建到別的 Node 也會掛回同一個 PVC
 - **有序操作**：預設依序建立（0、1、2）、反序終止
 
-> StatefulSet 不會幫你做資料複製與 Failover，它只保證身分與儲存穩定，主從複製、選主、自動切換仍需資料庫自身機制或 Operator（例如 CloudNativePG、Patroni），另外刪除 StatefulSet 或縮減副本時，PVC 預設會保留避免誤刪資料，可用 `persistentVolumeClaimRetentionPolicy` 調整
+> StatefulSet 不會幫你做資料複製與 Failover，它只保證身分與儲存穩定，主從複製、選主、自動切換仍需 Patroni 這類高可用管理程式，或 CloudNativePG 這類 Operator（它不用 StatefulSet，自己管理 Pod 與 PVC），另外刪除 StatefulSet 或縮減副本時，PVC 預設會保留避免誤刪資料，可用 `persistentVolumeClaimRetentionPolicy` 調整
 
 **DaemonSet 與 CronJob**
 
@@ -305,11 +316,19 @@ spec:
     spec:
       tolerations:
         - operator: Exists          # 連帶有 Taint 的 Node（含 Control Plane）也部署
+      hostNetwork: true             # 沒有這幾項，量到的會是容器自己的網路與檔案系統
+      hostPID: true
       containers:
         - name: node-exporter
           image: quay.io/prometheus/node-exporter:v1.8.2
+          args: ["--path.rootfs=/host"]
           ports:
             - containerPort: 9100
+          volumeMounts:
+            - { name: root, mountPath: /host, readOnly: true, mountPropagation: HostToContainer }
+      volumes:
+        - name: root
+          hostPath: { path: / }
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -350,10 +369,10 @@ K8s 網路模型有三條規則：每個 Pod 有自己獨立的 IP、所有 Pod 
 | ExternalName | 回傳 CNAME | 純 DNS，不做轉發 | 把外部服務包裝成叢集內名稱 |
 | Headless（`clusterIP: None`） | DNS 直接回傳所有 Pod IP | 不經 kube-proxy | StatefulSet、客戶端自行負載平衡 |
 
-外部流量的路徑是：雲端 LoadBalancer、任一 Node 的 NodePort、Service ClusterIP（kube-proxy DNAT）、再分到後端各個 Pod，Service 透過 `selector` 找到帶有對應 Label 的 Pod，**只有 readinessProbe 通過的 Pod** 會被放進 EndpointSlice 接收流量，這就是 DNAT 的同一套機制（原理見 [網路基石與通訊協定](/posts/network-protocols-http/)），所以 Service 的 ClusterIP `ping` 不通但 `curl` 連得上，因為它只是對特定 Port 的轉發規則，不是真的網卡
+外部流量的路徑是：雲端 LoadBalancer、任一 Node 的 NodePort、Service ClusterIP（kube-proxy DNAT）、再分到後端各個 Pod，Service 透過 `selector` 找到帶有對應 Label 的 Pod，EndpointSlice 會記錄每個 Pod 的 ready 狀態，**只有 readinessProbe 通過的 Pod** 才接收流量，這就是 DNAT 的同一套機制（原理見 [網路基石與通訊協定](/posts/network-protocols-http/)），所以 Service 的 ClusterIP `ping` 不通但 `curl` 連得上，因為它只是對特定 Port 的轉發規則，不是真的網卡
 
-- **kube-proxy 模式**：傳統 `iptables` 模式在 Service 很多時規則更新變慢，`nftables` 模式在較新版本（1.33 起）已 GA，更新效能更好，Cilium 等 eBPF CNI 則可完全取代 kube-proxy
-- **`externalTrafficPolicy: Local`**：只把流量送給本機上的 Pod，可保留用戶端真實 IP，代價是流量可能分佈不均
+- **kube-proxy 模式**：傳統 `iptables` 模式在 Service 很多時規則更新變慢，`nftables` 模式在較新版本（1.33 起）已 GA，更新效能更好，`ipvs` 模式則在 1.35 棄用、預計 1.43 移除，新叢集不要再選，Cilium 等 eBPF CNI 則可完全取代 kube-proxy
+- **`externalTrafficPolicy: Local`**：只把流量送給本機上的 Pod，可保留客戶端真實 IP，代價是流量可能分佈不均
 - **叢集 DNS**：CoreDNS 為每個 Service 提供 `<service>.<namespace>.svc.cluster.local` 名稱，`ndots:5` 造成的大量無效查詢見 [DNS 完整技術手冊](/posts/dns-handbook/)
 
 **Ingress 與 Gateway API**
@@ -365,6 +384,8 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: web
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt   # 需先安裝 cert-manager 並建立這個 ClusterIssuer
 spec:
   ingressClassName: traefik
   tls:
@@ -384,7 +405,7 @@ spec:
               service: { name: web, port: { number: 80 } }
 ```
 
-Ingress 的規格很陽春，進階功能（權重分流、Header 比對、改寫）只能靠各家 Controller 自訂的 Annotation，設定無法移植，**Gateway API**（v1.0 於 2023 年 GA）是官方的後繼標準，並把職責拆給不同角色：
+Ingress 的規格很陽春，進階功能（權重分流、Header 比對、改寫）只能靠各家 Controller 自訂的 Annotation，設定無法移植，**Gateway API**（v1.0 於 2023 年 GA）是官方的後繼標準，它不是 Kubernetes 內建資源，要先安裝 CRD 與支援它的 Controller，並把職責拆給不同角色：
 
 | 資源 | 負責角色 | 說明 |
 | --- | --- | --- |
@@ -411,7 +432,7 @@ spec:
           weight: 10
 ```
 
-> ingress-nginx 已退役：Kubernetes 社群在 2025 年 11 月宣布社群維護的 ingress-nginx 專案退役，盡力維護期至 2026 年 3 月為止，此後不再釋出新版本與安全修補（細節請以 Kubernetes 官方部落格公告為準），仍在使用的團隊應規劃遷移，或直接轉向 Gateway API 實作，注意這指的是 `kubernetes/ingress-nginx`，與 NGINX 官方的商業或開源 Controller 是不同專案
+> ingress-nginx 已退役：Kubernetes 社群在 2025 年 11 月宣布社群維護的 ingress-nginx 專案退役，盡力維護期至 2026 年 3 月為止，此後不再釋出新版本與安全修補，仍在使用的團隊應規劃遷移，或直接轉向 Gateway API 實作，注意這指的是 `kubernetes/ingress-nginx`，與 NGINX 官方的商業或開源 Controller 是不同專案
 
 ## How：NetworkPolicy，Pod 之間的防火牆
 
@@ -547,10 +568,10 @@ allowVolumeExpansion: true
 | `ErrImagePull` / `ImagePullBackOff` | `kubectl describe pod <pod>` | 映像檔 Tag 打錯、私有 Registry 缺 `imagePullSecrets`、Registry 限流 |
 | `CrashLoopBackOff` | `kubectl logs <pod> --previous` | 程式啟動即崩潰、設定或 Secret 缺漏、livenessProbe 太嚴格 |
 | `OOMKilled`（exit code 137） | `kubectl describe pod <pod>` 看 Last State | 記憶體 limits 太低或記憶體洩漏 |
-| Running 但 `READY 0/1` | `kubectl describe pod <pod>` 看 Probe 失敗訊息 | readinessProbe 路徑或 Port 錯誤、相依服務未就緒 |
-| Service 連不到 | `kubectl get endpointslices -l kubernetes.io/service-name=<svc>` | `selector` 與 Pod Label 不符、Pod 沒有 Ready、`targetPort` 錯誤 |
-| 滾動更新期間零星 502 | 檢查 preStop 與 readinessProbe | 終止時沒等 Endpoints 移除、應用沒處理 SIGTERM |
-| Node `NotReady` | 到該 Node 執行 `journalctl -u kubelet -n 200` | kubelet 停止、磁碟或記憶體壓力、Container Runtime 異常、憑證過期 |
+| Running 但 `READY 0/1` | `kubectl describe pod <pod>` 看 Probe 失敗訊息 | readinessProbe 路徑或 Port 錯誤、依賴的服務未就緒 |
+| Service 連不到 | `kubectl get endpointslices -l kubernetes.io/service-name=<svc> -o yaml` 看 `conditions.ready`（預設輸出連未就緒的 IP 也會列） | `selector` 與 Pod Label 不符、Pod 沒有 Ready、`targetPort` 錯誤 |
+| 滾動更新期間零星 502 | 檢查 preStop 與 readinessProbe | 終止時沒等轉發規則更新、應用沒處理 SIGTERM |
+| Node `NotReady` | 到該 Node 執行 `journalctl -u kubelet -n 200`（k3s 改看 `k3s` 或 `k3s-agent`，RKE2 看 `rke2-server` 或 `rke2-agent`） | kubelet 停止、磁碟或記憶體壓力、Container Runtime 異常、憑證過期 |
 
 ```bash
 kubectl get pods -o wide                               # 看 Pod 在哪台 Node、Pod IP
@@ -567,7 +588,7 @@ kubectl explain deployment.spec.strategy               # 查欄位說明，不�
 kubectl auth can-i list secrets -n shop --as=system:serviceaccount:shop:default   # 驗證 RBAC 權限
 ```
 
-排錯順序建議：**Events、日誌、資源規格、網路**，超過一半的 Pod 問題在 `kubectl describe` 最下方的 Events 就能找到答案，用 chiseled 映像檔（沒有 shell）時，`kubectl debug` 幾乎是唯一能進去看的辦法
+排錯順序建議：**Events、日誌、資源規格、網路**，很多 Pod 問題在 `kubectl describe` 最下方的 Events 就能找到答案，用 chiseled 映像檔（沒有 shell）時，`kubectl debug` 幾乎是唯一能進去看的辦法
 
 ## Lab：以 k3s 部署完整應用
 
@@ -579,10 +600,11 @@ kubectl auth can-i list secrets -n shop --as=system:serviceaccount:shop:default 
 curl -sfL https://get.k3s.io | sh -
 
 mkdir -p ~/.kube
-sudo cp /etc/rancher/k3s/k3s.yaml ~/.kube/config
-sudo chown "$USER": ~/.kube/config
-chmod 600 ~/.kube/config
-export KUBECONFIG=~/.kube/config
+# 存成獨立檔案，不要覆蓋既有的 ~/.kube/config
+sudo cp /etc/rancher/k3s/k3s.yaml ~/.kube/k3s-lab.yaml
+sudo chown "$USER": ~/.kube/k3s-lab.yaml
+chmod 600 ~/.kube/k3s-lab.yaml
+export KUBECONFIG=~/.kube/k3s-lab.yaml      # 開新的終端機要重新執行這行
 
 kubectl get nodes
 kubectl get pods -A
@@ -627,8 +649,7 @@ spec:
             periodSeconds: 10
           lifecycle:
             preStop:
-              exec:
-                command: ["sh", "-c", "sleep 5"]
+              sleep: { seconds: 5 }
           resources:
             requests: { cpu: "50m", memory: "32Mi" }
             limits: { memory: "64Mi" }
@@ -708,7 +729,7 @@ spec:
   policyTypes: ["Ingress"]
 EOF
 
-# 再測一次：預期逾時（wget: download timed out）
+# 再測一次：預期連線失敗，k3s 會直接拒絕（Connection refused），換成直接丟棄封包的 CNI 則是逾時
 kubectl -n lab run client --image=busybox:1.36 --rm -it --restart=Never -- \
   wget -qO- -T 3 http://web
 
@@ -814,7 +835,10 @@ kubectl -n lab exec counter-0 -- cat /data/history.log
 kubectl -n lab get events --sort-by=.lastTimestamp | tail -20
 kubectl top pods -n lab
 kubectl -n lab describe pod -l app=web | grep -A3 -E 'Readiness|Liveness'
-kubectl -n lab debug -it deploy/web --image=busybox:1.36 --target=nginx -- sh
+
+# kubectl debug 只接受 Pod 或 Node，不能像 logs 那樣指定 deploy/web
+POD=$(kubectl -n lab get pod -l app=web -o jsonpath='{.items[0].metadata.name}')
+kubectl -n lab debug -it "$POD" --image=busybox:1.36 --target=nginx -- sh
 ```
 
 **清理**
@@ -822,7 +846,7 @@ kubectl -n lab debug -it deploy/web --image=busybox:1.36 --target=nginx -- sh
 ```bash
 kubectl delete namespace lab          # 一次刪除 Lab 的所有資源（含 PVC）
 /usr/local/bin/k3s-uninstall.sh       # 完整移除 k3s
-rm -f ~/.kube/config
+rm -f ~/.kube/k3s-lab.yaml && unset KUBECONFIG
 ```
 
 ## 自我檢查
@@ -836,16 +860,16 @@ rm -f ~/.kube/config
 **技能**
 
 - 設計一組 NetworkPolicy，讓 `shop` Namespace 內只有 `frontend` 能連 `api`、只有 `api` 能連 `db`，且所有 Pod 的 Egress 只允許 DNS 與必要的內部連線，並用測試 Pod 逐一驗證
-- 把 Lab 中的 Ingress 改寫成 Gateway API 的 Gateway 加 HTTPRoute，以權重 90 比 10 把流量分給兩個版本的 Deployment
+- 把 Lab 中的 Ingress 改寫成 Gateway API 的 Gateway 加 HTTPRoute，以權重 90 比 10 把流量分給兩個版本的 Deployment（k3s 附的 Traefik 預設沒開 Gateway API，要先用 HelmChartConfig 設定 `providers.kubernetesGateway.enabled: true`）
 
 **情境**
 
-- 每次發布新版本，監控都出現持續數秒的 502 尖峰，但新版本本身沒有錯誤，列出排查思路，必須涵蓋 readinessProbe、preStop、`terminationGracePeriodSeconds`、應用對 SIGTERM 的處理，以及 Ingress Controller 與 Endpoints 的更新時差
+- 每次發布新版本，監控都出現持續數秒的 502 尖峰，但新版本本身沒有錯誤，列出排查思路，必須涵蓋 readinessProbe、preStop、`terminationGracePeriodSeconds`、應用對 SIGTERM 的處理，以及 Ingress Controller 與 EndpointSlice 的更新時差
 
 ## 重點整理
 
 - **架構與維運**：正式環境的 Control Plane 至少 3 節點，etcd 用 SSD 並定期備份、定期演練還原，記住「所有元件都透過 API Server 與 Watch 溝通」，排錯時就知道該看哪個元件的日誌
-- **工作負載**：每個容器都設 requests 與記憶體 limits，三種 Probe 各司其職，處理好 SIGTERM 與 preStop，無狀態用 Deployment、有狀態用 StatefulSet 搭配 Operator、節點代理用 DaemonSet、批次用 Job 與 CronJob
+- **工作負載**：每個容器都設 requests 與記憶體 limits，三種 Probe 各司其職，處理好 SIGTERM 與 preStop，無狀態用 Deployment、有狀態用 StatefulSet 或專用 Operator、節點代理用 DaemonSet、批次用 Job 與 CronJob
 - **網路與安全**：每個 Namespace 從 default-deny NetworkPolicy 開始並確認 CNI 真的會執行，新專案的流量入口優先評估 Gateway API，Secret 視為敏感資料，多可用區的 StorageClass 用 `WaitForFirstConsumer`，重要資料用 `Retain`
 
 參考：[Kubernetes Components](https://kubernetes.io/docs/concepts/overview/components/)、[Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/)、[Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/)、[Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/)、[Gateway API](https://gateway-api.sigs.k8s.io/)、[k3s Documentation](https://docs.k3s.io/)

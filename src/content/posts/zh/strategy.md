@@ -87,7 +87,6 @@ public class ShippingCalculator
 
 - **新增物流商要改這個類別**：而且每個分支的規則只會越來越複雜
 - **規則混在一起**：改黑貓的規則時，不小心碰到郵局的分支
-- **沒辦法依客戶或活動替換**：「VIP 客戶一律免運」要再包一層判斷
 
 ### 使用後：每種算法一個類別
 
@@ -140,7 +139,7 @@ builder.Services.AddSingleton<IShippingStrategy, ExpressShipping>();
 builder.Services.AddSingleton<ShippingCalculator>();
 ```
 
-新增一家物流商，就是新增一個類別加一行註冊，`ShippingCalculator` 完全不用改，這也是 [Switch Statements](/posts/code-smells-5w1h/) 這個壞味道最典型的解法之一
+新增一家物流商，就是新增一個類別加一行註冊，`ShippingCalculator` 完全不用改，這也是 [Switch Statements](/posts/switch-statements/) 這個壞味道最典型的解法之一
 
 ## 現代 C#：Strategy 可以小到只剩一個委派
 
@@ -163,7 +162,7 @@ public class ShippingCalculator
 }
 ```
 
-LINQ 本身就是一堆 Strategy，`list.Sort((a, b) => a.Price.CompareTo(b.Price))` 傳進去的比較函式就是一個策略，`OrderBy(x => x.Name)` 的 key selector 也是
+把函式當參數傳進去，就是在傳 Strategy，`List<T>.Sort` 的 `list.Sort((a, b) => a.Price.CompareTo(b.Price))` 傳進去的比較函式是一個策略，LINQ 的 `OrderBy(x => x.Name)` 的 key selector 也是
 
 - **規則很短、沒有自己的依賴**：用 `Func<>` 加字典
 - **規則有自己的依賴、要單獨測試、規則很複雜**：用介面加類別
@@ -174,8 +173,8 @@ LINQ 本身就是一堆 Strategy，`list.Sort((a, b) => a.Price.CompareTo(b.Pric
 
 - **`IComparer<T>` 與 `IEqualityComparer<T>`**：`Array.Sort`、`Dictionary`、`HashSet` 都接受自訂的比較策略
 - **`Comparison<T>`、`Func<>` 參數**：LINQ 和 `List<T>` 方法裡到處都是
-- **`IPasswordHasher<T>`、`IAuthorizationHandler`**：ASP.NET Core Identity 與授權系統，用 DI 抽換具體的做法
-- **`ILoggerProvider`**：同一份日誌，可以交給 Console、檔案、遠端服務各種不同的輸出策略
+- **`IPasswordHasher<T>`**：ASP.NET Core Identity 用 DI 抽換密碼雜湊的做法
+- **`JsonNamingPolicy`**：System.Text.Json 的屬性命名規則，`CamelCase`、`SnakeCaseLower`（.NET 8 起）或自訂的規則擇一套用
 
 ## 優缺點
 

@@ -36,7 +36,7 @@ seriesOrder: 9
 **為什麼要用 Composite**
 
 - **呼叫端變簡單**：對整棵樹只要一個呼叫，不管裡面有幾層
-- **遞迴是自然發生的**：容器把工作交給子節點，子節點如果也是容器就再往下交，深度不再是問題
+- **遞迴是自然發生的**：容器把工作交給子節點，子節點如果也是容器就再往下交，深度不用寫死在程式碼裡
 
 ## When：何時使用？
 
@@ -150,7 +150,7 @@ IReadOnlyList<ICartItem> cart = [office, new Product("延長線", 300m)];
 decimal total = cart.Sum(item => item.GetPrice());
 ```
 
-巢狀幾層都可以，`CalculateTotal` 這個方法甚至不需要存在了
+巢狀幾層都用同一段程式碼，`CalculateTotal` 這個方法甚至不需要存在了
 
 ## Composite 的兩種設計取捨
 
@@ -161,7 +161,7 @@ decimal total = cart.Sum(item => item.GetPrice());
 | 透明性優先 | Component 介面 | 客戶端完全不用分辨葉子或容器 | 葉子的 `Add` 只能丟例外，違反介面隔離 |
 | 安全性優先 | 只放在 Composite | 型別安全，葉子不會有無意義的方法 | 建構樹時要知道自己拿的是 Composite |
 
-幾乎都選安全性優先，上面的範例也是：**建樹**的時候本來就知道哪個是套組，**用樹**的時候才需要一視同仁
+GoF 書裡比較偏向透明性，上面的範例選的是安全性優先：**建樹**的時候本來就知道哪個是套組，**用樹**的時候才需要一視同仁
 
 ## .NET 裡的 Composite
 
@@ -169,8 +169,9 @@ decimal total = cart.Sum(item => item.GetPrice());
 - **`CompositeChangeToken`**：把多個 `IChangeToken` 合成一個，任何一個變了就算變了
 - **`IConfiguration`**：設定本身就是一棵樹，`GetSection("Logging")` 回傳的 `IConfigurationSection` 一樣可以再往下取 `GetSection`
 
-## 現代 C#：要注意的兩件事
+## 現代 C#：要注意的三件事
 
+- **循環與深度**：套組被加進自己底下，或 `ParentId` 繞成一圈時，`GetPrice()` 會無限遞迴，.NET 的堆疊溢位 `try/catch` 攔不住，整個行程會直接終止，樹的內容可以由使用者編輯時，存檔前要檢查循環並限制深度
 - **遞迴與效能**：樹很深或很大時，每次 `GetPrice()` 都重算整棵樹，需要時再加快取，別一開始就做
 - **持久化**：樹狀結構存進關聯式資料庫時，通常是一張有 `ParentId` 的表，EF Core 可以設定自我參考的關聯，但一次載入整棵樹要注意查詢次數，必要時用遞迴 CTE 一次撈完再在記憶體裡組回來
 
@@ -178,7 +179,7 @@ decimal total = cart.Sum(item => item.GetPrice());
 
 - **呼叫端簡單**：一個呼叫處理整棵樹
 - **開放封閉**：新增節點類型，不必修改遍歷的程式碼
-- **天然支援任意深度**
+- **不必寫死深度**：巢狀多一層，程式碼不用改
 - **介面容易變得太籠統**：葉子和容器的差異很大時，共同介面要嘛太空泛，要嘛塞滿葉子不支援的方法
 
 ## 相關模式

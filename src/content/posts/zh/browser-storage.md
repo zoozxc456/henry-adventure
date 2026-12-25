@@ -15,10 +15,10 @@ seriesOrder: 3
 
 | 機制 | 容量（大約） | 有效期限 | JavaScript 能否讀取 | 會隨請求送出 | 適合的資料 |
 | --- | --- | --- | --- | --- | --- |
-| Cookie | 每個約 4 KB | 由 `Expires` 或 `Max-Age` 決定 | 可以，除非設定 `HttpOnly` | 會，符合條件的請求都會帶上 | 登入的 session，伺服器需要知道的狀態 |
-| localStorage | 通常 5 MB 左右 | 永久，直到被清除 | 可以 | 不會 | 主題、語言等小型偏好 |
+| Cookie | 每個約 4 KB | 由 `Expires` 或 `Max-Age` 決定，都沒設就是瀏覽器關閉時清除 | 可以，除非設定 `HttpOnly` | 會，符合條件的請求都會帶上 | 登入的 session，伺服器需要知道的狀態 |
+| localStorage | 通常 5 MB 左右 | 沒有到期日，但可能被瀏覽器清除 | 可以 | 不會 | 主題、語言等小型偏好 |
 | sessionStorage | 通常 5 MB 左右 | 分頁關閉即清除 | 可以 | 不會 | 單一分頁的暫存狀態 |
-| IndexedDB | 依瀏覽器與磁碟空間而定，遠大於前三者 | 永久，直到被清除 | 可以，但是非同步 API | 不會 | 大量結構化資料、離線快取 |
+| IndexedDB | 依瀏覽器與磁碟空間而定，遠大於前三者 | 沒有到期日，但可能被瀏覽器清除 | 可以，但是非同步 API | 不會 | 大量結構化資料、離線快取 |
 
 容量數字依瀏覽器與版本而異，寫程式時不要把它當成保證，應該處理寫入失敗的情況
 
@@ -27,6 +27,7 @@ seriesOrder: 3
 - **登入憑證適合用 `HttpOnly` Cookie**：JavaScript 讀不到 Cookie 的值，XSS 攻擊無法直接偷走它，但攻擊者仍可以借用這個 Cookie 發出請求，所以還要搭配 XSS 與 CSRF 的防護，這也是為什麼不應該把 access token 隨便放進 localStorage
 - **localStorage 的 API 是同步的**：`getItem` 與 `setItem` 會阻塞主執行緒，大量讀寫會造成卡頓，不適合存大型資料
 - **Cookie 會附在每一個符合條件的請求上**：即使是圖片或 API 請求也會帶上，這會增加請求的大小，也是 CSRF 攻擊的前提（[CSRF 與 SameSite](/posts/csrf-samesite-cookie/) 會再談）
+- **沒有到期日不等於永久**：Safari 預設會刪除七天內沒有使用者互動的網站由腳本寫入的資料，包含 localStorage、IndexedDB 與用 `document.cookie` 寫入的 Cookie，其他瀏覽器在磁碟空間不足時也可能回收 localStorage 與 IndexedDB，重要的資料要在伺服器留一份
 
 ## Cookie 的屬性
 
@@ -34,6 +35,7 @@ Cookie 的安全性幾乎都在屬性上，JavaScript 可以用 `document.cookie
 
 ```ts
 // 前端設定的主題偏好，不包含敏感資料，所以可以用 JavaScript 寫入
+// Max-Age 設一年，但在 Safari 上仍受前面的七天規則限制
 document.cookie = 'theme=dark; path=/; SameSite=Lax; Max-Age=31536000'
 
 // 讀取時會得到所有可見的 Cookie 字串，要自己解析
@@ -105,7 +107,7 @@ IndexedDB 是非同步的資料庫，容量大，支援索引與查詢，當資�
 
 - **把 access token 存進 localStorage**：任何能執行的 XSS 都可以讀取，這是最常見的安全問題之一
 - **把大型資料塞進 localStorage**：同步 API 會卡住主執行緒，且很快就會超過配額
-- **以為 sessionStorage 能跨分頁共享**：每個分頁有自己的 sessionStorage，新開的分頁會是空的
+- **以為 sessionStorage 能跨分頁共享**：每個分頁有自己的 sessionStorage，新開的分頁通常是空的，由 `window.open` 等保留 `opener` 的方式開啟時，會先複製一份，之後各自獨立
 - **Cookie 超過約 4 KB 會被忽略**：單一 Cookie 超過大小限制時瀏覽器會直接忽略它，不會報錯，Cookie 只適合放小型的識別資料
 
 ## 自我檢查

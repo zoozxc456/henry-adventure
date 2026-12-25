@@ -20,12 +20,12 @@ Facade 是 GoF 裡最「不像模式」的模式，它沒有複雜的繼承，�
 **為什麼會發生（成因）**
 
 - **子系統本來就複雜**：結帳要扣庫存、刷卡、建物流單、發通知，每一步都是獨立的服務
-- **呼叫順序是隱性知識**：一定要先保留庫存才能刷卡，刷卡失敗要釋放庫存，這些規則只存在於寫的人腦中
+- **呼叫順序是隱性知識**：一定要先保留庫存、存好訂單才能刷卡，刷卡失敗要釋放庫存，這些規則只存在於寫的人腦中
 
 **為什麼是個問題（壞處）**
 
 - **客戶端和子系統高度耦合**：Controller 注入四、五個服務，任何一個服務改了簽章，所有呼叫端都要改
-- **流程被複製**：網頁結帳、App 結帳、後台補單，三個地方各寫一次同樣的流程，然後慢慢長得不一樣
+- **流程被複製**：網頁結帳、App 結帳、門市平板結帳，三個地方各寫一次同樣的流程，然後慢慢長得不一樣
 - **很難測試**：要測 Controller，得先 Mock 一整排服務
 
 **為什麼要用 Facade**
@@ -75,17 +75,24 @@ public class CheckoutController(
     public async Task<IActionResult> Checkout(CheckoutRequest request, CancellationToken ct)
     {
         var reservation = await inventory.ReserveAsync(request.Items, ct);
-        var charge = await payment.ChargeAsync(request.CardToken, reservation.Total, ct);
+        var order = Order.Create(request.CustomerId, reservation);
+        await orders.AddAsync(order, ct);   // 先存待付款的訂單，再刷卡
+
+        // 從刷卡開始不再用請求的 ct，免得使用者關掉頁面，流程停在一半
+        var charge = await payment.ChargeAsync(
+            request.CardToken, reservation.Total, idempotencyKey: order.Id, CancellationToken.None);
         if (!charge.Succeeded)
         {
-            await inventory.ReleaseAsync(reservation.Id, ct);
+            order.MarkPaymentFailed();
+            await orders.UpdateAsync(order, CancellationToken.None);
+            await inventory.ReleaseAsync(reservation.Id, CancellationToken.None);
             return BadRequest(charge.Error);
         }
 
-        var order = Order.Create(request.CustomerId, reservation, charge.TransactionId);
-        await orders.AddAsync(order, ct);
-        await shipping.CreateShipmentAsync(order, ct);
-        await notification.SendOrderConfirmedAsync(order, ct);
+        order.MarkPaid(charge.TransactionId);
+        await orders.UpdateAsync(order, CancellationToken.None);
+        await shipping.CreateShipmentAsync(order, CancellationToken.None);
+        await notification.SendOrderConfirmedAsync(order, CancellationToken.None);
 
         return Ok(order.Id);
     }
@@ -95,40 +102,52 @@ public class CheckoutController(
 ### 問題點
 
 - **Controller 知道太多**：它知道結帳要經過哪些服務、什麼順序、失敗要怎麼補償
-- **流程無法重用**：後台補單和 App 結帳要再寫一次
+- **流程無法重用**：App 和門市平板結帳要再寫一次
 - **測試要 Mock 五個依賴**
 
 ### 使用後：結帳的協調收進 Facade
 
 ```cs
+public interface ICheckoutFacade
+{
+    Task<CheckoutResult> CheckoutAsync(CheckoutRequest request, CancellationToken ct);
+}
+
 public class CheckoutFacade(
     IInventoryService inventory,
     IPaymentGateway payment,
     IShippingService shipping,
     INotificationService notification,
-    IOrderRepository orders)
+    IOrderRepository orders) : ICheckoutFacade
 {
     public async Task<CheckoutResult> CheckoutAsync(CheckoutRequest request, CancellationToken ct)
     {
         var reservation = await inventory.ReserveAsync(request.Items, ct);
-        var charge = await payment.ChargeAsync(request.CardToken, reservation.Total, ct);
+        var order = Order.Create(request.CustomerId, reservation);
+        await orders.AddAsync(order, ct);   // 先存待付款的訂單，再刷卡
+
+        // 從刷卡開始不再用請求的 ct，免得使用者關掉頁面，流程停在一半
+        var charge = await payment.ChargeAsync(
+            request.CardToken, reservation.Total, idempotencyKey: order.Id, CancellationToken.None);
         if (!charge.Succeeded)
         {
-            await inventory.ReleaseAsync(reservation.Id, ct);
+            order.MarkPaymentFailed();
+            await orders.UpdateAsync(order, CancellationToken.None);
+            await inventory.ReleaseAsync(reservation.Id, CancellationToken.None);
             return CheckoutResult.Failed(charge.Error);
         }
 
-        var order = Order.Create(request.CustomerId, reservation, charge.TransactionId);
-        await orders.AddAsync(order, ct);
-        await shipping.CreateShipmentAsync(order, ct);
-        await notification.SendOrderConfirmedAsync(order, ct);
+        order.MarkPaid(charge.TransactionId);
+        await orders.UpdateAsync(order, CancellationToken.None);
+        await shipping.CreateShipmentAsync(order, CancellationToken.None);
+        await notification.SendOrderConfirmedAsync(order, CancellationToken.None);
 
         return CheckoutResult.Succeeded(order.Id);
     }
 }
 
 [ApiController]
-public class CheckoutController(CheckoutFacade checkout) : ControllerBase
+public class CheckoutController(ICheckoutFacade checkout) : ControllerBase
 {
     [HttpPost("checkout")]
     public async Task<IActionResult> Checkout(CheckoutRequest request, CancellationToken ct)
@@ -137,9 +156,13 @@ public class CheckoutController(CheckoutFacade checkout) : ControllerBase
         return result.IsSuccess ? Ok(result.OrderId) : BadRequest(result.Error);
     }
 }
+
+builder.Services.AddScoped<ICheckoutFacade, CheckoutFacade>();
 ```
 
-程式碼看起來只是「搬家」，但搬家的意義在於：Controller 回到只處理 HTTP 的本分，結帳流程有了名字和唯一的位置，後台補單可以直接呼叫同一個 `CheckoutAsync`
+程式碼看起來只是「搬家」，但搬家的意義在於：Controller 回到只處理 HTTP 的本分，測試時只要替換 `ICheckoutFacade` 一個依賴，結帳流程有了名字和唯一的位置，App 和門市平板結帳可以直接呼叫同一個 `CheckoutAsync`
+
+這段只補償了「刷卡被拒絕」，刷卡逾時、或刷卡後某一步失敗時，訂單會停在待付款或已付款，正式環境還要有背景工作對帳、重試或退款，庫存保留也要設到期時間
 
 > 這個 `CheckoutFacade` 在 DDD 裡有另一個名字：Application Service，它負責協調領域物件和基礎設施，自己不放業務規則，可以參考 [DDD 戰略與戰術設計](/posts/ddd-strategic-tactical/)裡的說明
 
@@ -153,7 +176,7 @@ public class CheckoutController(CheckoutFacade checkout) : ControllerBase
 
 - **一個 Facade 對一個用例或一個子系統**：`CheckoutFacade` 很好，`OrderFacade` 裡放了下單、退貨、查詢、報表四十個方法就不好了
 - **不要放業務規則**：「VIP 免運」這種規則該在領域模型裡，Facade 只負責呼叫順序
-- **只是轉手時不要包**：Facade 的方法如果只是原封不動呼叫某一個服務，那它只是一個[中間人（Middle Man）](/posts/code-smells-5w1h/)，直接注入那個服務就好
+- **只是轉手時不要包**：Facade 的方法如果只是原封不動呼叫某一個服務，那它只是一個[中間人（Middle Man）](/posts/middle-man/)，直接注入那個服務就好
 
 ## 優缺點
 
@@ -167,4 +190,4 @@ public class CheckoutController(CheckoutFacade checkout) : ControllerBase
 - **[轉接器（Adapter）](/posts/adapter/)**：Adapter 讓一個既有介面符合另一個既有介面，Facade 則是定義一個全新的、更簡單的介面
 - **[中介者（Mediator）](/posts/mediator/)**：兩者都在協調多個物件，但 Facade 的子系統不知道 Facade 存在，Mediator 的同事物件則是主動透過 Mediator 溝通
 - **[抽象工廠（Abstract Factory）](/posts/abstract-factory/)**：可以和 Facade 搭配，把子系統物件的建立也藏起來
-- **[單例（Singleton）](/posts/singleton/)**：一個子系統通常只需要一個 Facade
+- **[單例（Singleton）](/posts/singleton/)**：一個子系統通常只需要一個 Facade，但它依賴 Scoped 服務時，在 DI 裡要註冊成 Scoped，不能是 Singleton

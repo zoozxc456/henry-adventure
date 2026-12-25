@@ -26,9 +26,9 @@ seriesOrder: 4
 
 | 資源 | 範例 | 建議的 `Cache-Control` | 理由 |
 | --- | --- | --- | --- |
-| 帶 hash 的靜態檔 | `app.3f9c2a1b.js` | `public, max-age=31536000, immutable` | 檔名內容改變時會變成新檔名，舊檔名永遠不變 |
+| 帶 hash 的靜態檔 | `app.3f9c2a1b.js` | `public, max-age=31536000, immutable` | 檔案內容改變時會變成新檔名，舊檔名永遠不變 |
 | HTML 入口 | `index.html` | `no-cache` | 它指向目前版本的檔名，必須每次確認 |
-| API 回應 | `/api/products` | `public, max-age=60, s-maxage=300, stale-while-revalidate=60` | 允許短暫的過期，換取較少的後端負載 |
+| API 回應 | `/api/products` | `public, max-age=60, s-maxage=300` | 允許短暫的過期，換取較少的後端負載 |
 
 下面的伺服器實作了這三種策略，並加上 ETag 做條件式請求：
 
@@ -39,7 +39,7 @@ import { createHash } from 'node:crypto'
 const files = {
   '/index.html': { body: '<!doctype html><script src="/assets/app.3f9c2a1b.js"></script>', type: 'text/html', cache: 'no-cache' },
   '/assets/app.3f9c2a1b.js': { body: 'console.log("app")', type: 'text/javascript', cache: 'public, max-age=31536000, immutable' },
-  '/api/products': { body: JSON.stringify([{ id: 1, name: '鍵盤' }]), type: 'application/json', cache: 'public, max-age=60, s-maxage=300, stale-while-revalidate=60' },
+  '/api/products': { body: JSON.stringify([{ id: 1, name: '鍵盤' }]), type: 'application/json', cache: 'public, max-age=60, s-maxage=300' },
 }
 
 http.createServer((req, res) => {
@@ -50,7 +50,9 @@ http.createServer((req, res) => {
   }
   const etag = `"${createHash('md5').update(file.body).digest('hex')}"`
   const headers = { 'Content-Type': file.type, 'Cache-Control': file.cache, ETag: etag }
-  if (req.headers['if-none-match'] === etag) {
+  // 可能一次帶多個值，經過壓縮的代理也可能加上 W/ 前綴，比對時要忽略
+  const seen = (req.headers['if-none-match'] ?? '').split(',').map((tag) => tag.trim().replace(/^W\//, ''))
+  if (seen.includes(etag)) {
     res.writeHead(304, headers)
     return res.end()
   }
@@ -64,7 +66,7 @@ http.createServer((req, res) => {
 - `/assets/app.3f9c2a1b.js` 第一次請求回應 `200`，帶有 `Cache-Control: public, max-age=31536000, immutable` 與 ETag
 - 帶著 `If-None-Match` 再次請求同一個檔案，回應 `304`，沒有傳回內容
 - `/index.html` 的 `Cache-Control` 是 `no-cache`
-- `/api/products` 的 `s-maxage=300` 與 `stale-while-revalidate=60` 都正確送出
+- `/api/products` 的 `max-age=60` 與 `s-maxage=300` 都正確送出
 
 ## immutable 與 hash 檔名
 
@@ -82,7 +84,9 @@ HTML 入口需要 `no-cache`，因為它指向目前版本的 hash 檔名，如�
 
 ## API 回應與 stale-while-revalidate
 
-API 回應的快取更複雜，`max-age=60` 讓瀏覽器有 60 秒內不重新請求；`s-maxage=300` 讓 CDN 快取 5 分鐘，減少後端負載；`stale-while-revalidate=60` 允許過期後的 60 秒內先回傳舊資料，同時在背景更新
+API 回應的快取更複雜，`max-age=60` 讓瀏覽器在 60 秒內不重新請求（CDN 的回應帶有 `Age` 標頭時，要扣掉已經過的時間）；`s-maxage=300` 讓 CDN 快取 5 分鐘，減少後端負載
+
+如果希望過期後先回傳舊資料、同時在背景更新，可以改用 `public, max-age=60, stale-while-revalidate=60`，但不要和 `s-maxage` 並用，RFC 9111 規定共用快取不能直接回傳已過 `s-maxage` 的內容，並用時 `stale-while-revalidate` 在遵守規範的 CDN 上不會生效
 
 這種設定適合商品列表、文章列表這類允許短暫不一致的資料，個人化的資料應該改用 `private`，讓 CDN 不快取它，否則 A 使用者的資料可能被 B 使用者看到
 
@@ -93,8 +97,9 @@ API 回應的快取更複雜，`max-age=60` 讓瀏覽器有 60 秒內不重新�
 1. 先上傳所有帶 hash 的新檔案，它們不會影響舊版
 2. 最後才更新 `index.html`，讓新的入口開始指向新檔案
 3. 如果需要立即讓 CDN 的 HTML 失效，才對 `index.html` 做 purge，帶 hash 的檔案不需要清除
+4. 舊的 hash 檔案保留一段時間再刪，還開著舊分頁的使用者，切換路由時會請求舊的 chunk
 
-這個順序避免了「入口指向的檔案還沒上傳」造成的短暫錯誤
+這個順序避免了「入口指向的檔案還沒上傳」與「舊分頁要的檔案已經被刪」造成的錯誤
 
 ## 常見陷阱
 

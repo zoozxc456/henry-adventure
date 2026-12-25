@@ -58,7 +58,7 @@ seriesOrder: 4
 2. **引入參數物件（Introduce Parameter Object）**
    多個原始型別參數總是一起出現，就把它們包成參數物件，例如 `(startDate, endDate)` 變成 `DateRange`
 3. **以類別、子類別或狀態模式取代類型代碼（Replace Type Code with Class / Subclasses / State）**
-   不要用 `1`、`2`、`3` 表示狀態，改用繼承或 State / Strategy 這類組合方式，處理不同狀態和對應的行為，延伸閱讀可以看 [Switch 陳述式](/posts/switch-statements/)
+   不要用 `1`、`2`、`3` 表示狀態，代碼只是標記、沒有各自的行為時，用 `enum` 或小類別就夠，行為會隨類型不同，才改用繼承或 State / Strategy 這類組合方式，延伸閱讀可以看 [Switch 陳述式](/posts/switch-statements/)
 4. **以物件取代陣列（Replace Array with Object）**
    陣列的不同索引放著不同意義的資料，代表它其實在模擬一個物件，就建立一個類別，用命名良好的欄位取代曖昧的索引
 
@@ -128,7 +128,7 @@ public record EmailAddress
 
     public EmailAddress(string value)
     {
-        // 驗證放在建構子，建立出來的物件一定有效
+        // 驗證放在建構子，不符合規則的物件建立不出來
         if (string.IsNullOrEmpty(value) || !value.Contains('@'))
             throw new ArgumentException("無效的 Email 格式");
 
@@ -142,8 +142,8 @@ public record PhoneNumber
 
     public PhoneNumber(string value)
     {
-        if (string.IsNullOrEmpty(value) || value.Any(c => !char.IsDigit(c)))
-            throw new ArgumentException("電話號碼只能包含數字");
+        if (string.IsNullOrEmpty(value) || value.Length != 10 || !value.All(char.IsAsciiDigit))
+            throw new ArgumentException("電話號碼必須是 10 碼數字");
 
         Value = value;
     }
@@ -162,6 +162,8 @@ public record Money(decimal Amount, string Currency)
 }
 ```
 
+這裡刻意改變了驗證的行為：格式不對的 Email 或電話，原本是聯絡客戶時默默略過，現在建立物件時就丟例外，電話也從只檢查長度，變成必須是 10 碼數字（`char.IsAsciiDigit` 需要 .NET 7 以上）
+
 **步驟 2：在 `Customer` 裡用新物件取代原始型別**
 
 ```cs
@@ -169,9 +171,9 @@ public class Customer
 {
     public int Id { get; set; }
     public string Name { get; set; }
-    public PhoneNumber PhoneNumber { get; set; }
-    public EmailAddress Email { get; set; }
-    public Money AccountBalance { get; set; }
+    public PhoneNumber? PhoneNumber { get; set; } // null 代表客戶沒留電話
+    public EmailAddress? Email { get; set; }      // null 代表客戶沒留 Email
+    public Money AccountBalance { get; set; } = new(0, "TWD");
 
     // 行為可以直接放在這裡
     public void AddCredit(Money amount)
@@ -188,16 +190,20 @@ public class CustomerService
 {
     public void ContactCustomer(Customer customer)
     {
-        // 不用再驗證，EmailAddress 和 PhoneNumber 保證有效
-        Console.WriteLine($"正在向 {customer.Email.Value} 發送郵件...");
-        Console.WriteLine($"正在撥打電話給 {customer.PhoneNumber.Value}...");
+        // 只判斷客戶有沒有留資料，格式已經由 EmailAddress 和 PhoneNumber 檢查過
+        if (customer.Email is not null)
+            Console.WriteLine($"正在向 {customer.Email.Value} 發送郵件...");
+
+        if (customer.PhoneNumber is not null)
+            Console.WriteLine($"正在撥打電話給 {customer.PhoneNumber.Value}...");
     }
 
     public void AddCredit(Customer customer, Money amount)
     {
         // 請 Customer 自己處理，而不是在外面改它的資料
         customer.AddCredit(amount);
-        Console.WriteLine($"為 {customer.Name} 增加 {amount.Amount} {amount.Currency}");
+        var balance = customer.AccountBalance;
+        Console.WriteLine($"為 {customer.Name} 增加 {amount.Amount} {amount.Currency}，新餘額: {balance.Amount} {balance.Currency}");
     }
 }
 ```
@@ -206,5 +212,5 @@ public class CustomerService
 
 - **邏輯集中**：電話、Email 的驗證各自待在自己的類別，不再散落
 - **型別更安全**：`PhoneNumber` 和 `EmailAddress` 是不同型別，混用會直接編譯失敗
-- **更有表達力**：`Money` 清楚表達了金額和幣別，`customer.AddCredit(amount)` 也比 `customer.Balance += amount` 好懂
+- **更有表達力**：`Money` 清楚表達了金額和幣別，`customer.AddCredit(amount)` 也比 `customer.AccountBalance += amount` 好懂
 - **模型更豐富**：`Customer` 不再是貧血的資料袋，有了自己的領域物件和行為

@@ -17,7 +17,7 @@ Token 通常分成三層，每一層回答不同的問題：
 
 1. **基礎層（primitive）**：這個色票叫什麼、它的數值是多少，例如 `--color-primitive-blue-600`，這一層不帶任何用途含義
 2. **語意層（semantic）**：這個顏色用來做什麼，例如 `--color-action` 表示主要的互動元素，`--color-bg` 表示頁面背景
-3. **元件層（component）**：特定元件用哪個語意，例如按鈕的背景用 `--color-action`，這一層可選，小專案通常直接在元件中使用語意層
+3. **元件層（component）**：特定元件用哪個語意，例如 `--button-bg: var(--color-action)` 表示按鈕的背景，這一層可選，小專案通常直接在元件中使用語意層
 
 下面的 `tokens.css` 就是這個結構：
 
@@ -26,15 +26,16 @@ Token 通常分成三層，每一層回答不同的問題：
   --color-primitive-blue-600: #1f5c8f;
   --color-primitive-paper-50: #f6f5ea;
   --color-primitive-ink-900: #17261f;
+  --color-primitive-ink-950: #0f1a14;
   --color-bg: var(--color-primitive-paper-50);
   --color-text: var(--color-primitive-ink-900);
   --color-action: var(--color-primitive-blue-600);
-  --color-on-action: #f6f5ea;
+  --color-on-action: var(--color-primitive-paper-50);
 }
 
 [data-theme="dark"] {
-  --color-bg: #0f1a14;
-  --color-text: #f6f5ea;
+  --color-bg: var(--color-primitive-ink-950);
+  --color-text: var(--color-primitive-paper-50);
 }
 
 .surface {
@@ -42,9 +43,12 @@ Token 通常分成三層，每一層回答不同的問題：
   color: var(--color-text);
 }
 
+/* 元件層：按鈕自己的 token 指向語意層 */
 .action {
-  background: var(--color-action);
-  color: var(--color-on-action);
+  --button-bg: var(--color-action);
+  --button-text: var(--color-on-action);
+  background: var(--button-bg);
+  color: var(--button-text);
 }
 ```
 
@@ -61,7 +65,7 @@ Token 通常分成三層，每一層回答不同的問題：
 | `.action` 背景 | `rgb(31, 92, 143)` | `rgb(31, 92, 143)`（不變） |
 | `.action` 文字 | `rgb(246, 245, 234)` | `rgb(246, 245, 234)`（不變） |
 
-測試中，`.action` 的背景沒有改變，因為它的語意變數 `--color-action` 沒有在深色模式中被覆寫；文字顏色則改用獨立的 `--color-on-action`，它不在深色模式中被覆寫，所以文字維持淺色，如果文字改用 `--color-bg`，深色模式下會變成深色字配藍底，對比只有約 2.5:1，未達 WCAG AA 的 4.5:1，這說明了語意變數要依用途設計，切換主題後也要逐一檢查對比
+測試中，`.action` 的背景沒有改變，因為它的語意變數 `--color-action` 沒有在深色模式中被覆寫；文字顏色則用獨立的 `--color-on-action`，它不在深色模式中被覆寫，所以文字維持淺色，如果文字改用 `--color-bg`，深色模式下會變成深色字配藍底，對比只有約 2.5:1，未達 WCAG AA 的 4.5:1，這說明了語意變數要依用途設計，切換主題後也要逐一檢查對比
 
 切換主題的程式碼只需要改一個屬性：
 

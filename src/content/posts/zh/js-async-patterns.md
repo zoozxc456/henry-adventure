@@ -1,13 +1,13 @@
 ---
-title: JavaScript 非同步實戰：Promise 組合、並行控制、取消與競態
-description: "Promise.all 一個失敗全部失敗怎麼辦？一次打幾百個請求怎麼限流？使用者連續輸入怎麼避免舊資料蓋掉新資料？這篇用可執行的範例整理 Promise 組合器、並行上限、AbortController、競態與重試"
+title: JavaScript 非同步實戰：Promise 組合、併發控制、取消與競態
+description: "Promise.all 一個失敗全部失敗怎麼辦？一次打幾百個請求怎麼限流？使用者連續輸入怎麼避免舊資料蓋掉新資料？這篇用可執行的範例整理 Promise 組合器、併發上限、AbortController、競態與重試"
 pubDate: 2026-12-21
 tags: [javascript, frontend, async]
 series: frontend-lang
 seriesOrder: 2
 ---
 
-[上一篇](/posts/js-event-loop/)說明了 `await` 之後的程式碼是 microtask，這一篇進入日常更常碰到的問題：多個非同步工作怎麼組合、怎麼控制並行數量、怎麼取消、怎麼避免舊資料蓋掉新資料，範例都可以存成 `.mjs` 直接用 Node.js 22 執行（請求的網址假設本機 3000 埠有服務），使用到的 `AbortSignal.timeout` 在現代瀏覽器也能用
+[上一篇](/posts/js-event-loop/)說明了 `await` 之後的程式碼是 microtask，這一篇進入日常更常碰到的問題：多個非同步工作怎麼組合、怎麼控制併發數量、怎麼取消、怎麼避免舊資料蓋掉新資料，範例都可以存成 `.mjs` 直接用 Node.js 22 執行（請求的網址假設本機 3000 埠有服務），使用到的 `AbortSignal.timeout` 在現代瀏覽器也能用
 
 先準備一個共用的輔助函式，後面的範例都會用到：
 
@@ -41,14 +41,14 @@ console.log(await Promise.any(tasks()))
 
 | 組合器 | 何時完成 | 失敗時 | 適合的情境 |
 | --- | --- | --- | --- |
-| `Promise.all` | 全部成功 | 任何一個失敗就立刻 reject | 彼此相依、缺一不可的資料，例如頁面需要的三支 API |
+| `Promise.all` | 全部成功 | 任何一個失敗就立刻 reject | 缺一不可的資料，例如頁面需要的三支 API |
 | `Promise.allSettled` | 全部結束（不論成敗） | 不會 reject，逐一回報狀態 | 互相獨立的工作，要知道每一個的結果，例如批次上傳 |
 | `Promise.race` | 第一個結束（不論成敗） | 第一個若失敗就 reject | 逾時控制 |
 | `Promise.any` | 第一個成功 | 全部失敗才 reject | 多個來源取最快成功的，例如備援節點 |
 
 注意 `Promise.all` 一旦 reject，其餘的 Promise **並不會被取消**，它們仍會跑完，只是結果被忽略，真正的取消需要 `AbortController`，後面會講
 
-## 平行與循序
+## 並行與循序
 
 獨立的請求用迴圈加 `await` 會變成循序執行，時間是每一個相加：
 
@@ -59,7 +59,7 @@ console.log('循序', Date.now() - t, 'ms') // 約 150ms
 
 t = Date.now()
 await Promise.all([50, 50, 50].map(ms => sleep(ms)))
-console.log('平行', Date.now() - t, 'ms') // 約 50ms
+console.log('並行', Date.now() - t, 'ms') // 約 50ms
 ```
 
 互相沒有依賴的工作應該同時發出，有先後依賴的（後一個要用前一個的結果）才循序
@@ -77,11 +77,11 @@ await sleep(30)
 console.log(log.join(',')) // forEach 結束,1,2,3
 ```
 
-`forEach 結束` 比 `1,2,3` 先出現，後面的程式碼以為處理完了，其實沒有，需要等待結果時，改用 `for...of` 搭配 `await`（循序），或 `Promise.all(array.map(...))`（平行）
+`forEach 結束` 比 `1,2,3` 先出現，後面的程式碼以為處理完了，其實沒有，需要等待結果時，改用 `for...of` 搭配 `await`（循序），或 `Promise.all(array.map(...))`（並行）
 
-## 限制並行數量
+## 限制併發數量
 
-要處理一百張圖片或一千筆資料時，全部丟進 `Promise.all` 會同時發出一千個請求，瀏覽器對同一網域的連線數有上限，伺服器也可能被打爆，更好的做法是設定並行上限，下面是一個不依賴套件的實作：
+要處理一百張圖片或一千筆資料時，全部丟進 `Promise.all` 會同時發出一千個請求，瀏覽器對同一網域的連線數有上限，伺服器也可能被打爆，更好的做法是設定併發上限，下面是一個不依賴套件的實作：
 
 ```js
 async function mapLimit(items, limit, fn) {
@@ -111,7 +111,7 @@ const out = await mapLimit([1, 2, 3, 4, 5, 6, 7, 8], 3, async n => {
 console.log(out.join(','), '最高同時', peak) // 2,4,6,8,10,12,14,16 最高同時 3
 ```
 
-做法是啟動固定數量的 worker，每個 worker 不斷從共用的索引領下一筆工作，結果依原順序放回陣列，原本的順序不會亂，同時執行的數量永遠不超過上限
+做法是啟動固定數量的 worker，每個 worker 不斷從共用的索引領下一筆工作，結果依原順序放回陣列，原本的順序不會亂，同時執行的數量永遠不超過上限，但其中一筆失敗時 `mapLimit` 會立刻 reject，其他 worker 仍會繼續領新的工作，想逐筆收集成敗就在 `fn` 裡自己 `catch`
 
 ## 逾時與取消
 
@@ -160,8 +160,13 @@ function latestOnly(fn) {
   let id = 0
   return async (...args) => {
     const mine = ++id // 每次呼叫領一個序號
-    const result = await fn(...args)
-    return mine === id ? { stale: false, result } : { stale: true } // 序號不是最新就是過時
+    try {
+      const result = await fn(...args)
+      return mine === id ? { stale: false, result } : { stale: true } // 序號不是最新就是過時
+    } catch (e) {
+      if (mine !== id) return { stale: true } // 過時請求的失敗也要丟棄，不該顯示錯誤
+      throw e
+    }
   }
 }
 
@@ -179,31 +184,51 @@ console.log(r1, r2)
 
 ## 失敗重試
 
-網路請求偶爾失敗是常態，暫時性的錯誤（逾時、5xx、連線中斷）值得重試，並且每次等得更久（指數退避），避免一起重試把伺服器壓垮：
+網路請求偶爾失敗是常態，暫時性的錯誤（逾時、5xx、連線中斷）值得重試，並且每次等得更久（指數退避），再加上隨機抖動（jitter），否則同時失敗的客戶端會在同一刻一起重試，又把伺服器壓垮，另外 `fetch` 遇到 4xx、5xx 並不會 reject，要自己檢查 `res.ok` 並丟出錯誤：
 
 ```js
+class HttpError extends Error {
+  constructor(status) {
+    super('HTTP ' + status)
+    this.status = status
+  }
+}
+
+async function getJSON(url) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(3000) })
+  if (!res.ok) throw new HttpError(res.status)
+  return res.json()
+}
+
+// 5xx、逾時、連線中斷（fetch 丟出 TypeError）才重試，4xx 與主動取消直接放棄
+const isTransient = e => e.status >= 500 || e.name === 'TimeoutError' || e.name === 'TypeError'
+
 async function retry(fn, { times = 3, delay = 100 } = {}) {
-  let lastError
-  for (let i = 0; i < times; i++) {
+  for (let i = 0; ; i++) {
     try {
       return await fn(i)
     } catch (e) {
-      lastError = e
-      if (i < times - 1) await sleep(delay * 2 ** i) // 間隔依序加倍：delay、2 倍、4 倍⋯
+      if (i >= times - 1 || !isTransient(e)) throw e
+      await sleep(Math.random() * delay * 2 ** i) // 上限依序加倍，實際等待時間取隨機值
     }
   }
-  throw lastError
 }
 
 console.log(
   await retry(async attempt => {
-    if (attempt < 2) throw new Error('fail')
+    if (attempt < 2) throw new HttpError(503)
     return 'ok@' + attempt
   }),
 ) // ok@2
+
+let calls = 0
+await retry(async () => {
+  calls++
+  throw new HttpError(404)
+}).catch(e => console.log(e.message, '共呼叫', calls, '次')) // HTTP 404 共呼叫 1 次
 ```
 
-重試有兩個前提：**操作必須是冪等的**（重複執行結果相同，例如查詢，扣款就不能無腦重試），以及**只重試暫時性錯誤**，驗證失敗、權限不足這類 4xx 重試也不會成功，要直接放棄
+實際使用時寫成 `retry(() => getJSON(url))`，重試有兩個前提：**操作必須是冪等的**（重複執行結果相同，例如查詢，扣款就不能無腦重試），以及**只重試暫時性錯誤**，驗證失敗、權限不足這類 4xx 重試也不會成功，要直接放棄（例外是 429，應該依照 `Retry-After` 標頭等待後再試）
 
 ## 別讓錯誤消失
 
@@ -214,12 +239,12 @@ process.on('unhandledRejection', e => console.log('unhandled', e.message))
 sleep(1, 'boom', true) // 沒有 await、也沒有 catch
 ```
 
-在 Node.js 預設會讓程序結束，在瀏覽器則出現在 Console 的紅字，也可以用 `window` 的 `unhandledrejection` 事件統一收集，建議在專案層級掛一個全域處理，把這類錯誤送到監控系統，它們通常就是「某個請求悄悄失敗了」的線索
+在 Node.js 預設會讓行程結束，在瀏覽器則出現在 Console 的紅字，也可以用 `window` 的 `unhandledrejection` 事件統一收集，建議在專案層級掛一個全域處理，把這類錯誤送到監控系統，它們通常就是「某個請求悄悄失敗了」的線索，不過在 Node.js 掛上監聽器之後，預設的結束行為就不會發生，記錄完要自己 `process.exit(1)`，交給行程管理工具重啟
 
 ## 自我檢查
 
 - 能說出 `all`、`allSettled`、`race`、`any` 各自在失敗時的行為嗎
 - 能解釋為什麼 `forEach` 加 `async` 回呼不會被等待，以及該怎麼改嗎
-- 能寫出限制並行數量的做法，並說明為什麼要限制嗎
+- 能寫出限制併發數量的做法，並說明為什麼要限制嗎
 - 能分辨 `TimeoutError` 與 `AbortError`，以及什麼情況下不該重試嗎
 - 能講出兩種處理請求競態的策略嗎

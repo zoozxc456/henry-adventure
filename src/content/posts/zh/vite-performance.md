@@ -18,11 +18,11 @@ Henry 接手過一個 Webpack 專案，改一行 CSS 要等十幾秒才看得到
 
 **依賴預編譯**
 
-Vite 第一次啟動時，會用 Go 寫的 esbuild 把很少變動的第三方套件（例如 Vue、React 核心庫）先打包並轉成 ESM，瀏覽器才不會因為一個套件拆成幾百個小檔而發出幾百個請求
+Vite 第一次啟動時，會把很少變動的第三方套件（例如 Vue、React 核心庫）先打包並轉成 ESM，瀏覽器才不會因為一個套件拆成幾百個小檔而發出幾百個請求
 
-正式建置則交給 Rollup 做 Tree Shaking 和打包
+正式建置時才對整個專案做 Tree Shaking 和打包
 
-> Vite 的內部工具鏈一直在演進，較新的版本開始改用 Rust 寫的 Rolldown 取代 esbuild 與 Rollup 的角色，觀念不變，細節以你使用的版本文件為準
+> Vite 8（2026 年 3 月發布）起，依賴預編譯和正式建置都由 Rust 寫的 Rolldown 負責，Vite 7 以前預設分別是 Go 寫的 esbuild 和 Rollup，觀念不變
 
 ## What：Code Splitting 在解決什麼
 
@@ -30,7 +30,7 @@ Vite 第一次啟動時，會用 Go 寫的 esbuild 把很少變動的第三方�
 
 底層靠的是 ES 動態匯入 `import()`：
 
-1. **使用者進入首頁**：只下載並執行 `main.js`，畫出首屏
+1. **使用者進入首頁**：只下載並執行 `main.js` 與首頁的 chunk，畫出首屏
 2. **切換到 `/dashboard`**：觸發動態匯入
 3. **非同步下載 Chunk**：瀏覽器這時才去抓 `dashboard.js` 並執行
 
@@ -44,11 +44,11 @@ const routes = [
 ]
 ```
 
-組件層級則可以用 `defineAsyncComponent`，把肥大的圖表、編輯器拆出去
+元件層級則可以用 `defineAsyncComponent`，把肥大的圖表、編輯器拆出去
 
 ## What：Lazy Loading 在解決什麼
 
-Viewport 以外的圖片和大型組件，如果一開始就全部下載，會搶走首屏需要的頻寬，經典做法是 `Intersection Observer API`：
+Viewport 以外的圖片和大型元件，如果一開始就全部下載，會搶走首屏需要的頻寬，經典做法是 `Intersection Observer API`：
 
 - **進入 Viewport**：Observer 觸發 callback，把 `data-src` 的真實網址寫進 `src`，瀏覽器這時才發出請求
 - **還沒進入**：保持 Placeholder，不佔頻寬
@@ -66,7 +66,7 @@ const observer = new IntersectionObserver((entries) => {
 document.querySelectorAll('img[data-src]').forEach(img => observer.observe(img))
 ```
 
-一般圖片其實可以先用瀏覽器原生的 `loading="lazy"`，需要更細的控制（例如提早多少像素開始載入、懶載入整個組件）才自己寫 Observer
+一般圖片其實可以先用瀏覽器原生的 `loading="lazy"`，需要更細的控制（例如提早多少像素開始載入、懶載入整個元件）才自己寫 Observer
 
 ## How：Core Web Vitals 三個指標
 
@@ -78,7 +78,7 @@ document.querySelectorAll('img[data-src]').forEach(img => observer.observe(img))
 
 **LCP：載入速度**
 
-- **原理**：`PerformanceObserver` 持續追蹤視窗內最大的 DOM 元素和它的渲染時間點
+- **原理**：瀏覽器在載入過程中持續記錄視窗內最大的圖片或文字區塊，以及它的渲染時間點
 - **優化**：Hero 圖片用 `<link rel="preload">` 預載、關鍵 CSS 內聯、靜態資源走 CDN
 
 **INP：互動延遲**
@@ -91,7 +91,7 @@ document.querySelectorAll('img[data-src]').forEach(img => observer.observe(img))
 - **原理**：依非預期位移元素的影響範圍和移動距離計算分數
 - **優化**：圖片與動態容器預先給 `width`、`height` 或 `aspect-ratio`，先把位置佔好
 
-量測可以在程式裡直接接 `PerformanceObserver`：
+量測可以在程式裡用 `PerformanceObserver` 讀出瀏覽器記錄的候選元素：
 
 ```ts
 new PerformanceObserver((list) => {
@@ -100,13 +100,13 @@ new PerformanceObserver((list) => {
 }).observe({ type: 'largest-contentful-paint', buffered: true })
 ```
 
-實務上直接用 Google 的 `web-vitals` 套件收集三個指標，送到後端或可觀測性平台，跟後端 API 延遲放在同一張儀表板上看，做法可以參考 [可觀測性三要素](/posts/observability-otel/) 那篇
+實務上直接用 Google 的 `web-vitals` 套件收集三個指標，送到後端或可觀測性平台，跟後端 API 延遲放在同一張儀表板上看，收集的程式碼見[用 LCP 與 INP 找出前端效能瓶頸](/posts/inp-lcp-debugging/)那篇
 
 ## Where：三個階段的建議
 
 - **開發階段**：導入 Vite，享受快速的 HMR
-- **建構與載入**：規劃合理的 Chunk 結構，路由與大型組件做 Code Splitting，非首屏資源做 Lazy Loading
-- **持續監控**：線上持續追蹤 Core Web Vitals，用數據決定下一步優化什麼
+- **建構與載入**：規劃合理的 Chunk 結構，路由與大型元件做 Code Splitting，非首屏資源做 Lazy Loading
+- **持續監控**：線上持續追蹤 Core Web Vitals，用資料決定下一步優化什麼
 
 ## 自我檢查
 
@@ -115,4 +115,4 @@ new PerformanceObserver((list) => {
 - 一個頁面 LCP 很差，你會先檢查哪三件事？
 - 圖片沒有給尺寸，會影響哪一個指標？為什麼？
 
-前端這一關到這裡告一段落，[下一關](/posts/linux-cli-automation/)往下走到系統底座，從 Linux 和命令列開始
+工具和指標都有了，[下一篇](/posts/image-optimization/)來看圖片優化，從格式、尺寸到載入時機

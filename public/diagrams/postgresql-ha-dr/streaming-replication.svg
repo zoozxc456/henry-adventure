@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg viewBox="0 0 600 328" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="streaming-replication-title streaming-replication-desc" id="streaming-replication-root">
         <title id="streaming-replication-title">Streaming Replication</title>
-        <desc id="streaming-replication-desc">Primary 的 walsender 把 WAL 串流給 Standby 的 walreceiver，startup 程序重放並提供唯讀查詢</desc>
+        <desc id="streaming-replication-desc">Primary 的 walsender 把 WAL 串流給 Standby 的 walreceiver，startup 行程重放並提供唯讀查詢</desc>
         <defs>
       <style>#streaming-replication-root { --color-paper: #f6f5ea; --color-ink: #17261f; --color-muted: #4b5a50; --color-accent: #1f5c8f; --font-sans: 'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', 'Noto Serif TC', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
       #streaming-replication-root { font-family: var(--font-sans); color: var(--color-ink); }

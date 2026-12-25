@@ -75,6 +75,8 @@ await Task.Delay(TimeSpan.FromSeconds(3), cancellationToken);
 
 部落格系統要替每篇文章的標題產生適合放在網址裡的 slug，步驟包括：轉小寫、移除特殊字元、空白換成橫線、截斷長度
 
+> 這個範例只適用英文標題，中文字會被全部移除，純中文標題會得到空字串，要支援中文就得保留 Unicode 字母（`\p{L}`、`\p{N}`），並決定結果是空字串時怎麼辦
+
 ### 重構前
 
 程式碼能動，但不好讀，於是用大量註解解釋每一步：
@@ -96,14 +98,13 @@ public class BlogPost
         // 步驟二：把所有非英文字母或數字的字元，都用空白取代
         slug = Regex.Replace(slug, @"[^a-z0-9\s-]", " ");
 
-        // 步驟三：把連續的空白換成單一的橫線
-        slug = Regex.Replace(slug, @"\s+", " ").Trim();
-        slug = Regex.Replace(slug, @"\s", "-");
+        // 步驟三：把連續的空白或橫線換成單一的橫線，並去掉頭尾的橫線
+        slug = Regex.Replace(slug, @"[\s-]+", "-").Trim('-');
 
-        // 步驟四：如果長度超過 50，就截斷到 50 個字元
+        // 步驟四：如果長度超過 50，就截斷到 50 個字元，並去掉結尾的橫線
         if (slug.Length > 50)
         {
-            slug = slug.Substring(0, 50);
+            slug = slug.Substring(0, 50).TrimEnd('-');
         }
 
         return slug;
@@ -114,7 +115,7 @@ public class BlogPost
 ### 問題點
 
 - **註解只是在複述程式碼**：「步驟一」、「步驟二」只是用中文重講一次程式在做什麼，增加雜訊卻沒有新資訊
-- **註解可能會說謊**：之後有人改了正規表達式卻忘了改註解，註解就變成誤導人的陷阱
+- **註解會說謊**：步驟二的註解說非英文字母或數字的字元都會被取代，正規表達式其實保留了空白和橫線，註解已經在誤導人了
 - **意圖不明**：方法能動，但「產生一個對網址友善的 slug」這個核心意圖，沒有在結構或命名上表達出來
 - **難以複用**：商品名稱也要 slug 的話，只能整段複製貼上
 
@@ -135,11 +136,10 @@ public static class StringExtensions
             return "";
 
         var lowerCase = value.ToLowerInvariant();
-        var lettersAndDigitsOnly = Regex.Replace(lowerCase, @"[^a-z0-9\s-]", " ");
-        var singleSpaced = Regex.Replace(lettersAndDigitsOnly, @"\s+", " ").Trim();
-        var dashed = singleSpaced.Replace(' ', '-');
+        var withoutSpecialChars = Regex.Replace(lowerCase, @"[^a-z0-9\s-]", " ");
+        var dashed = Regex.Replace(withoutSpecialChars, @"[\s-]+", "-").Trim('-');
 
-        return dashed.Length > MaxSlugLength ? dashed[..MaxSlugLength] : dashed;
+        return dashed.Length > MaxSlugLength ? dashed[..MaxSlugLength].TrimEnd('-') : dashed;
     }
 }
 ```
@@ -158,6 +158,6 @@ public class BlogPost
 ### 重構後的好處
 
 - **程式碼即文件**：`Title.ToUrlSlug()` 本身就是最精準的說明，看到的人立刻知道它在做什麼
-- **沒有註解說謊的風險**：唯一的真實來源（Source of Truth）就是程式碼本身
+- **少了註解說謊的風險**：不必再維護一份會過時的說明，不過名字也會過時，改邏輯時要一起檢查命名
 - **可讀性與內聚性提升**：產生 slug 的細節都封裝在同一個地方，`BlogPost` 只專注自己的職責
 - **可以複用**：任何字串都能 `.ToUrlSlug()`，商品名稱也不必再複製貼上

@@ -1,6 +1,6 @@
 ---
 title: CSRF 與 SameSite Cookie：跨站偽造請求的成因與防禦
-description: "使用者在登入的狀態下點了一個惡意網站，對方卻能代替使用者送出轉帳請求，這就是 CSRF，SameSite Cookie 的 Lax 與 Strict 怎麼擋住它？同步化 token 的做法如何用 HMAC 實作並驗證？這篇說明成因、三層防禦，以及常見的錯誤判斷"
+description: "使用者在登入的狀態下點了一個惡意網站，對方卻能代替使用者送出轉帳請求，這就是 CSRF，SameSite Cookie 的 Lax 與 Strict 怎麼擋住它？CSRF token 如何用 HMAC 簽章實作並驗證？這篇說明成因、三層防禦，以及常見的錯誤判斷"
 pubDate: 2026-12-21
 tags: [security, csrf, cookie]
 series: frontend-security-a11y
@@ -13,10 +13,10 @@ CSRF（跨站請求偽造）利用的是瀏覽器的一個預設行為：送出�
 
 ## SameSite：讓瀏覽器決定何時帶 Cookie
 
-`SameSite` 屬性控制跨站請求時是否會附上 Cookie，有三個值：
+`SameSite` 屬性控制跨站請求時是否會附上 Cookie，同站是指可註冊網域與協定都相同，所以 `https://app.example.com` 與 `https://blog.example.com` 不同來源，但算同站，這個屬性有三個值：
 
-- **Strict**：只有在同一站點內的請求才會帶上 Cookie，從外部連結點進來的頁面，第一次請求也不會帶，安全性最高，但使用者體驗可能受影響
-- **Lax**：跨站的頂層導覽（例如點連結跳轉）會帶上 Cookie，但跨站的子請求（例如表單 POST、圖片、iframe）不會，這是大多數登入狀態的合理預設
+- **Strict**：只有同站的請求才會帶上 Cookie，從外部連結點進來的頁面，第一次請求也不會帶，安全性最高，但使用者體驗可能受影響
+- **Lax**：跨站請求只有在使用安全方法（例如 GET）的頂層導覽時才會帶上 Cookie，例如點連結跳轉，跨站的表單 POST、fetch、圖片與 iframe 都不會，這是大多數登入狀態的合理預設
 - **None**：跨站請求也會帶上 Cookie，但必須同時設定 `Secure`，只在確實需要跨站嵌入的情境使用，例如第三方的登入元件
 
 ```http
@@ -27,9 +27,11 @@ Chromium 系瀏覽器（Chrome、Edge）對沒有設定 `SameSite` 的 Cookie �
 
 ## 簽章 token：不依賴瀏覽器的行為
 
-SameSite 是瀏覽器層級的防禦，老舊的瀏覽器或特殊的跨站情境可能不一致，所以伺服器端仍應該驗證請求來源，最常見的做法是同步化 token（synchronizer token）：伺服器為每個 session 發出一個無法被猜測的 token，表單或前端的請求必須附上它，伺服器比對後才處理
+SameSite 是瀏覽器層級的防禦，而且只看是不是同站，任何一個子網域被入侵或接管，從那裡發出的請求都算同站，連 Strict 也會帶上 Cookie，所以伺服器端仍應該驗證請求來源，最常見的做法是 CSRF token：伺服器為每個 session 發出一個無法被猜測的 token，表單或前端的請求必須附上它，伺服器驗證後才處理
 
-下面的實作用 HMAC 簽章，讓 token 綁定 session，而且伺服器不必儲存每個 token：
+Token 有兩種做法，同步化 token（synchronizer token）由伺服器存在 session 裡，收到請求時再比對；簽章 token 則用只有伺服器知道的密鑰產生，收到時重新計算簽章來驗證
+
+下面實作的是第二種，用 HMAC 簽章讓 token 綁定 session，而且伺服器不必儲存每個 token：
 
 ```ts
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
@@ -71,7 +73,7 @@ it('CSRF token 只對同一個 session 有效', () => {
 
 ## 前後端的實際做法
 
-在單頁應用中，通常會把 token 放在 `X-CSRF-Token` 標頭中送出，由前端的 fetch 包裝統一附上，這種做法的好處是 JSON API 的非簡單請求會觸發 CORS 的預檢（見[跨來源請求與 CORS](/posts/fetch-cors/)），跨站的頁面無法自由地設定這個標頭，多了一層屏障
+在單頁應用中，伺服器可以把 `issueToken` 產生的 token 寫進頁面的 `<meta>`，或由一個需要登入的端點回傳，前端再放進 `X-CSRF-Token` 標頭送出，由 fetch 包裝統一附上，這種做法的好處是 JSON API 的非簡單請求會觸發 CORS 的預檢（見[跨來源請求與 CORS](/posts/fetch-cors/)），跨站的頁面無法自由地設定這個標頭，多了一層屏障
 
 不過不應該只靠 CORS 預檢來防 CSRF，表單式的 POST 是簡單請求，不會觸發預檢，所以仍然需要 token 或 SameSite 的保護
 
@@ -83,11 +85,11 @@ it('CSRF token 只對同一個 session 有效', () => {
 2. **CSRF token** 作為伺服器層的驗證，特別是會改變狀態的操作（轉帳、修改密碼、刪除資料）
 3. **檢查 `Origin` 或 `Referer` 標頭**作為輔助，請求來源不符時直接拒絕
 
-這三者互相補強，單獨使用任何一種都有已知的漏洞或例外情境
+這三者互相補強，單獨使用任何一種都有已知的漏洞或例外情境，但網站若有 XSS，注入的腳本和頁面同來源，三層都擋不住，所以要先做好[XSS 的防禦](/posts/xss-csp/)
 
 ## 常見陷阱
 
-- **只對 GET 請求做 CSRF 防護**：GET 應該是安全的、不會改變狀態，如果 GET 會執行刪除或轉帳，本身就是設計問題
+- **用 GET 執行會改變狀態的操作**：CSRF 檢查通常會略過 GET，SameSite=Lax 在跨站連結跳轉時也會帶上 Cookie，所以用 GET 刪除或轉帳等於沒有防護，應該改用 POST、PUT 或 DELETE
 - **用 `POST` 就以為安全**：POST 仍然可以被跨站表單送出，`POST` 只是讓它比較不容易被連結觸發
 - **把 SameSite 設成 None 卻不設 Secure**：瀏覽器會拒絕這樣的 Cookie
 - **只把 token 與 Cookie 的值互相比對**（double-submit cookie）：如果 token 沒有簽章、也沒有綁定 session，攻擊者可能透過子網域寫入 Cookie，讓兩邊的值同時被偽造，本篇的 HMAC 做法綁定了 session，比單純比對兩處的值更難繞過

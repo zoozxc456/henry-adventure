@@ -14,14 +14,15 @@ seriesOrder: 8
 ## 先定義路由與守衛
 
 ```ts
-import { createRouter, createMemoryHistory } from 'vue-router'
+import { createRouter, createMemoryHistory, type RouteRecordRaw } from 'vue-router'
 
+// 示範用，SSR 時模組狀態會被所有請求共用，正式專案改放 Pinia store
 export const session = { loggedIn: false }
 const Blank = { render: () => null }
 
 export const loads: string[] = []
 
-export const routes = [
+export const routes: RouteRecordRaw[] = [
   { path: '/login', name: 'login', component: Blank },
   { path: '/', name: 'home', component: Blank, meta: { requiresAuth: true } },
   {
@@ -51,6 +52,22 @@ export function makeRouter() {
 `createMemoryHistory` 讓路由不依賴瀏覽器的網址列，測試與 SSR 都會用到，正式應用通常換成 `createWebHistory()`，其餘程式碼不變
 
 `beforeEach` 是全域守衛，每次導航都會經過，`meta.requiresAuth` 標記哪些頁面需要登入，守衛回傳一個路由位置物件時，就會取消原本的導航，改去那個位置，這裡把原本的網址放進 `redirect` 查詢參數，登入成功後就能跳回去，這是使用者最常期待的行為
+
+登入頁讀取這個參數時要先檢查，因為網址任何人都能改，直接拿來跳轉會變成開放重導向（open redirect）漏洞：
+
+```ts
+import { useRoute, useRouter } from 'vue-router'
+
+const route = useRoute()
+const router = useRouter()
+
+function afterLogin() {
+  const target = route.query.redirect
+  // 只接受單一 / 開頭的站內路徑，擋掉 //evil.example 這類網址
+  const isInternal = typeof target === 'string' && /^\/(?![/\\])/.test(target)
+  return router.push(isInternal ? target : '/')
+}
+```
 
 ## 測試導向
 
@@ -89,7 +106,7 @@ it('登入後可以進入受保護的頁面', async () => {
 | 路由的 `beforeEnter` | 資料準備好才進入頁面，畫面不會閃爍 | 守衛會阻擋導航，慢的請求會讓整個切換變慢，錯誤處理要自己想 |
 | 全域的 `beforeEach` | 集中管理權限與共用的前置資料 | 每次導航都會執行，容易變成什麼都往裡面塞 |
 
-權限檢查適合放在全域守衛，與頁面資料相關的載入，多數情況下放在元件裡並搭配 loading 與錯誤狀態，比較容易維護，`beforeEnter` 適合少數「沒有資料就不應該顯示頁面」的情境
+權限檢查適合放在全域守衛，但前端守衛只負責導向，在瀏覽器裡可以被繞過，API 仍要自己驗證身分與權限，與頁面資料相關的載入，多數情況下放在元件裡並搭配 loading 與錯誤狀態，比較容易維護，`beforeEnter` 適合少數「沒有資料就不應該顯示頁面」的情境
 
 ## 陷阱：參數變化不會重新進入路由
 
@@ -110,21 +127,32 @@ it('beforeEnter 只在進入路由時執行，參數改變不會再執行', asyn
 
 ```vue
 <script setup lang="ts">
-import { watch } from 'vue'
+import { ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { fetchUser } from './api'
+import { fetchUser, type User } from './api'
 
 const route = useRoute()
+const user = ref<User | null>(null)
 
 watch(
   () => route.params.id,
-  (id) => fetchUser(String(id)),
+  async (id, _oldId, onCleanup) => {
+    const controller = new AbortController()
+    onCleanup(() => controller.abort()) // 參數又變了，取消上一次的請求
+    try {
+      user.value = await fetchUser(String(id), controller.signal)
+    } catch (e) {
+      if (!controller.signal.aborted) throw e
+    }
+  },
   { immediate: true }, // 首次進入時也執行一次
 )
 </script>
 ```
 
-`immediate: true` 讓首次進入與參數變化走同一段程式碼，避免兩處邏輯不一致，如果頁面要保留元件的內部狀態（例如表單草稿）又不希望它被重用，可以在 `<router-view :key="route.fullPath" />` 讓每個網址都重新建立元件，代價是重新掛載的成本
+`immediate: true` 讓首次進入與參數變化走同一段程式碼，避免兩處邏輯不一致，取消舊請求則避免快速切換時，較慢的 `/users/1` 蓋掉 `/users/2`（見 [Composable 設計](/posts/vue-composables-patterns/)）
+
+如果希望每個使用者頁面都從乾淨的狀態開始，不沿用上一位的表單草稿，可以在該頁的外層加上 `:key="route.params.id"`，參數改變時就會重新建立元件，代價是重新掛載的成本，不建議用 `route.fullPath` 當 key，它包含查詢字串與雜湊值，改個篩選條件也會重建整頁
 
 ## 路由的懶載入
 

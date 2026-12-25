@@ -70,7 +70,7 @@ public Task PlaceOrderAsync(CustomerId customerId, OrderId orderId);
 await orderService.PlaceOrderAsync(orderId, customerId);   // 編譯錯誤，傳反了直接擋下來
 ```
 
-`Guid.CreateVersion7()` 是 .NET 9 加入的，產生的 ID 依時間排序，當資料庫主鍵比隨機的 v4 友善，索引比較不會碎裂
+`Guid.CreateVersion7()` 是 .NET 9 加入的，產生的 ID 依時間排序，在 PostgreSQL 當主鍵時比隨機的 v4 友善，索引比較不會碎裂，SQL Server 的 `uniqueidentifier` 排序規則不同，v7 沒有這個好處，要改用 EF Core 的 `SequentialGuidValueGenerator` 這類循序 GUID
 
 **讓它在各層都能用**
 
@@ -116,11 +116,13 @@ ID 型別一多，這些樣板會很煩，社群有原始碼產生器套件可�
 
 ## How：用 record 寫 Value Object
 
-C# 的 `record` 天生是值相等，用來寫 Value Object 很順手，[第一篇](/posts/ddd-strategic-tactical/)的 `Money` 就是一例：
+C# 的 `record` 天生是值相等，用來寫 Value Object 很順手，[第一篇](/posts/ddd-strategic-tactical/)的 `Money` 就是一例，這裡補上幣別檢查，前面 `"twd"` 那種寫法會自動轉成 `"TWD"`：
 
 ```cs
 public sealed record Money(decimal Amount, string Currency)
 {
+    public string Currency { get; } = Normalize(Currency);
+
     public static Money Zero(string currency) => new(0m, currency);
 
     public Money Add(Money other)
@@ -132,10 +134,15 @@ public sealed record Money(decimal Amount, string Currency)
     }
 
     public Money Multiply(int quantity) => this with { Amount = Amount * quantity };
+
+    private static string Normalize(string currency) =>
+        currency?.Trim().ToUpperInvariant() is { Length: 3 } code
+            ? code
+            : throw new ArgumentException($"Invalid currency: {currency}", nameof(currency));
 }
 ```
 
-需要驗證的 Value Object 用「私有建構子加工廠方法」來建立，確保世界上不存在格式錯誤的 `Email`：
+需要驗證的 Value Object 用「私有建構子加工廠方法」來建立，沒通過格式檢查就拿不到 `Email`：
 
 ```cs
 public sealed record Email
@@ -150,7 +157,8 @@ public sealed record Email
             throw new ArgumentException("Email is required", nameof(raw));
 
         var normalized = raw.Trim().ToLowerInvariant();
-        if (!MailAddress.TryCreate(normalized, out _))
+        // TryCreate 也接受 "Bob <bob@x.com>"，要比對解析出來的位址才擋得掉
+        if (!MailAddress.TryCreate(normalized, out var address) || address.Address != normalized)
             throw new ArgumentException($"Invalid email: {raw}", nameof(raw));
 
         return new Email(normalized);
@@ -160,7 +168,7 @@ public sealed record Email
 }
 ```
 
-之後所有方法簽章都收 `Email` 而不是 `string`，驗證只寫一次，拿到 `Email` 的人可以放心它一定合法
+之後所有方法簽章都收 `Email` 而不是 `string`，驗證只寫一次，拿到 `Email` 的人不用再檢查格式，信箱是不是真的存在，還是要靠寄驗證信
 
 ### 坑一：`with` 會繞過驗證
 
@@ -176,7 +184,7 @@ var q = new Quantity(3);
 var broken = q with { Value = -1 };   // 不會丟例外，驗證被繞過了
 ```
 
-`with` 是先複製一份，再呼叫 `init` setter 改值，屬性初始化運算式只在建構子裡跑，所以完全不會被檢查，解法是不要給 `init`，像上面的 `Email` 一樣只留 `get`，`with` 就改不到它；或是把檢查寫進 `init` 存取子裡
+`with` 是先複製一份，再呼叫 `init` setter 改值，屬性初始化運算式只在建構子裡跑，所以完全不會被檢查，解法是不要給 `init`，像上面的 `Email` 一樣只留 `get`，`with` 就改不到它
 
 ### 坑二：集合成員比的是參考
 
@@ -189,11 +197,13 @@ var b = new Tags(new[] { "ddd", "csharp" });
 Console.WriteLine(a == b);   // False，兩個陣列是不同的參考
 ```
 
-record 自動產生的相等比較，對每個欄位用 `EqualityComparer<T>.Default`，集合就只比參考，Value Object 裡有集合時要自己寫：
+record 自動產生的相等比較，對每個欄位用 `EqualityComparer<T>.Default`，集合就只比參考，Value Object 裡有集合時要自己寫，順便複製一份，不然呼叫端事後改了陣列，值也會跟著變：
 
 ```cs
 public sealed record Tags(IReadOnlyList<string> Values)
 {
+    public IReadOnlyList<string> Values { get; } = [.. Values];
+
     public bool Equals(Tags? other) =>
         other is not null && Values.SequenceEqual(other.Values);
 
@@ -234,7 +244,7 @@ public abstract class Entity<TId> where TId : struct
 Entity 的狀態改變要透過有業務意義的方法，而不是公開的 setter：
 
 ```cs
-public sealed class Customer : Entity<CustomerId>
+public sealed class Customer : Entity<CustomerId>   // 第四篇會改成繼承 AggregateRoot<CustomerId>
 {
     private Customer() { }   // 給 EF Core 用
 

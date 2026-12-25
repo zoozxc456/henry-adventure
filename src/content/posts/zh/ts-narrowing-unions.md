@@ -21,7 +21,7 @@ function show(x: string | number) {
 
 編譯器不知道 `x` 現在是字串還是數字，所以只允許兩者都有的屬性，要用之前必須先用條件判斷把型別縮小，這個判斷的過程就是收窄
 
-## 內建的守衛：typeof、Array.isArray、in
+## 內建的守衛：typeof、Array.isArray、in、instanceof
 
 ```ts
 function format(input: string | number | string[] | null): string {
@@ -35,13 +35,18 @@ type Shape = { radius: number } | { width: number; height: number }
 function area(s: Shape): number {
   return 'radius' in s ? Math.PI * s.radius ** 2 : s.width * s.height
 }
+
+function toMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e)
+}
 ```
 
-三者各有適用範圍：
+四者各有適用範圍：
 
 - **`typeof`**：適合基本型別（`string`、`number`、`boolean`、`undefined`），注意 `typeof null` 的結果是 `'object'`，所以要先判斷 `null`
 - **`Array.isArray`**：陣列不是 `typeof` 能分辨的，`typeof [] === 'object'`
 - **`in`**：檢查物件有沒有某個屬性，適合區分結構不同的物件型別
+- **`instanceof`**：檢查物件是不是某個 class 的實例，常用在 `catch` 拿到的 `unknown`，`interface` 與 `type` 編譯後就消失，不能放在右邊
 
 ## 判別聯合：把狀態寫成編譯器能檢查的資料
 
@@ -92,7 +97,7 @@ function speak(a: Cat | Dog): string {
 }
 ```
 
-型別守衛的回傳值只是告訴編譯器「相信我」，它本身不會檢查，所以守衛函式的內容一定要正確，錯了編譯器也不會警告，這正是第五篇 [TypeScript 執行期驗證](/posts/ts-runtime-validation/) 要處理的議題的起點
+型別守衛的回傳型別 `a is Cat`（型別述詞）只是告訴編譯器「相信我」，編譯器不會驗證它是否屬實，所以守衛函式的內容一定要正確，錯了也不會有警告，這正是第五篇 [TypeScript 執行期驗證](/posts/ts-runtime-validation/) 要處理的議題的起點
 
 ## 收窄的陷阱
 
@@ -116,4 +121,4 @@ if (value !== null) {
 - 能說出 `typeof null` 為什麼要特別處理嗎
 - 能解釋判別聯合比多個布林值好在哪裡嗎
 - 能寫出 `never` 的 `default` 分支，並說明新增一個狀態時它會怎麼幫你嗎
-- 能分辨型別守衛的回傳值是「檢查」還是「宣告」嗎
+- 能分辨型別守衛的回傳型別 `x is T` 是「檢查」還是「宣告」嗎

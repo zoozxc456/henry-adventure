@@ -25,7 +25,7 @@ seriesOrder: 7
 Pinia 提供兩種寫法：options store（`state`、`getters`、`actions` 三個物件）與 setup store（傳入一個函式，像 `<script setup>` 一樣寫），setup store 與 Composition API 的寫法一致，型別推導也比較直接，這一篇使用它
 
 ```ts
-import { defineStore } from 'pinia'
+import { defineStore, skipHydrate } from 'pinia'
 import { ref, computed, watch } from 'vue'
 
 export interface CartItem {
@@ -70,21 +70,30 @@ export const useCartStore = defineStore('cart', () => {
     items.value = items.value.filter((it) => it.id !== id)
   }
 
+  // 結帳成功後扣掉已送出的數量，結帳期間新加的商品會留下
+  function removeSent(sent: CartItem[]) {
+    const sentQty = new Map(sent.map((it) => [it.id, it.qty]))
+    items.value = items.value
+      .map((it) => ({ ...it, qty: it.qty - (sentQty.get(it.id) ?? 0) }))
+      .filter((it) => it.qty > 0)
+  }
+
   function clear() {
     items.value = []
   }
 
-  return { items, total, count, add, remove, clear }
+  // skipHydrate：瀏覽器端保留 load() 讀到的內容，不被 SSR 傳來的空陣列覆蓋
+  return { items: skipHydrate(items), total, count, add, remove, removeSent, clear }
 })
 ```
 
-對應到 options store 的概念：`ref` 是 state，`computed` 是 getters，函式是 actions，setup store 裡的一般函式不需要特別標記，只要 `return` 出去就會成為 action
+對應到 options store 的概念：`ref` 是 state，`computed` 是 getters，函式是 actions，setup store 裡的一般函式不需要特別標記，只要 `return` 出去就會成為 action，state 也必須全部 `return`，漏掉的 `ref` 不會被 Pinia 當成 state，SSR、DevTools 與持久化外掛都會失效
 
-`load()` 在 store 建立時讀取 localStorage，`watch` 則在資料變動時寫回去，兩個地方都先判斷 `localStorage` 是否存在，因為在伺服器端渲染（SSR）時沒有瀏覽器的儲存空間，Nuxt 這類框架會在每個請求建立獨立的 Pinia 實例，所以這個 store 不會在請求之間互相污染，但 `typeof` 的判斷仍然必要
+`load()` 在 store 建立時讀取 localStorage，`watch` 則在資料變動時寫回去，兩個地方都先判斷 `localStorage` 是否存在，因為在伺服器端渲染（SSR）時沒有瀏覽器的儲存空間，Nuxt 這類框架會在每個請求建立獨立的 Pinia 實例，所以這個 store 不會在請求之間互相污染，但光有 `typeof` 的判斷還不夠：伺服器端的購物車一定是空的，瀏覽器接手時 Pinia 會用這個空陣列覆蓋 `load()` 讀到的內容，`watch` 再把空陣列寫回 localStorage，使用者的購物車就被清空了，`skipHydrate` 就是用來跳過這次覆蓋，另外，伺服器與瀏覽器的購物車內容不同，顯示它的元件要包在 `<ClientOnly>` 裡，避免 hydration 不一致
 
 ## 非同步 action 與錯誤處理
 
-結帳是典型的非同步流程，需要 loading 與錯誤狀態，並且只有成功才清空購物車：
+結帳是典型的非同步流程，需要 loading 與錯誤狀態，並且只有成功才把已結帳的商品移出購物車：
 
 ```ts
 import { defineStore } from 'pinia'
@@ -96,12 +105,14 @@ export const useCheckoutStore = defineStore('checkout', () => {
   const error = ref<string | null>(null)
 
   async function submit(send: (items: CartItem[]) => Promise<void>) {
+    if (loading.value) return // 送出中，忽略重複點擊
     const cart = useCartStore()
+    const sent = cart.items.map((it) => ({ ...it }))
     loading.value = true
     error.value = null
     try {
-      await send([...cart.items])
-      cart.clear()
+      await send(sent)
+      cart.removeSent(sent)
     } catch (e) {
       error.value = (e as Error).message
     } finally {
@@ -116,7 +127,8 @@ export const useCheckoutStore = defineStore('checkout', () => {
 幾個細節：
 
 - `useCartStore()` 寫在 action 裡面而不是檔案頂層，因為 store 需要在 Pinia 實例已經啟用之後才能呼叫，寫在 action 裡會在實際使用時才取得
-- 傳給 `send` 的是陣列的複本（`[...cart.items]`），避免 API 呼叫期間使用者繼續加購物車，影響正在送出的內容
+- 傳給 `send` 的是逐項複製的快照，只寫 `[...cart.items]` 不夠，因為裡面仍是同一批物件，使用者在 API 呼叫期間再加同一商品，`found.qty++` 會改到正在送出的數量
+- 成功後用 `removeSent` 只扣掉已送出的數量，而不是 `clear()`，否則結帳期間新加的商品會一起消失
 - 失敗時不清空購物車，這是有意的設計，使用者可以重試
 
 ## 解構會丟失響應式
@@ -140,7 +152,7 @@ const { add, remove } = cart // action 可以直接解構
 
 ## 測試：用 vitest 驗證 store
 
-Store 不依賴元件，所以可以直接在 Node 或 jsdom 環境測試，每個測試開始時建立新的 Pinia 實例，確保測試之間互不影響：
+Store 不依賴元件，所以可以直接在 jsdom 環境測試，每個測試開始時清掉 localStorage 並建立新的 Pinia 實例，確保測試之間互不影響：
 
 ```ts
 import { describe, it, expect, beforeEach } from 'vitest'
@@ -196,6 +208,20 @@ describe('checkout store', () => {
     expect(checkout.loading).toBe(false)
   })
 
+  it('結帳期間的變動不影響送出內容，新加的商品會留下', async () => {
+    const cart = useCartStore()
+    const checkout = useCheckoutStore()
+    cart.add(keyboard)
+    let sentQty = 0
+    await checkout.submit(async (items) => {
+      cart.add(keyboard)
+      cart.add(mouse)
+      sentQty = items[0].qty
+    })
+    expect(sentQty).toBe(1)
+    expect(cart.items.map((it) => [it.id, it.qty])).toEqual([['kb', 1], ['ms', 1]])
+  })
+
   it('送出失敗會保留購物車並記錄錯誤', async () => {
     const cart = useCartStore()
     const checkout = useCheckoutStore()
@@ -214,8 +240,8 @@ describe('checkout store', () => {
 
 ## 常見陷阱
 
-- **setup store 沒有 `$reset`**：options store 會自動提供 `$reset()`，setup store 則需要自己寫一個 `clear` 之類的 action，直接呼叫 `$reset()` 會丟出錯誤
-- **store 之間循環依賴**：A 在頂層呼叫 B、B 又在頂層呼叫 A，會在建立時卡住，跨 store 的呼叫放在 action 裡，就能避開這種循環
+- **setup store 沒有 `$reset`**：options store 會自動提供 `$reset()`，setup store 則需要自己寫一個 `clear` 之類的 action，直接呼叫 `$reset()` 在開發模式會丟出錯誤，正式版則什麼都不做，也沒有任何提示
+- **store 之間循環依賴**：A 與 B 在頂層互相呼叫，又直接讀對方的 state，其中一方會拿到還沒建立完成的 store，讀到 `undefined` 而且沒有錯誤訊息，把讀取放在 action 或 `computed` 裡，就能避開這個問題
 - **把所有東西都放進 store**：表單草稿、彈窗開關這類只有單一元件使用的狀態，留在元件內比較好維護
 - **直接改 state 而不經過 action**：小專案沒有問題，但隨著團隊變大，所有寫入都經過 action 會比較容易追蹤與測試
 

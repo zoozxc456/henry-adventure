@@ -35,15 +35,15 @@ public async Task UpdateOrderStatusAsync(Guid orderId, int status)
 Ubiquitous Language 不是一份放在 Confluence 上的詞彙表，而是**業務講的詞，直接就是類別和方法的名字**：
 
 ```cs
-namespace Sales
+namespace Sales.Domain
 {
     public sealed class Order
     {
-        public void CancelBeforePayment(CancellationReason reason) { /* 作廢，不需要退款 */ }
+        public void Cancel(string reason) { /* 訂單作廢 */ }
     }
 }
 
-namespace Warehouse
+namespace Warehouse.Domain
 {
     public sealed class PickingList
     {
@@ -51,7 +51,7 @@ namespace Warehouse
     }
 }
 
-namespace Billing
+namespace Billing.Domain
 {
     public sealed class Invoice
     {
@@ -60,7 +60,7 @@ namespace Billing
 }
 ```
 
-業務在會議上說「這張單要開折讓」，工程師打開程式碼就能找到 `IssueAllowance`，中間不需要翻譯
+三種取消變成三個方法，各自待在自己的 Context，在 Sales 裡 `Cancel` 就只有「訂單作廢」一個意思，業務在會議上說「這張單要開折讓」，工程師打開程式碼就能找到 `IssueAllowance`，中間不需要翻譯
 
 **對齊詞彙的三個習慣**
 
@@ -82,24 +82,24 @@ namespace Billing
 2. **排出時間軸**：把事件由左到右排好，重複的合併，順序有爭議的地方特別標出來
 3. **藍色：命令**：是什麼動作觸發這個事件，例如「下單」觸發「訂單已成立」
 4. **黃色：參與者與聚合**：誰下的命令、哪個東西負責處理它
-5. **紫色：政策**：「當 X 發生，就做 Y」的自動化規則，例如「訂單成立後，就產生揀貨單」
+5. **紫色：政策**：「當 X 發生，就做 Y」的自動化規則，例如「訂單成立後，就產生揀貨單」、「訂單取消後，就攔下揀貨單」
 6. **畫邊界**：找出詞彙改變的地方、負責的人改變的地方，那裡通常就是 Bounded Context 的邊界
 
 貼完之後，整理成這張圖：
 
 <figure class="diagram" style="--w:800px" tabindex="0">
-  <img src="/diagrams/ddd-bounded-context/event-storming-flow.svg" alt="Event Storming 事件流：銷售下單產生訂單已成立，政策觸發倉儲指派揀貨員，貨品已出庫後政策再觸發帳務開立發票，最後款項已收到" width="800" height="448" loading="lazy" decoding="async">
+  <img src="/diagrams/ddd-bounded-context/event-storming-flow.svg" alt="Event Storming 事件流：銷售下單產生訂單已成立，政策觸發倉儲指派揀貨員，貨品已出庫後政策再觸發帳務開立發票，最後款項已收到；訂單已取消則由另一條政策觸發倉儲退回貨架" width="800" height="448" loading="lazy" decoding="async">
   <figcaption>每個 Context 一條泳道，詞彙在跨過泳道時換掉</figcaption>
 </figure>
 
-「訂單」這個詞在銷售之後就消失了，倉儲講的是「揀貨單」、帳務講的是「發票」，詞彙換掉的那一刻就是邊界，想深入 Event Storming 的流程，推薦這篇 [Event Storming Part 1：簡介與事前準備](https://ithelp.ithome.com.tw/articles/10219177)
+「訂單」這個詞在銷售之後就消失了，倉儲講的是「揀貨單」、帳務講的是「發票」，詞彙換掉的那一刻就是邊界，開頭那個 bug 的答案也在圖上：「訂單已取消」一定要有一條政策接到倉儲，少了它貨就會照樣寄出去，程式碼在[第五篇](/posts/ddd-domain-event-outbox/)，想深入 Event Storming 的流程，推薦這篇 [Event Storming Part 1：簡介與事前準備](https://ithelp.ithome.com.tw/articles/10219177)
 
 **其他找邊界的訊號**
 
 - **同一個詞有不同定義**：會議中常出現「你說的訂單是哪一種？」
 - **同一個類別被不同部門輪流修改**：這也是 Divergent Change 這個 Code Smell 的根源
 - **變更節奏不同**：促銷規則每週改，帳務規則一年改一次，硬放在一起只會互相拖累
-- **一致性需求不同**：庫存數量要即時正確，銷售報表晚五分鐘沒關係
+- **一致性需求不同**：一張訂單的品項和金額要同時正確，但畫面上的庫存晚幾秒沒關係，下單和扣庫存之間也能接受最終一致，扣不到再補償
 - **團隊不同**：Conway's Law，系統結構最後會長得像組織的溝通結構
 
 ## Where：Bounded Context 在 .NET 專案裡長什麼樣子
@@ -139,9 +139,11 @@ Contracts 專案只放「對外承諾」的東西，而且都是簡單的資料�
 namespace Sales.Contracts;
 
 public sealed record OrderPlacedIntegrationEvent(
-    Guid EventId,
     Guid OrderId,
+    Guid CustomerId,
     IReadOnlyList<OrderPlacedLine> Lines,
+    decimal Total,
+    string Currency,
     DateTime OccurredAt);
 
 public sealed record OrderPlacedLine(string Sku, int Quantity);
@@ -176,7 +178,11 @@ public class ModuleBoundaryTests
     [Test]
     public void Warehouse_ShouldOnlyDependOnSalesContracts()
     {
-        var result = Types.InAssembly(typeof(Warehouse.Domain.PickingList).Assembly)
+        // 三個專案都要掃，最容易偷引用的其實是 Application 和 Infrastructure
+        var assemblies = new[] { "Warehouse.Domain", "Warehouse.Application", "Warehouse.Infrastructure" }
+            .Select(name => Assembly.Load(name));
+
+        var result = Types.InAssemblies(assemblies)
             .ShouldNot()
             .HaveDependencyOnAny("Sales.Domain", "Sales.Application", "Sales.Infrastructure")
             .GetResult();

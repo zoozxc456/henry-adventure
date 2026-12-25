@@ -7,7 +7,7 @@ series: code-smells
 seriesOrder: 12
 ---
 
-從這篇開始進入「變更的妨礙者」（The Change Preventers），這一組壞味道的共通點是：讓程式碼變得僵硬，一個小需求就得到處改
+從這篇開始進入「變更的妨礙者」（The Change Preventers），這一組壞味道的共通點是：變更的原因和要改的位置對不起來，讓程式碼變得很難改
 
 ## What：是什麼？
 
@@ -37,9 +37,9 @@ seriesOrder: 12
 
 ## When：何時處理？
 
-- **警覺時機**：發現每次改這個類別，都只動到其中某一群固定相關的方法
+- **警覺時機**：發現改這個類別時，這次只動這一群方法，下次只動另一群，每次的原因都不一樣
 - **行動訊號**：
-  - 接到「新增一種產品類型」的需求，結果得在 `Product` 裡同時改 `CalculatePrice()`、`UpdateInventory()`、`DisplayOnWeb()` 三個看起來毫不相干的方法
+  - 促銷規則變了要改 `Product` 的 `CalculatePrice()`，換倉儲系統要改 `UpdateInventory()`，網站改版又要改 `DisplayOnWeb()`，三個不相干的需求都落在同一個類別
   - 翻這個類別的 Git 歷史，發現修改紀錄呈現好幾條完全不同的故事線
 
 ## Where：從哪裡下手？
@@ -201,6 +201,6 @@ public class FinancialReport
 ### 重構後的好處
 
 - **職責清楚，符合 SRP**：每個類別只有一個修改理由，`FinancialDataFetcher` 只管資料庫，`XmlReportFormatter` 只管 XML
-- **高內聚、低耦合**：相關的邏輯集中在一起，類別之間的相依清楚又鬆散
+- **高內聚、低耦合**：相關的邏輯集中在一起，類別之間的依賴清楚又鬆散
 - **好維護也好擴充**：之後要支援 JSON，新增一個 `JsonReportFormatter` 就好（再抽一個 `IReportFormatter` 介面讓 `FinancialReport` 依賴它，就能完全不改既有程式碼）
 - **可測試性很高**：替 `ReportCalculator` 寫測試只要傳一串 `Transaction` 進去驗證結果，完全不受資料庫或 XML 干擾

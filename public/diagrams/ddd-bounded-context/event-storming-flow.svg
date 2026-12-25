@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg viewBox="0 0 800 448" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="event-storming-flow-title event-storming-flow-desc" id="event-storming-flow-root">
       <title id="event-storming-flow-title">Event Storming：銷售、倉儲、帳務三個 Context 的事件流</title>
-      <desc id="event-storming-flow-desc">銷售的下單產生訂單已成立，政策觸發倉儲指派揀貨員，揀貨完成後貨品已出庫，政策再觸發帳務開立發票，最後款項已收到</desc>
+      <desc id="event-storming-flow-desc">銷售的下單產生訂單已成立，政策觸發倉儲指派揀貨員，揀貨完成後貨品已出庫，政策再觸發帳務開立發票，最後款項已收到；訂單已取消則由另一條政策觸發倉儲退回貨架</desc>
               <defs>
       <style>@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500;600&amp;family=Noto+Serif:ital@0;1&amp;family=Noto+Sans+KR:wght@400;500;600&amp;family=Noto+Serif+KR:wght@400&amp;family=Noto+Sans+TC:wght@400;500;600&amp;family=Noto+Serif+TC:wght@400&amp;display=swap');
       #event-storming-flow-root { --color-paper:   #f6f5ea;
@@ -45,6 +45,9 @@
       <line x1="276" y1="132" x2="276" y2="156" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#event-storming-flow-arrow)"/>
       <line x1="492" y1="204" x2="492" y2="228" stroke="#4b5a50" stroke-width="1.2"/>
       <line x1="492" y1="252" x2="492" y2="276" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#event-storming-flow-arrow)"/>
+      <polyline points="428 60, 600 60, 600 108" fill="none" stroke="#4b5a50" stroke-width="1.2"/>
+      <line x1="600" y1="132" x2="600" y2="156" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#event-storming-flow-arrow)"/>
+      <line x1="644" y1="180" x2="664" y2="180" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#event-storming-flow-arrow)"/>
       <!-- Nodes -->
       <rect x="124" y="36" width="88" height="48" rx="6" fill="#f6f5ea"/>
         <rect x="124" y="36" width="88" height="48" rx="6" fill="#1f5c8f" stroke="#1f5c8f" stroke-width="1.2" fill-opacity="0.10"/>
@@ -97,6 +100,19 @@
       <rect x="426" y="228" width="132" height="24" rx="4" fill="#f6f5ea"/>
       <rect x="426" y="228" width="132" height="24" rx="4" fill="#6b4a9e" stroke="#6b4a9e" stroke-width="1.2" fill-opacity="0.10"/>
       <text x="492" y="244" fill="#17261f" font-size="11" font-weight="500" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">政策：出庫後開立發票</text>
+      <rect x="556" y="156" width="88" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="556" y="156" width="88" height="48" rx="6" fill="#1f5c8f" stroke="#1f5c8f" stroke-width="1.2" fill-opacity="0.10"/>
+        <rect x="562" y="162" width="28" height="12" rx="2" fill="none" stroke="#1f5c8f" stroke-width="0.8"/>
+        <text x="576" y="171" fill="#1f5c8f" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CMD</text>
+        <text x="600" y="194" fill="#17261f" font-size="13" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">退回貨架</text>
+      <rect x="664" y="156" width="88" height="48" rx="6" fill="#f6f5ea"/>
+        <rect x="664" y="156" width="88" height="48" rx="6" fill="#e8a317" stroke="#b07a0a" stroke-width="1.2" fill-opacity="0.22"/>
+        <rect x="670" y="162" width="28" height="12" rx="2" fill="none" stroke="#b07a0a" stroke-width="0.8"/>
+        <text x="684" y="171" fill="#7a5206" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">EVT</text>
+        <text x="708" y="194" fill="#17261f" font-size="13" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">貨品已退回</text>
+      <rect x="518" y="108" width="164" height="24" rx="4" fill="#f6f5ea"/>
+      <rect x="518" y="108" width="164" height="24" rx="4" fill="#6b4a9e" stroke="#6b4a9e" stroke-width="1.2" fill-opacity="0.10"/>
+      <text x="600" y="124" fill="#17261f" font-size="11" font-weight="500" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">政策：訂單取消後攔下揀貨單</text>
       <!-- Legend strip -->
       <line x1="24" y1="396" x2="776" y2="396" stroke="#17261f" stroke-width="0.8" stroke-opacity="0.10"/>
       <rect x="24" y="412" width="24" height="16" rx="4" fill="#1f5c8f" stroke="#1f5c8f" stroke-width="1" fill-opacity="0.10"/>

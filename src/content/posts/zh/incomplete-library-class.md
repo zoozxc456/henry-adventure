@@ -45,18 +45,16 @@ seriesOrder: 11
 核心思想是**不改原始碼，替外部類別建立一個「本地的」擴充，讓新方法看起來就像它原生的一樣**
 
 1. **只需要加少量方法：引入外部方法（Introduce Foreign Method）**
-   - 在自己的專案建立一個擴充類別，把新功能寫成靜態方法，第一個參數接收那個函式庫物件
-   - **在 C# 裡的最佳做法是擴充方法**（Extension Methods）：呼叫時就像直接在物件上呼叫原生方法，`myDate.IsWeekend()` 比 `DateUtils.IsWeekend(myDate)` 好讀很多
+   - 在用到它的類別裡自己寫一個方法，第一個參數接收那個函式庫物件，好幾個地方都要用時，再集中到一個靜態類別
+   - **在 C# 裡通常寫成擴充方法**（Extension Methods）：呼叫時就像直接在物件上呼叫原生方法，`myDate.IsWeekend()` 比 `DateUtils.IsWeekend(myDate)` 好讀很多
 2. **要大幅增加或改變行為：引入本地擴充（Introduce Local Extension）**
    - 需要的不只是幾個小方法，而是要大幅改變和函式庫類別的互動方式時，建立一個新類別把原始類別「包起來」
-   - 新類別用**繼承**或**組合**持有原始物件，定義所有需要的新方法，以及想保留的舊方法，本質上就是**轉接器模式**（Adapter）或**裝飾器模式**（Decorator），之後專案只跟這個本地擴充類別打交道
+   - 新類別用**繼承**或**組合**持有原始物件，定義所有需要的新方法，以及想保留的舊方法，用組合時做法類似**轉接器模式**（Adapter）或**裝飾器模式**（Decorator），之後專案只跟這個本地擴充類別打交道
    - 在 .NET 裡很多函式庫類別是 `sealed`，沒辦法繼承，這時組合幾乎是唯一的選擇
 
 **何時可以忽略**
 
 任何對函式庫的擴充都會增加維護成本，函式庫**升級版本**時，內部實作或 API 可能改變，讓你的擴充失效，擴充之前要權衡便利性和之後的維護風險，如果只用到一次，直接寫在呼叫的地方也沒什麼不好
-
-> 這篇在 Henry 的原始筆記裡還沒寫完，Introduce Local Extension 的範例是依照標準的重構手法補上的
 
 ## 實戰一：替 DateTime 加上 IsWeekend
 
@@ -73,7 +71,7 @@ public static class DateUtils
         => date.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday;
 
     public static DateTime GetFirstDayOfMonth(DateTime date)
-        => new DateTime(date.Year, date.Month, 1);
+        => new DateTime(date.Year, date.Month, 1, 0, 0, 0, date.Kind);
 }
 
 public class Scheduler
@@ -94,13 +92,12 @@ public class Scheduler
 
 ### 問題點
 
-- **邏輯散落**：判斷週末是 `DateTime` 的行為，卻被迫放在外面的 `DateUtils`
 - **可發現性差**：拿到 `DateTime` 的人，從 IntelliSense 看不到 `IsWeekend`，得先知道 `DateUtils` 存在
 - **可讀性較差**：`DateUtils.IsWeekend(eventDate)` 不如 `eventDate.IsWeekend()` 自然
 
 ### 重構後
 
-用 **Introduce Foreign Method**，在 C# 裡就是寫成**擴充方法**：靜態類別裡的靜態方法，第一個參數前加上 `this`
+`DateUtils` 其實已經是 **Introduce Foreign Method** 的寫法，只差 C# 的**擴充方法**語法：在第一個參數前加上 `this`，方法一樣放在 `DateTime` 外面，改善的是可讀性和可發現性
 
 ```cs
 // 慣例上命名為「被擴充的型別 + Extensions」
@@ -110,7 +107,7 @@ public static class DateTimeExtensions
         => date.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday;
 
     public static DateTime GetFirstDayOfMonth(this DateTime date)
-        => new DateTime(date.Year, date.Month, 1);
+        => new DateTime(date.Year, date.Month, 1, 0, 0, 0, date.Kind);
 }
 ```
 
@@ -136,7 +133,7 @@ public class Scheduler
 
 ## 實戰二：用本地擴充包住第三方 SDK
 
-假設專案用了一個第三方簡訊 SDK，它的 `SmsClient` 是 `sealed`，只提供最基本的 `Send(string phone, string text)`，而我們的業務需要：手機號碼正規化、長訊息自動切段、失敗時重試，這已經不是一兩個擴充方法能解決的了
+假設專案用了一個第三方簡訊 SDK，它的 `SmsClient` 是 `sealed`，只提供最基本的 `Send(string phone, string text)`，而我們的業務每次發送都需要：手機號碼正規化、逾時重試，這已經不是補一兩個擴充方法，而是要改變整個專案和 SDK 互動的方式
 
 ### 重構前
 
@@ -178,7 +175,6 @@ public class OrderNotifier
 ```cs
 public class SmsGateway
 {
-    private const int MaxLength = 70;
     private const int MaxAttempts = 3;
     private readonly SmsClient _client;
 
@@ -186,11 +182,7 @@ public class SmsGateway
 
     public void Send(string phone, string text)
     {
-        var to = Normalize(phone);
-        foreach (var segment in Split(text))
-        {
-            SendWithRetry(to, segment);
-        }
+        SendWithRetry(Normalize(phone), text);
     }
 
     private static string Normalize(string phone)
@@ -198,9 +190,6 @@ public class SmsGateway
         var digits = phone.Replace("-", "").Replace(" ", "");
         return digits.StartsWith("09") ? "+886" + digits[1..] : digits;
     }
-
-    private static IEnumerable<string> Split(string text)
-        => text.Chunk(MaxLength).Select(chars => new string(chars));
 
     private void SendWithRetry(string to, string text)
     {
@@ -229,6 +218,8 @@ public class OrderNotifier
         => _sms.Send(phone, $"您的訂單 {orderId} 已出貨");
 }
 ```
+
+> 逾時不代表沒送出，簡訊可能已經發了，只是回應太慢，重試就會讓客戶收到重複的簡訊，所以要先確認 SDK 支援冪等鍵（idempotency key），或業務能接受重複發送，正式環境也要在每次重試之間加上等待
 
 ### 重構後的好處
 

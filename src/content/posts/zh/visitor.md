@@ -7,7 +7,7 @@ series: design-patterns
 seriesOrder: 23
 ---
 
-Visitor 是 22 個模式裡最燒腦的一個，也是最常被說「現代語言不需要」的一個，它確實有它的位置：在一個穩定的類別階層上，新增很多種操作，又不想每次都改階層裡的每個類別，.NET 的 `ExpressionVisitor` 就是最真實的案例，這篇先看問題，再誠實地說 C# 的模式比對如何改變了答案
+Visitor 是本系列 22 個模式裡最燒腦的一個，也是最常被說「現代語言不需要」的一個，它確實有它的位置：在一個穩定的類別階層上，新增很多種操作，又不想每次都改階層裡的每個類別，.NET 的 `ExpressionVisitor` 就是最真實的案例，這篇先看問題，再誠實地說 C# 的模式比對如何改變了答案
 
 ## What：是什麼？
 
@@ -166,7 +166,6 @@ Visitor 把「新增操作」變容易，同時把「新增節點」變困難，
 
 - **`System.Linq.Expressions.ExpressionVisitor`**：最重要的真實案例，LINQ 運算式樹的節點種類固定（二元運算、方法呼叫、成員存取……），EF Core 要把 `Where(x => x.Price > 100)` 翻成 SQL，就是寫一個 Visitor 走訪運算式樹，覆寫 `VisitBinary`、`VisitMember` 這些方法，你自己也能用它改寫運算式，例如自動加上租戶條件
 - **Roslyn 的 `CSharpSyntaxWalker` 與 `CSharpSyntaxRewriter`**：寫分析器和程式碼修正時走訪語法樹
-- **System.Text.Json 的 `JsonNode` 走訪**：自行遞迴或用 Visitor 的結構走訪文件
 
 ```cs
 public class ConstantCounter : ExpressionVisitor
@@ -218,7 +217,8 @@ public static class ExprOps
 
 - **不需要 `Accept`、不需要 Visitor 介面**：節點類別只是純資料
 - **新增操作，加一個靜態方法就好**：和 Visitor 一樣容易
-- **新增節點時，編譯器會警告**：把基底類別設計成封閉的（所有子類別都在同一個組件、而且是 `sealed`）時，編譯器能提示你補上遺漏的分支，但是要注意，目前 C# 還沒有真正的「密封階層」窮舉檢查，上面為了安全放了 `_` 分支，這會讓遺漏變成執行期錯誤，少一點保障
+- **新增節點時，C# 14（.NET 10）和更早的編譯器幫不上忙**：就算基底是 `abstract`、子類別全部 `sealed`，編譯器也不認得分支已經列齊，不寫 `_` 會一直有 CS8509 警告，像上面寫了 `_`，遺漏的節點就變成執行期例外，要靠測試補
+- **C# 15（.NET 11）起可以宣告封閉階層**：把基底改成 `public closed record class Expr;`（`closed` 隱含 `abstract`，不必再寫），`switch` 列齊所有直接子類別就不需要 `_`，之後新增節點卻漏了分支，編譯器會警告
 - **代價**：沒有 Visitor 的結構約束，每個操作自己決定怎麼走訪，也沒有地方統一累積走訪的狀態
 
 所以建議：**自己的領域模型，優先用 switch 模式比對**；**要處理 .NET 已經提供的樹（運算式樹、Roslyn 語法樹）時，直接用框架給的 Visitor 基底類別**；只有在寫自己的編譯器、解析器這類真正需要的場合，才自己設計 Visitor 介面

@@ -7,7 +7,7 @@ series: vue
 seriesOrder: 5
 ---
 
-[上一篇](/posts/vue-reactivity-internals/)講完響應式的原理，這一篇把它用在日常最常做的事：把「有狀態的邏輯」從組件裡抽出來重用，Vue 3 的答案是 **Composable**，本質上就是一個以 `use` 開頭、內部使用響應式 API 的普通函式
+[上一篇](/posts/vue-reactivity-internals/)講完響應式的原理，這一篇把它用在日常最常做的事：把「有狀態的邏輯」從元件裡抽出來重用，Vue 3 的答案是 **Composable**，本質上就是一個以 `use` 開頭、內部使用響應式 API 的普通函式
 
 ## Composable 是什麼
 
@@ -30,7 +30,7 @@ export function useCounter(initial = 0) {
 它的特性很直接：
 
 - **命名慣例**：以 `use` 開頭，例如 `useCounter`、`useMouse`
-- **每次呼叫都建立獨立的狀態**：兩個組件各自呼叫 `useCounter()`，彼此不會互相影響，想要共用狀態時才需要把狀態放在函式外面，或是改用 Pinia
+- **每次呼叫都建立獨立的狀態**：兩個元件各自呼叫 `useCounter()`，彼此不會互相影響，想要共用狀態時才需要把狀態放在函式外面，或是改用 Pinia，放在函式外面只適合純瀏覽器應用，SSR 時模組在伺服器上只初始化一次，所有使用者的請求會共用同一份狀態，造成資料外洩
 - **回傳 ref 與函式的物件**：呼叫端可以解構取用，不會像 `reactive` 那樣失去響應
 
 ```ts
@@ -51,33 +51,41 @@ console.log(a.count.value, b.count.value) // 6 1，兩者互不影響
 | --- | --- | --- |
 | 來源不明 | `this.loading` 不知道來自哪個 mixin | `const { loading } = useFetch()`，來源一目了然 |
 | 命名衝突 | 同名屬性靜默覆蓋 | 解構時可以直接改名：`const { loading: userLoading } = ...` |
-| 隱性耦合 | mixin 偷偷依賴組件的某個欄位 | 依賴只能透過參數傳進去，函式簽名就是契約 |
+| 隱性耦合 | mixin 偷偷依賴元件的某個欄位 | 依賴只能透過參數傳進去，函式簽名就是契約 |
 
 ## 有副作用的 Composable：清理是責任
 
-純狀態的 Composable 不需要收尾，但只要碰到事件監聽、計時器、WebSocket，就必須在不再使用時清掉，否則組件卸載後它還在背景跑，這是記憶體洩漏與詭異 bug 的主要來源
+純狀態的 Composable 不需要收尾，但只要碰到事件監聽、計時器、WebSocket，就必須在不再使用時清掉，否則元件卸載後它還在背景跑，這是記憶體洩漏與詭異 bug 的主要來源
 
-Vue 提供 `onScopeDispose`，在「目前的 effect 範圍」停止時執行清理，組件卸載時，它的範圍會被一併停止：
+Vue 提供 `onScopeDispose`，在「目前的 effect 範圍」停止時執行清理，元件卸載時，它的範圍會被一併停止：
 
 <figure class="diagram" tabindex="0">
-  <img src="/diagrams/vue-composables-patterns/composable-scope.svg" alt="組件的 setup 呼叫多個 composable，各 composable 註冊的清理函式都歸屬同一個 Effect Scope，組件卸載時統一清理" width="640" height="230" loading="lazy" decoding="async">
-  <figcaption>清理函式掛在 Effect Scope 上，不需要組件逐一記得呼叫</figcaption>
+  <img src="/diagrams/vue-composables-patterns/composable-scope.svg" alt="元件的 setup 呼叫多個 composable，各 composable 註冊的清理函式都歸屬同一個 Effect Scope，元件卸載時統一清理" width="640" height="230" loading="lazy" decoding="async">
+  <figcaption>清理函式掛在 Effect Scope 上，不需要元件逐一記得呼叫</figcaption>
 </figure>
 
 ```ts
 import { ref, onScopeDispose } from 'vue'
 
+// SSR 時沒有 window，target 會是 undefined，直接略過
+const defaultWindow = typeof window === 'undefined' ? undefined : window
+
 export function useEventListener<K extends keyof WindowEventMap>(
-  target: Window,
+  target: EventTarget | undefined,
   type: K,
   handler: (e: WindowEventMap[K]) => void,
 ): void
-export function useEventListener(target: EventTarget, type: string, handler: (e: Event) => void) {
+export function useEventListener(
+  target: EventTarget | undefined,
+  type: string,
+  handler: (e: Event) => void,
+) {
+  if (!target) return
   target.addEventListener(type, handler)
   onScopeDispose(() => target.removeEventListener(type, handler))
 }
 
-export function useMouse(target: Window = window) {
+export function useMouse(target: EventTarget | undefined = defaultWindow) {
   const x = ref(0)
   const y = ref(0)
   useEventListener(target, 'mousemove', e => {
@@ -90,7 +98,7 @@ export function useMouse(target: Window = window) {
 
 這裡示範了 Composable 的另一個優勢：**Composable 可以呼叫 Composable**，`useMouse` 把「註冊與移除監聽」委託給 `useEventListener`，自己只管座標
 
-選擇 `onScopeDispose` 而不是 `onUnmounted` 有一個實際理由：前者不依賴組件，在組件之外，例如單元測試或手動建立的 `effectScope` 裡也能運作，用 Node.js 驗證時，停止範圍後事件就不會再更新狀態：
+選擇 `onScopeDispose` 而不是 `onUnmounted` 有一個實際理由：前者不依賴元件，在元件之外，例如單元測試或手動建立的 `effectScope` 裡也能運作，用 Node.js 驗證時，停止範圍後事件就不會再更新狀態：
 
 ```js
 import { effectScope } from 'vue'
@@ -98,9 +106,14 @@ import { effectScope } from 'vue'
 const eventTarget = new EventTarget()
 const scope = effectScope()
 const mouse = scope.run(() => useMouse(eventTarget))
-// 觸發 mousemove，x 與 y 更新
+const move = (clientX, clientY) =>
+  eventTarget.dispatchEvent(Object.assign(new Event('mousemove'), { clientX, clientY }))
+
+move(10, 20)
+console.log(mouse.x.value, mouse.y.value) // 10 20
 scope.stop()
-// 再觸發 mousemove，x 與 y 維持不變，監聽已被移除
+move(99, 99)
+console.log(mouse.x.value, mouse.y.value) // 10 20，監聽已被移除
 ```
 
 ## 非同步 Composable：取消與競態
@@ -147,13 +160,13 @@ export function useFetch<T>(url: MaybeRefOrGetter<string>) {
 ## 設計守則
 
 - **參數用 `MaybeRefOrGetter`，內部用 `toValue`**：呼叫端可以傳字串、`ref` 或 getter，傳入 `ref` 就得到自動重新請求，這是上面 `useFetch` 能隨網址變動的原因
-- **在 `setup` 的同步階段呼叫**：`onScopeDispose`、`onMounted` 這類 API 需要知道「目前屬於哪個範圍」，在 `await` 之後或事件處理函式裡呼叫就找不到範圍，會失效並出現警告
+- **在 `setup` 的同步階段呼叫**：`onScopeDispose`、`onMounted` 這類 API 需要知道「目前屬於哪個範圍」，在一般 async 函式的 `await` 之後或事件處理函式裡呼叫就找不到範圍，會失效並出現警告，`<script setup>` 的頂層 `await` 是例外，編譯器會自動還原目前的元件
 - **回傳「ref 組成的普通物件」**：不要回傳 `reactive` 物件，呼叫端解構就會失去響應
 - **副作用一定要有清理**：寫下 `addEventListener`、`setInterval`、`new WebSocket` 的同時，就把對應的移除寫好
 - **單一職責**：一個 Composable 只處理一件事，需要組合就讓 Composable 呼叫其他 Composable，例如 `useMouse` 呼叫 `useEventListener`
 - **回傳值要有一致的形狀**：非同步類的固定回傳 `data`、`error`、`loading`，團隊裡的 Composable 才有統一的使用體驗
 
-## 在組件裡使用
+## 在元件裡使用
 
 ```vue
 <script setup lang="ts">
@@ -178,7 +191,7 @@ const { data: user, error, loading } = useFetch<User>(url)
 </template>
 ```
 
-組件只剩下「要什麼資料、怎麼顯示」，請求、取消、錯誤處理全在 Composable 裡
+元件只剩下「要什麼資料、怎麼顯示」，請求、取消、錯誤處理全在 Composable 裡
 
 ## 先查 VueUse 再自己寫
 

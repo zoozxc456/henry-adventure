@@ -5,7 +5,7 @@ pubDate: 2026-11-06
 tags: [postgresql, database, high-availability, devops]
 series: architect-handbook
 draft: true
-seriesOrder: 10
+seriesOrder: 7
 ---
 
 Henry 遇過最難受的一次事故，不是機器壞掉，而是有人在正式庫跑了一支沒加 `WHERE` 的 `DELETE`，Standby 毫秒內就跟著把資料刪光，那天才真正體會到：**複製不是備份**，HA 解決「機器掛了」，備份加 PITR 解決「人做錯了」，兩者缺一不可
@@ -22,32 +22,32 @@ Henry 遇過最難受的一次事故，不是機器壞掉，而是有人在正�
 | 每日 `pg_dump` | 最多 24 小時 | 數小時 | 低 | 小型系統、開發測試 |
 | Base Backup + WAL 歸檔 | 數分鐘（看 `archive_timeout`） | 還原加 WAL 重放時間 | 中 | 所有生產環境的底線 |
 | 非同步 Streaming Replication | 數秒 | 數分鐘（人工 Promote） | 中 | 讀寫分離、熱備援 |
-| 同步複製 + Patroni 自動 Failover | 趨近 0 | 約 30 秒內 | 高 | 金流、訂單等核心交易 |
+| 同步複製 + Patroni 自動 Failover | 趨近 0 | 約 30 秒到 1 分鐘 | 高 | 金流、訂單等核心交易 |
 
 RPO 與 RTO 的完整評估方法在 [壓測、容量規劃與工程規範](/posts/load-testing-engineering/)
 
 ## How：邏輯備份 pg_dump
 
-`pg_dump` 以一般用戶端身分連線，在一致性快照中把資料匯出，備份期間不擋讀寫，但只備份**單一資料庫**，而且**不含角色與 Tablespace 這類全域物件**
+`pg_dump` 以一般客戶端身分連線，在一致性快照中把資料匯出，備份期間不擋讀寫，但只備份**單一資料庫**，而且**不含角色與 Tablespace 這類全域物件**
 
 | 格式 | 參數 | 特性 | 還原 |
 | --- | --- | --- | --- |
 | Plain SQL | `-Fp`（預設） | 純文字，可讀可改 | `psql -f` |
-| Custom | `-Fc` | 壓縮、可挑表還原、可平行還原 | `pg_restore` |
-| Directory | `-Fd` | 每張表一個檔案，**唯一支援平行備份**（`-j`） | `pg_restore` |
+| Custom | `-Fc` | 壓縮、可挑表還原、可並行還原 | `pg_restore` |
+| Directory | `-Fd` | 每張表一個檔案，**唯一支援並行備份**（`-j`） | `pg_restore` |
 | Tar | `-Ft` | tar 封裝，不壓縮 | `pg_restore` |
 
 ```bash
 # 自訂格式：壓縮、之後可挑表還原
 pg_dump -h db.internal -U postgres -d app -Fc -f app_$(date +%F).dump
 
-# 目錄格式加 4 個平行工作
+# 目錄格式加 4 個並行工作
 pg_dump -h db.internal -U postgres -d app -Fd -j 4 -f app_dir/
 
 # 全域物件：角色、密碼、Tablespace
 pg_dumpall -h db.internal -U postgres --globals-only -f globals.sql
 
-# 還原：先建全域物件，再平行還原
+# 還原：先建全域物件，再並行還原
 psql -U postgres -f globals.sql
 createdb -U postgres app_restore
 pg_restore -U postgres -d app_restore -j 4 --no-owner app_2026-11-06.dump
@@ -76,7 +76,7 @@ PostgreSQL 的每筆變更都先寫 WAL（原理在 [記憶體調優那篇](/pos
 wal_level = replica              # 預設值，物理備份與 Streaming Replication 需要
 archive_mode = on                # 要重啟
 archive_command = 'test ! -f /archive/%f && cp %p /archive/%f'
-archive_timeout = 60             # 低流量時也至少每 60 秒切換一次 WAL，控制 RPO
+archive_timeout = 300            # 低流量時也至少每 5 分鐘切換一次 WAL，控制 RPO
 ```
 
 `archive_command` 成功要回傳 0，失敗時 PostgreSQL 會保留該 WAL 持續重試，15 起也可以改用 `archive_library`，生產環境通常交給 pgBackRest 的 `archive-push`
@@ -124,13 +124,14 @@ pg_combinebackup /backup/full /backup/incr1 -o /restore/data                    
 
 1. 停止或隔離受損的資料庫，**保留現場的 `pg_wal`**，裡面可能有尚未歸檔的最新 WAL
 2. 把 Base Backup 複製到新的資料目錄
-3. 在 `postgresql.conf` 或 `postgresql.auto.conf` 設還原參數
-4. 在資料目錄建立空的 `recovery.signal`，啟動 PostgreSQL
-5. 確認資料正確後，PostgreSQL 進入新的 **Timeline**，開始接受寫入
+3. 清空新資料目錄的 `pg_wal`，把步驟 1 保留的未歸檔 WAL 複製進去（用複製，不要搬移），漏掉這步會遺失最後一段還沒歸檔的交易
+4. 在 `postgresql.conf` 或 `postgresql.auto.conf` 設還原參數
+5. 在資料目錄建立空的 `recovery.signal`，啟動 PostgreSQL
+6. 確認資料正確後，PostgreSQL 進入新的 **Timeline**，開始接受寫入
 
 ```ini
 restore_command = 'cp /archive/%f %p'
-recovery_target_time = '2026-11-06 14:05:30+08'
+recovery_target_time = '2026-11-04 14:05:30+08'
 recovery_target_action = 'promote'
 ```
 
@@ -147,13 +148,13 @@ recovery_target_action = 'promote'
 
 **正式環境用 pgBackRest 或 Barman**
 
-手寫 `cp` 腳本只適合學習，成熟工具解決了壓縮、加密、平行處理、保留策略、異地儲存和備份驗證：
+手寫 `cp` 腳本只適合學習，成熟工具解決了壓縮、加密、並行處理、保留策略、異地儲存和備份驗證：
 
 | 比較 | pgBackRest | Barman |
 | --- | --- | --- |
 | 備份類型 | Full / Differential / Incremental | Full / Incremental（rsync 或 pg_basebackup） |
 | 儲存後端 | 本機、SSH、S3、Azure、GCS | 本機、SSH，搭配 barman-cloud 上傳雲端 |
-| 平行處理 | ✅ 多程序壓縮與傳輸 | 部分支援 |
+| 並行處理 | ✅ 多行程壓縮與傳輸 | 部分支援 |
 | 從 Standby 備份 | ✅ | ✅ |
 | 特色 | 效能與功能最完整，社群主流 | 集中式備份伺服器管理多個叢集 |
 
@@ -167,10 +168,10 @@ recovery_target_action = 'promote'
 
 ## How：Streaming Replication
 
-Standby 的 **walreceiver** 主動連到 Primary，Primary 為它啟動 **walsender** 把新產生的 WAL 即時串流過去，Standby 的 **startup** 程序再把 WAL 重放到資料檔，Standby 預設開 `hot_standby`，可以承接唯讀查詢
+Standby 的 **walreceiver** 主動連到 Primary，Primary 為它啟動 **walsender** 把新產生的 WAL 即時串流過去，Standby 的 **startup** 行程再把 WAL 重放到資料檔，Standby 預設開 `hot_standby`，可以承接唯讀查詢
 
 <figure class="diagram" tabindex="0">
-  <img src="/diagrams/postgresql-ha-dr/streaming-replication.svg" alt="Streaming Replication：Primary 的 backend 寫入交易並寫進 WAL，walsender 透過 TCP 5432 串流到 Standby 的 walreceiver，walreceiver 寫入本機 pg_wal，startup 程序重放 WAL 到資料檔並提供唯讀查詢，walreceiver 回報 write、flush、replay 位置" width="600" height="328" loading="lazy" decoding="async">
+  <img src="/diagrams/postgresql-ha-dr/streaming-replication.svg" alt="Streaming Replication：Primary 的 backend 寫入交易並寫進 WAL，walsender 透過 TCP 5432 串流到 Standby 的 walreceiver，walreceiver 寫入本機 pg_wal，startup 行程重放 WAL 到資料檔並提供唯讀查詢，walreceiver 回報 write、flush、replay 位置" width="600" height="328" loading="lazy" decoding="async">
   <figcaption>Standby 回報的 write、flush、replay 三個位置，決定同步複製要等到哪一步</figcaption>
 </figure>
 
@@ -198,12 +199,13 @@ Standby 端（Ubuntu 24.04 + PGDG 17 版）：
 ```bash
 sudo systemctl stop postgresql
 sudo -u postgres rm -rf /var/lib/postgresql/17/main
-sudo -u postgres pg_basebackup -h 10.0.0.11 -U replicator \
+sudo -u postgres pg_basebackup \
+  -d "host=10.0.0.11 user=replicator application_name=standby1" \
   -D /var/lib/postgresql/17/main -X stream -R -S standby1 -P
 sudo systemctl start postgresql
 ```
 
-`-R` 會自動建立 `standby.signal`，並把 `primary_conninfo` 與 `primary_slot_name` 寫進 `postgresql.auto.conf`
+`-R` 會自動建立 `standby.signal`，並把 `primary_conninfo` 與 `primary_slot_name` 寫進 `postgresql.auto.conf`，`application_name` 也會一起寫入，每台 Standby 要取不同名稱，下面設同步複製時會用到
 
 **同步 vs 非同步**
 
@@ -227,7 +229,7 @@ synchronous_standby_names = 'FIRST 1 (standby1, standby2)'
 synchronous_standby_names = 'ANY 1 (standby1, standby2)'
 ```
 
-名稱對應的是 Standby 連線時的 `application_name`（在 `primary_conninfo` 設定，用 `pg_stat_replication.application_name` 查）
+名稱對應的是 Standby 連線時的 `application_name`（在 `primary_conninfo` 設定，用 `pg_stat_replication.application_name` 查），不是 Slot 名稱，沒設時預設是 `cluster_name`，再沒有才是 `walreceiver`，名稱對不上任何 Standby 時，所有 COMMIT 會一直等待，套用前先查一次
 
 > 同步複製最大的陷阱：唯一的同步 Standby 掛了，Primary 上所有 COMMIT 都卡住等待，對外看起來就是整個資料庫停止寫入，正式環境至少準備 2 台 Standby 並用 `ANY 1 (...)`，或交給 Patroni 的 `synchronous_mode` 管理，`synchronous_commit` 也可以在 Session 或交易層級調整，例如只讓金流交易用 `remote_apply`
 
@@ -242,7 +244,7 @@ await using (var cmd = new NpgsqlCommand("SET LOCAL synchronous_commit = 'remote
 
 **Replication Slot：不漏 WAL 的雙面刃**
 
-- **沒有 Slot**：Primary 依 `wal_keep_size` 保留 WAL，Standby 斷線太久，需要的 WAL 已被回收，只能整台重建
+- **沒有 Slot**：Primary 依 `wal_keep_size` 保留 WAL，Standby 斷線太久，需要的 WAL 已被回收，沒設 `restore_command` 從歸檔補回的話，只能整台重建
 - **有 Slot**：Primary 為該 Slot 保留所有尚未被消費的 WAL，但 Standby 長期離線，WAL 會無限累積直到磁碟寫滿
 
 ```ini
@@ -286,12 +288,16 @@ SELECT pg_is_in_recovery(), now() - pg_last_xact_replay_timestamp() AS replay_de
 | 目標端 | 唯讀，與來源完全一致 | 可讀寫，可有額外的表與索引 |
 | 跨大版本 | ❌ 必須相同大版本 | ✅ |
 | DDL | ✅ 自動同步 | ❌ 兩邊手動執行 |
-| Sequence | ✅ | ❌ |
+| Sequence | ✅ | ❌（19 起可用 `REFRESH SEQUENCES` 同步目前值） |
 | 主要用途 | HA、讀寫分離、災難備援 | 大版本升級、部分資料同步、資料整合 |
 
 ```sql
--- 來源端（Publisher）：wal_level = logical（修改後要重啟）
+-- 來源端（Publisher）：wal_level = logical（修改後要重啟，19 起維持 replica 也會自動啟用）
 CREATE PUBLICATION orders_pub FOR TABLE orders, order_items;
+-- 初始同步要讀表，複製角色只有 REPLICATION 權限不夠
+GRANT SELECT ON orders, order_items TO replicator;
+-- pg_hba.conf 另外開放連到 app 資料庫，前面的 replication 規則不涵蓋：
+--   host  app  replicator  10.0.0.0/24  scram-sha-256
 
 -- 目標端（Subscriber）：表結構要事先建立，例如 pg_dump --schema-only
 CREATE SUBSCRIPTION orders_sub
@@ -299,12 +305,15 @@ CREATE SUBSCRIPTION orders_sub
   PUBLICATION orders_pub;
 
 SELECT * FROM pg_stat_subscription;
+
+-- 權限不足時 CREATE SUBSCRIPTION 一樣會成功，表卻是空的，要確認每張表都是 r（初始同步完成）
+SELECT srrelid::regclass, srsubstate FROM pg_subscription_rel;
 ```
 
 **限制**
 
 - **DDL 不會複製**：新增欄位時，先在 Subscriber 加，再到 Publisher 加，避免複製中斷
-- **Sequence 不會複製**：切換前要用 `setval()` 手動把目標端調到大於來源端的值
+- **Sequence 不會複製**（18 以前）：切換前要用 `setval()` 手動把目標端調到大於來源端的值
 - **UPDATE / DELETE 需要 Replica Identity**：通常是 Primary Key，沒有主鍵的表要設 `REPLICA IDENTITY FULL`，效能較差
 - **Large Object 不會複製**
 - **邏輯 Slot 一樣會堆積 WAL**：每個 Subscription 都會在來源端建一個
@@ -315,7 +324,7 @@ SELECT * FROM pg_stat_subscription;
 
 ## How：Patroni + etcd 自動 Failover
 
-PostgreSQL 本身只提供複製與手動 Promote，不會自己判斷 Primary 死了，也不會通知用戶端改連新的 Primary，Patroni 是跑在每個資料庫節點上的管理程式：
+PostgreSQL 本身只提供複製與手動 Promote，不會自己判斷 Primary 死了，也不會通知客戶端改連新的 Primary，Patroni 是跑在每個資料庫節點上的管理程式：
 
 - **Leader 選舉**：透過 etcd 這類分散式設定儲存（DCS）選舉，確保同時間只有一個 Primary
 - **自動化**：自動初始化、建立 Standby、Failover 後用 `pg_rewind` 讓舊 Primary 重新加入
@@ -339,8 +348,8 @@ PostgreSQL 本身只提供複製與手動 Promote，不會自己判斷 Primary �
 兩台機器同時認為自己是 Primary 各自接受寫入，資料從此分岔，是 HA 最嚴重的事故，Patroni 的防護：
 
 - **Primary 自我降級**：在 `retry_timeout` 內無法更新 Leader Key（例如自己被網路隔離），會主動把 PostgreSQL 降為唯讀
-- **Watchdog**：搭配 Linux watchdog（例如 `softdog`），Patroni 程序卡死時核心強制重啟主機，避免「Patroni 掛了但 PostgreSQL 還在寫」
-- **同步模式**：開 `synchronous_mode`，Patroni 只會把同步 Standby 提升為 Primary，Failover 不掉已確認的交易
+- **Watchdog**：搭配 Linux watchdog（例如 `softdog`），Patroni 行程卡死時核心強制重啟主機，避免「Patroni 掛了但 PostgreSQL 還在寫」
+- **同步模式**：開 `synchronous_mode`，Patroni 只會把同步 Standby 提升為 Primary，大幅降低 Failover 掉交易的風險，但 `synchronous_commit` 設成 `off` 或 `local` 的交易仍可能遺失，沒有同步 Standby 可用時會退回只寫 Primary，要改成寧可停止寫入，得再開 `synchronous_mode_strict`
 
 **etcd 叢集規劃**
 
@@ -403,7 +412,7 @@ tags:
 
 > `bootstrap.dcs` 的內容只在叢集**第一次初始化**時寫進 etcd，之後要改這些全域設定要用 `patronictl edit-config`，直接改 yml 不會生效
 
-**用戶端怎麼找到 Primary**
+**客戶端怎麼找到 Primary**
 
 方案一是 HAProxy 搭 Patroni REST API，`/primary` 只在 Primary 回 200，`/replica` 只在健康的 Replica 回 200：
 
@@ -436,12 +445,14 @@ listen postgres_replicas
 postgresql://app@10.0.0.11:5432,10.0.0.12:5432,10.0.0.13:5432/app?target_session_attrs=read-write
 ```
 
-Npgsql 也支援多主機與 `Target Session Attributes`，連線字串可以這樣寫：
+Npgsql 也支援多主機，用 `BuildMultiHost()` 建立資料來源再指定要連的角色，把 `Target Session Attributes` 直接寫進連線字串交給 `NpgsqlDataSourceBuilder`，Npgsql 9 會丟例外，10 起才可以：
 
 ```cs
 var builder = new NpgsqlDataSourceBuilder(
-    "Host=10.0.0.11,10.0.0.12,10.0.0.13;Database=app;Username=app;Target Session Attributes=primary");
-await using var dataSource = builder.Build();
+    "Host=10.0.0.11,10.0.0.12,10.0.0.13;Database=app;Username=app");
+await using var multiHost = builder.BuildMultiHost();
+var primary = multiHost.WithTargetSession(TargetSessionAttributes.Primary);   // 只連目前的 Primary
+await using var conn = await primary.OpenConnectionAsync();
 ```
 
 `target_session_attrs` 在 libpq 14 起還支援 `primary`、`standby`、`prefer-standby` 等值，其他語言驅動請先確認支援度，不管用哪個方案，應用程式都要具備斷線重連能力，Polly 的重試策略很適合包在這一層
@@ -463,7 +474,7 @@ patronictl -c /etc/patroni/patroni.yml resume
 | 時機 | 計畫性維護（升級、搬機） | 非預期故障 |
 | 前提 | 目前 Primary 正常 | 目前 Primary 已失效 |
 | 資料遺失 | 無，等 Replica 追上才切換 | 非同步模式下可能遺失未複製的交易 |
-| 停機時間 | 數秒 | 約 TTL 加選舉時間，預設設定下約 30 秒內 |
+| 停機時間 | 數秒 | 主機失聯約 30 秒到 1 分鐘（TTL 加選舉與 Promote），只有 PostgreSQL 掛掉時 Patroni 會先嘗試原地重啟，最多等 `primary_start_timeout`（預設 300 秒）才切換 |
 
 > 維護前先 `pause`：手動重啟 PostgreSQL、調整網路或升級作業系統時，沒先暫停 Patroni，它可能誤判故障而觸發 Failover，完成後記得 `resume`，並用 `patronictl list` 確認所有節點狀態
 
@@ -611,7 +622,7 @@ ls archive/
 
 ```bash
 #!/usr/bin/env bash
-# pitr/restore.sh
+# 3-3 建立還原腳本，存成 ~/pg-ha-lab/pitr/restore.sh
 set -euo pipefail
 TARGET_TIME="$1"
 PGDATA=/tmp/pitr
@@ -698,7 +709,7 @@ cd ~ && sudo rm -rf ~/pg-ha-lab      # archive 內的檔案屬於 UID 999，需�
 
 - **備份**：Base Backup 加 WAL 歸檔是生產環境底線，用 pgBackRest 或 Barman 管理，`pg_dump` 作為跨版本和部分資料的補充，遵守 3-2-1，每月演練還原並記錄實際 RTO
 - **複製**：依 RPO 選同步等級，一般業務非同步，核心交易用 `ANY 1 (...)` 並至少 2 台 Standby，用 Slot 一定要設 `max_slot_wal_keep_size`
-- **高可用**：Patroni 加 3 節點 etcd，搭配 Watchdog 與 `synchronous_mode`，用戶端走 HAProxy 或 `target_session_attrs`，維護前先 `pause`，計畫性切換用 switchover
+- **高可用**：Patroni 加 3 節點 etcd，搭配 Watchdog 與 `synchronous_mode`，客戶端走 HAProxy 或 `target_session_attrs`，維護前先 `pause`，計畫性切換用 switchover
 
 參考：[Backup and Restore](https://www.postgresql.org/docs/current/backup.html)、[Continuous Archiving and PITR](https://www.postgresql.org/docs/current/continuous-archiving.html)、[Logical Replication](https://www.postgresql.org/docs/current/logical-replication.html)、[Patroni Documentation](https://patroni.readthedocs.io/en/latest/)、[pgBackRest](https://pgbackrest.org/)、[etcd](https://etcd.io/docs/)
 

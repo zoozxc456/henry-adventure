@@ -71,24 +71,24 @@ public sealed record OrderLine(string Sku, int Quantity, Money UnitPrice)
 
 public sealed class Order : AggregateRoot<OrderId>
 {
+    private const string Currency = "TWD";
     private readonly List<OrderLine> _lines = new();
     private Order() { }   // 給 EF Core 用
 
     public CustomerId CustomerId { get; private set; }
     public OrderStatus Status { get; private set; }
     public DateTime UpdatedAt { get; private set; }   // 第四篇：改品項時一起更新，版本才會被檢查
-    public IReadOnlyList<OrderLine> Lines => _lines;
-    public Money Total => _lines.Aggregate(Money.Zero("TWD"), (sum, line) => sum.Add(line.Subtotal));
+    public IReadOnlyList<OrderLine> Lines => _lines.AsReadOnly();
+    public Money Total => _lines.Aggregate(Money.Zero(Currency), (sum, line) => sum.Add(line.Subtotal));
     // ... 第四篇的 AddLine、Place、Cancel
 }
 ```
 
-為了 EF Core，領域模型讓步了兩件事，都是私有的，對外完全不可見：
+為了 EF Core，領域模型讓步了三件事，都藏在模型裡面，呼叫端不用知道：
 
 - **無參數建構子**：`Order` 和 `OrderLine` 各一個，EF Core 從資料庫讀出來時要用
 - **複製建構子**：`Money` 等一下會設定成 Owned Type，EF Core 不允許兩個品項共用同一個 Owned 物件，而 `with { Quantity = 5 }` 預設會讓新舊品項指向同一個 `UnitPrice`，存檔就會丟例外，所以要連單價一起複製
-
-同樣的道理，加品項時也不要把同一個 `Money` 變數傳給兩個品項，每次都 `new` 一個
+- **加品項時複製單價**：同樣的道理，兩個品項也不能共用呼叫端傳進來的同一個 `Money`，所以第四篇 `AddLine` 的最後一行要改成 `_lines.Add(new OrderLine(sku, quantity, unitPrice with { }))`
 
 接著是設定類別，放在 `Sales.Infrastructure`：
 
@@ -142,12 +142,12 @@ public sealed class OrderConfiguration : IEntityTypeConfiguration<Order>
 **這份設定在做的事**
 
 - **`HasConversion`**：Strongly-typed ID 與 enum 在資料庫裡是一般型別，進出時自動轉換
-- **`OwnsMany`**：`OrderLine` 沒有自己的 ID，EF Core 會用訂單 ID 加一個影子鍵當主鍵，對領域模型完全透明
-- **`OwnsOne`**：`Money` 攤平成 `order_lines` 上的兩個欄位
+- **`OwnsMany`**：`OrderLine` 沒有自己的 ID，EF Core 會用訂單 ID 加一個影子鍵當主鍵，領域模型不用多一個欄位，但用 `with` 換掉的品項會先刪除再新增，重新載入時會跑到後面，順序有意義的話要自己加排序欄位
+- **`OwnsOne`**：`Money` 攤平成 `order_lines` 上的兩個欄位，[第三篇](/posts/ddd-entity-value-object/)的 Complex Type 在這裡用不上，EF Core 10 的 Owned Type 裡面還不能再設定 `ComplexProperty`
 - **`HasField` 加 `PropertyAccessMode.Field`**：EF Core 直接讀寫 `_lines`，不需要公開的 setter 或可變集合
 - **`Ignore`**：`Total` 每次都算，`DomainEvents` 交給[上一篇](/posts/ddd-domain-event-outbox/)的 Interceptor
 
-Owned Type 的另一個好處是**它天生就是 Aggregate 邊界**：Owned 的東西不能有自己的 `DbSet`，也不能單獨查詢，想繞過 `Order` 直接改品項，連 EF Core 都不讓你做
+Owned Type 的另一個好處是**它天生就是 Aggregate 邊界**：Owned 的東西不能有自己的 `DbSet`，正常的存取路徑一定會經過 `Order`，不過 `ExecuteUpdate`、`ExecuteDelete` 和手寫 SQL 還是繞得過去，它們不經過 Aggregate，也不檢查版本，不要拿來改訂單
 
 ### Repository 實作與 Unit of Work
 
@@ -191,13 +191,20 @@ public sealed class SalesDbContext(DbContextOptions<SalesDbContext> options) : D
 }
 ```
 
-`DbContext.SaveChangesAsync` 的簽章剛好符合介面，不用多寫任何程式碼，一個請求一個 DbContext，Repository 和 Unit of Work 拿到的是同一個 scoped 實例，所以 `AddAsync` 之後的 `SaveChangesAsync` 會把訂單、品項、Outbox 訊息一起寫進同一個交易
+`DbContext.SaveChangesAsync` 的簽章剛好符合介面，不用多寫任何程式碼，一個請求一個 DbContext，Repository 和 Unit of Work 要拿到同一個 scoped 實例，註冊時要把介面轉到同一個 `SalesDbContext`：
+
+```cs
+builder.Services.AddScoped<IOrderRepository, EfOrderRepository>();
+builder.Services.AddScoped<IUnitOfWork>(sp => sp.GetRequiredService<SalesDbContext>());
+```
+
+不要寫成 `AddScoped<IUnitOfWork, SalesDbContext>()`，那會多建一個 DbContext，存檔存到空的那個，訂單沒進資料庫也不會報錯，註冊對了，`AddAsync` 之後的 `SaveChangesAsync` 就會把訂單、品項、Outbox 訊息一起寫進同一個交易
 
 ## 另一條路：分開的持久化模型
 
 上面的做法是「領域模型直接給 EF Core 對應」，另一種做法是寫一組長得像資料表的 `OrderRecord`，再手寫 Mapper 在兩者之間轉換：
 
-- **直接對應領域模型**：程式碼少，EF Core 的變更追蹤與並行控制直接可用，代價是領域模型要為 ORM 留私有建構子
+- **直接對應領域模型**：程式碼少，EF Core 的變更追蹤與樂觀並行控制直接可用，代價是領域模型要為 ORM 做上面那幾個讓步
 - **分開的持久化模型**：領域模型完全乾淨，但每個欄位都要寫兩次加一個 Mapper，變更追蹤也要自己處理
 
 預設選第一種，EF Core 的 Fluent API 已經強到足以對應絕大多數的領域模型，只有在資料表結構是老系統留下來、跟領域模型差太多的時候，才會用第二種，這時候 Mapper 其實就是一層 Anti-Corruption Layer
@@ -279,8 +286,7 @@ public class ArchitectureTests
 [TestFixture]
 public class EfOrderRepositoryTests
 {
-    private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder()
-        .WithImage("postgres:17-alpine")
+    private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("postgres:17-alpine")
         .Build();
 
     [OneTimeSetUp]

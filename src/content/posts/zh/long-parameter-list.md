@@ -17,7 +17,7 @@ seriesOrder: 5
 **為什麼會發生（成因）**
 
 - **把多種演算法合在一起**：想讓一個方法處理多種情境，於是加了一堆參數當開關或設定，控制內部流程
-- **為了降低耦合**：為了讓類別更獨立，把「建立相依物件」的責任從方法內部移到呼叫端，結果這些建好的物件全都得從參數傳進來
+- **為了降低耦合**：為了讓類別更獨立，把「建立依賴物件」的責任從方法內部移到呼叫端，結果這些建好的物件全都得從參數傳進來
 
 **為什麼必須重視**
 
@@ -57,7 +57,7 @@ seriesOrder: 5
 
 **何時可以忽略**
 
-如果上面的重構會讓兩個原本無關的類別產生不必要的相依，保留較長的參數列表反而是可以接受的權衡
+如果上面的重構會讓兩個原本無關的類別產生不必要的依賴，保留較長的參數列表反而是可以接受的權衡
 
 ## 實戰：航班搜尋條件
 
@@ -114,18 +114,18 @@ var flights = service.SearchFlights("TPE", "NRT", departure, returnDate, 2, 1, "
 
 **步驟 1：建立參數物件**
 
-C# 的 `record` 很適合拿來做不可變的參數物件，這個型別本身就清楚定義了「什麼是航班搜尋條件」：
+C# 的 `record` 很適合拿來做不可變的參數物件，這個型別本身就清楚定義了「什麼是航班搜尋條件」，記得替必填屬性加上 `required`（C# 11 起），否則呼叫端漏填時不會有編譯錯誤，只會默默拿到 `null`、`0` 這類預設值：
 
 ```cs
 public record FlightSearchCriteria
 {
-    public string Origin { get; init; }
-    public string Destination { get; init; }
-    public DateTime DepartureDate { get; init; }
-    public DateTime ReturnDate { get; init; }
-    public int NumberOfAdults { get; init; }
-    public int NumberOfChildren { get; init; }
-    public string CabinClass { get; init; }
+    public required string Origin { get; init; }
+    public required string Destination { get; init; }
+    public required DateTime DepartureDate { get; init; }
+    public required DateTime ReturnDate { get; init; }
+    public required int NumberOfAdults { get; init; }
+    public required int NumberOfChildren { get; init; }
+    public required string CabinClass { get; init; }
 }
 ```
 
@@ -168,6 +168,6 @@ var flights = service.SearchFlights(criteria);
 ### 重構後的好處
 
 - **可讀性高**：`SearchFlights(criteria)` 清楚表達「依這組條件搜尋航班」
-- **減少錯誤**：每個值都有屬性名稱，不可能再搞混順序
-- **彈性大增**：要加 `bool IsDirectFlight`，只要在 `FlightSearchCriteria` 加一個屬性，`SearchFlights` 的簽名**完全不用動**
+- **減少錯誤**：每個值都有屬性名稱，不必再靠順序分辨，漏填 `required` 屬性時編譯器也會擋下來
+- **彈性大增**：要加 `bool IsDirectFlight`，只要在 `FlightSearchCriteria` 加一個選填屬性，`SearchFlights` 的簽名和既有呼叫端都**不用動**
 - **概念有了家**：「航班搜尋條件」這個領域概念，現在有一個明確的型別代表它

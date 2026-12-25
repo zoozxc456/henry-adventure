@@ -1,6 +1,6 @@
 ---
 title: 霰彈式修改（Shotgun Surgery）
-description: "一個小需求要改十個檔案，改了九個就以為做完了，用 5W1H 拆解 Shotgun Surgery，再用 C# 訂單驗證示範 Move Method 把散落的職責收回來"
+description: "一個小需求要改十個檔案，改了九個就以為做完了，用 5W1H 拆解 Shotgun Surgery，再用 C# 訂單驗證示範 Extract Method 加 Move Method 把散落的職責收回來"
 pubDate: 2026-06-07
 tags: [code-smells, refactoring, csharp]
 series: code-smells
@@ -131,7 +131,7 @@ public class ShippingService
 
 ### 重構後
 
-用 **Move Method**，把散落的驗證邏輯整合回 `Order` 自己身上
+先用 **Extract Method** 把服務裡的驗證片段抽成方法，再用 **Move Method** 整合回 `Order` 自己身上
 
 **步驟 1：在 `Order` 建立集中的驗證方法**
 
@@ -145,11 +145,8 @@ public class Order
     // Order 自己負責驗證自己，新規則只要加在這裡
     public void Validate()
     {
-        if (!Items.Any())
-            throw new InvalidOperationException("訂單無效：品項不得為空");
-
-        if (TotalAmount <= 0)
-            throw new InvalidOperationException("訂單無效：金額必須為正數");
+        if (!Items.Any() || TotalAmount <= 0)
+            throw new InvalidOperationException("訂單無效：品項不得為空且金額必須為正數");
     }
 }
 ```

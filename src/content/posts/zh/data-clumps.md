@@ -135,11 +135,11 @@ public record DateRange
         EndDate = endDate;
     }
 
-    public int GetDurationInDays() => (int)(EndDate - StartDate).TotalDays;
-
-    public bool Contains(DateTime date) => date >= StartDate && date <= EndDate;
+    public double GetDurationInDays() => (EndDate - StartDate).TotalDays;
 }
 ```
+
+這裡刻意改變了一個行為：起訖顛倒時，原本 `GenerateReport` 會印出錯誤後返回，`Event` 則完全不檢查，現在建立 `DateRange` 時就會丟 `ArgumentException`，要由建立它的地方（例如接收使用者輸入的那一層）處理
 
 **步驟 2：用 `DateRange` 取代所有地方的資料泥團**
 
@@ -147,7 +147,7 @@ public record DateRange
 public class Event
 {
     public string Title { get; set; }
-    public DateRange Schedule { get; set; }
+    public required DateRange Schedule { get; set; } // required 需要 C# 11 以上
 
     public void PrintDuration()
     {
@@ -159,7 +159,7 @@ public class ReportGenerator
 {
     public void GenerateReport(string reportType, DateRange period)
     {
-        // 不必再驗證，DateRange 建得出來就一定合法
+        // 不必再驗證，DateRange 建得出來，起訖順序就一定正確
         Console.WriteLine($"Generating '{reportType}' report for {period.StartDate:d} - {period.EndDate:d}");
         // ... 產生報表 ...
     }

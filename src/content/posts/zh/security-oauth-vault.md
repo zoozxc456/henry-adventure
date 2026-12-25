@@ -5,7 +5,7 @@ pubDate: 2026-11-06
 tags: [security, oauth, vault, kubernetes]
 series: architect-handbook
 draft: true
-seriesOrder: 16
+seriesOrder: 13
 ---
 
 許多資安事件不是密碼被破解，而是「驗證通過後，權限給太大」：一個只需要讀取訂單的服務，拿到的卻是整個資料庫的 superuser，在 .NET 專案裡最常看到的就是這種：JWT 驗證寫了，但 `aud` 沒檢查，資料庫連線字串寫死在 `appsettings.json` 裡好幾年沒換，這篇把三道防線拆開講：你是誰、能做什麼，傳輸過程有沒有被看到或竄改，以及密碼和金鑰放在哪裡，TLS 握手與信任鏈的原理見 [網路基石與通訊協定](/posts/network-protocols-http/)，這裡不重複
@@ -14,7 +14,7 @@ seriesOrder: 16
 
 | 概念 | 回答的問題 | 典型技術 | 失敗時的 HTTP 狀態碼 |
 | --- | --- | --- | --- |
-| Authentication（AuthN） | 你是誰？ | 密碼加 MFA、Passkey（WebAuthn）、OIDC、mTLS 用戶端憑證 | `401 Unauthorized` |
+| Authentication（AuthN） | 你是誰？ | 密碼加 MFA、Passkey（WebAuthn）、OIDC、mTLS 客戶端憑證 | `401 Unauthorized` |
 | Authorization（AuthZ） | 你能做什麼？ | OAuth 2.0 Scope、RBAC、ABAC、Policy Engine | `403 Forbidden` |
 
 零信任的基本精神有三條：
@@ -40,12 +40,12 @@ OAuth 2.0 有四個角色：Resource Owner（資源擁有者，通常是使用�
 
 **Authorization Code + PKCE 的流程**
 
-1. Client 產生隨機 `code_verifier`，計算 `code_challenge = SHA256(verifier)`
-2. Client 把使用者導向 `/authorize`（帶 `response_type=code`、`code_challenge`、`state`）
+1. Client 產生隨機 `code_verifier`，計算 `code_challenge = BASE64URL(SHA256(verifier))`
+2. Client 把使用者導向 `/authorize`（帶 `response_type=code`、`code_challenge`、`code_challenge_method=S256`、`state`，沒帶 method 時預設是不做雜湊的 `plain`）
 3. 使用者在 AS 登入並同意授權
 4. AS 302 轉回 `redirect_uri`，附上一次性 `code`
 5. Client 呼叫 `POST /token`，帶 `code` 與 `code_verifier`
-6. AS 驗證 `SHA256(verifier)` 是否等於先前的 challenge，通過後核發 Access Token 與 Refresh Token（OIDC 另含 ID Token）
+6. AS 驗證 `BASE64URL(SHA256(verifier))` 是否等於先前的 challenge，通過後核發 Access Token 與 Refresh Token（OIDC 另含 ID Token）
 7. Client 帶 `Authorization: Bearer <Access Token>` 呼叫 API
 
 - **為什麼需要 PKCE**：授權碼會經過瀏覽器的轉址，可能被惡意 App、瀏覽器擴充套件或日誌攔截，有了 PKCE，攻擊者就算偷到 `code`，沒有只存在原始 Client 記憶體中的 `code_verifier` 也換不到 Token
@@ -125,7 +125,9 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     });
 
 builder.Services.AddAuthorizationBuilder()
-    .AddPolicy("orders:refund", p => p.RequireClaim("scope", "orders:refund"));
+    .AddPolicy("orders:refund", p => p.RequireAssertion(ctx => ctx.User
+        .FindAll("scope").SelectMany(c => c.Value.Split(' '))   // scope 是空白分隔的單一字串，要先拆開再比對
+        .Contains("orders:refund")));
 
 app.MapPost("/orders/{id}/refund", Refund).RequireAuthorization("orders:refund");
 ```
@@ -154,7 +156,7 @@ app.MapPost("/orders/{id}/refund", Refund).RequireAuthorization("orders:refund")
 | `HttpOnly`、`Secure`、`SameSite` Cookie | 低：腳本讀不到 | 需搭配 `SameSite` 與 CSRF Token | ✅ |
 | BFF | 最低：Token 只存在後端 | 由 BFF 以 Session Cookie 處理 | ✅ 高安全需求 SPA 的首選 |
 
-**BFF 模式**由一個輕量後端扮演 OAuth Client，負責與 AS 交換與保管 Token，瀏覽器只拿到 `HttpOnly` Session Cookie，前端程式碼從頭到尾碰不到 Token，XSS 也就偷不到
+**BFF 模式**由一個輕量後端扮演 OAuth Client，負責與 AS 交換與保管 Token，瀏覽器只拿到 `HttpOnly` Session Cookie，前端程式碼從頭到尾碰不到 Token，XSS 也就偷不到，但注入的腳本仍能在使用者的分頁裡借用 Session 發請求，CSP 與輸出編碼這些 XSS 防護不能省
 
 ## How：授權模型與 RBAC
 
@@ -180,7 +182,7 @@ Kubernetes RBAC 有四個物件：
 | `RoleBinding` | 單一 Namespace | 把 Role 或 ClusterRole 綁定給使用者、群組或 ServiceAccount |
 | `ClusterRoleBinding` | 整個叢集 | 把 ClusterRole 綁定到所有 Namespace，權限最大，務必謹慎 |
 
-一個只需要讀取設定與特定 Secret 的服務，權限應該長這樣：
+一個執行時要透過 K8s API 讀取設定與特定 Secret 的服務，權限應該長這樣（只用 Volume 或環境變數拿 Secret 的 Pod 由 kubelet 代為取得，不需要這組 Role）：
 
 ```yaml
 apiVersion: v1
@@ -188,7 +190,7 @@ kind: ServiceAccount
 metadata:
   name: orders-api
   namespace: shop
-automountServiceAccountToken: false   # 不需要呼叫 K8s API 的 Pod 就不要掛 Token
+automountServiceAccountToken: true    # 這個服務要呼叫 K8s API 才掛 Token，不需要的一律設 false
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -257,7 +259,7 @@ cert-manager 預設在憑證剩下約三分之一效期時自動續期，也可�
 | 內網、私有叢集 | ❌ CA 連不到 | ✅ 不需對外開放 |
 | 風險 | 低 | DNS API Token 外洩可能被拿來竄改 DNS，權限要限縮到單一 Zone |
 
-Let's Encrypt 對正式環境有速率限制（例如每個註冊網域每週最多 50 張新憑證），設定錯誤反覆重試很容易被鎖，務必先用 Staging 環境測通再切到 Production：
+Let's Encrypt 對正式環境有速率限制（例如每個註冊網域每週最多 50 張新憑證），設定錯誤反覆重試很容易被鎖，務必先用 Staging 環境測通再切到 Production，兩邊的 `solvers` 要一樣，Staging 測通才有意義：
 
 ```yaml
 apiVersion: cert-manager.io/v1
@@ -271,9 +273,15 @@ spec:
     privateKeySecretRef:
       name: letsencrypt-staging-account-key
     solvers:
-      - http01:
-          ingress:
-            ingressClassName: nginx
+      # 萬用字元網域走 DNS-01（以 Cloudflare 為例）
+      - selector:
+          dnsZones:
+            - example.com
+        dns01:
+          cloudflare:
+            apiTokenSecretRef:
+              name: cloudflare-api-token
+              key: api-token
 ---
 apiVersion: cert-manager.io/v1
 kind: ClusterIssuer
@@ -285,8 +293,7 @@ spec:
     email: ops@example.com
     privateKeySecretRef:
       name: letsencrypt-prod-account-key
-    solvers:
-      # 萬用字元網域走 DNS-01（以 Cloudflare 為例）
+    solvers:                             # 與 Staging 相同
       - selector:
           dnsZones:
             - example.com
@@ -297,36 +304,49 @@ spec:
               key: api-token
 ```
 
-在 Ingress 上加一行 annotation，cert-manager 就會自動建立對應的 Certificate：
+在 Gateway 上加一行 annotation，cert-manager 就會自動建立對應的 Certificate，前提是先裝好 Gateway API 的 CRD，並在安裝 cert-manager 時開啟支援（1.21 起是 `--set config.gatewayAPI.enabled=true`，更早的版本欄位叫 `enableGatewayAPI`），這個支援預設關閉，只加 annotation 不會有任何反應：
 
 ```yaml
-apiVersion: networking.k8s.io/v1
-kind: Ingress
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
 metadata:
-  name: shop
+  name: public-gw
   namespace: shop
   annotations:
     cert-manager.io/cluster-issuer: letsencrypt-prod
 spec:
-  ingressClassName: nginx
-  tls:
-    - hosts:
-        - shop.example.com
-      secretName: shop-example-com-tls
+  gatewayClassName: envoy            # 換成叢集裡實際的 GatewayClass
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+    - name: https
+      hostname: shop.example.com     # 會成為憑證的 dnsNames，不可留空
+      protocol: HTTPS
+      port: 443
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: shop-example-com-tls
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: shop
+  namespace: shop
+spec:
+  parentRefs:
+    - name: public-gw
+      sectionName: https
+  hostnames:
+    - shop.example.com
   rules:
-    - host: shop.example.com
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: shop-web
-                port:
-                  number: 80
+    - backendRefs:
+        - name: shop-web
+          port: 80
 ```
 
-**強制 HTTPS**：HTTP 轉 HTTPS 的轉址在入口層（Ingress Controller、Gateway、Nginx）統一以 301 或 308 處理，應用程式不必各自處理，**HSTS** 則回應 `Strict-Transport-Security` 標頭，讓瀏覽器在有效期內直接以 HTTPS 連線，避免第一個明文請求被攔截降級，先用較短的 `max-age` 試行，確認所有子網域都支援 HTTPS 後再拉長，`preload` 一旦提交很難撤回，使用 Gateway API 時可以用一條 HTTPRoute 統一轉址：
+**強制 HTTPS**：HTTP 轉 HTTPS 的轉址在入口層（Ingress Controller、Gateway、Nginx）統一以 301 或 308 處理，應用程式不必各自處理，**HSTS** 則回應 `Strict-Transport-Security` 標頭，讓瀏覽器在有效期內直接以 HTTPS 連線，避免第一個明文請求被攔截降級，先用較短的 `max-age` 試行，確認所有子網域都支援 HTTPS 後再拉長，`preload` 一旦提交很難撤回，在 Gateway API 用一條 HTTPRoute 就能統一轉址：
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -346,7 +366,7 @@ spec:
             statusCode: 301
 ```
 
-> Kubernetes 社群已宣布退役 ingress-nginx 專案，新叢集建議評估 Gateway API 的實作，cert-manager 同樣支援在 `Gateway` 資源上加 `cert-manager.io/cluster-issuer` annotation 自動簽發憑證
+> 很多教學還在用的 ingress-nginx（Kubernetes 社群版）已於 2026 年 3 月退役並封存，之後發現的漏洞不會再修，還在用的叢集應遷移到 Gateway API 的實作，或仍在維護的 Ingress Controller（例如 Traefik），沿用 Ingress 時，`cert-manager.io/cluster-issuer` annotation 一樣有效
 
 cert-manager 會輸出 Prometheus 指標 `certmanager_certificate_expiration_timestamp_seconds`，設定「14 天內到期」的告警，作為自動續期失敗時的最後防線（告警與指標的設計見 [可觀測性三要素實戰](/posts/observability-otel/)）：
 
@@ -399,7 +419,7 @@ resources:
 kubectl get secrets --all-namespaces -o json | kubectl replace -f -
 ```
 
-託管服務（EKS、GKE、AKS）通常提供以雲端 KMS 進行信封加密的選項，請確認叢集是否已啟用，並把 KMS 金鑰的存取權限一併納入稽核，另外以環境變數注入密碼很方便，但它會被子進程繼承、出現在 `/proc/<pid>/environ`，也常在錯誤回報或除錯頁面中被整包印出，較安全的做法是把 Secret 以唯讀 Volume 掛載成檔案，由程式在啟動時讀取（.NET 可用 `AddKeyPerFile` 把整個目錄當成設定來源）
+託管服務（EKS、GKE、AKS）通常提供以雲端 KMS 進行信封加密的選項，請確認叢集是否已啟用，並把 KMS 金鑰的存取權限一併納入稽核，另外以環境變數注入密碼很方便，但它會被子行程繼承、出現在 `/proc/<pid>/environ`，也常在錯誤回報或除錯頁面中被整包印出，較安全的做法是把 Secret 以唯讀 Volume 掛載成檔案，由程式在啟動時讀取（.NET 可用 `AddKeyPerFile` 把整個目錄當成設定來源）
 
 **Vault 的核心概念**
 
@@ -452,7 +472,7 @@ path "secret/data/orders-api/*" {
 **Lab A：Keycloak 簽發 Token，自己驗證 JWT**
 
 ```bash
-sudo apt install -y jq
+sudo apt install -y jq python3-venv
 
 docker run -d --name keycloak -p 8080:8080 \
   -e KC_BOOTSTRAP_ADMIN_USERNAME=admin \
@@ -677,7 +697,7 @@ GRANT SELECT ON ALL TABLES IN SCHEMA public TO vault_admin WITH GRANT OPTION;
 SQL
 ```
 
-設定 Database Secrets Engine：
+設定 Database Secrets Engine，`revocation_statements` 要自己寫，因為內建的撤銷流程會連 Sequence 的權限一起撤，`vault_admin` 對 `orders_id_seq` 沒有權限，那一步失敗後 Vault 就不會刪除帳號：
 
 ```bash
 v secrets enable database
@@ -692,6 +712,7 @@ v write database/config/appdb \
 v write database/roles/app-readonly \
   db_name=appdb \
   creation_statements="CREATE ROLE \"{{name}}\" WITH LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}'; GRANT SELECT ON ALL TABLES IN SCHEMA public TO \"{{name}}\";" \
+  revocation_statements="REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM \"{{name}}\"; DROP ROLE IF EXISTS \"{{name}}\";" \
   default_ttl=1h \
   max_ttl=24h
 
@@ -724,11 +745,11 @@ app kv get secret/anything                # ❌ 預期 permission denied
 docker exec pg psql "postgresql://<USER>:<PASS>@localhost:5432/appdb" -c 'SELECT * FROM orders;'          # ✅ 可讀取
 docker exec pg psql "postgresql://<USER>:<PASS>@localhost:5432/appdb" -c "INSERT INTO orders (item) VALUES ('x');"   # ❌ permission denied
 
-v lease revoke <LEASE_ID>
+v lease revoke -sync <LEASE_ID>   # -sync 等撤銷真的完成，失敗時會直接報錯
 docker exec pg psql "postgresql://<USER>:<PASS>@localhost:5432/appdb" -c 'SELECT 1;'   # ❌ 帳號已被刪除，登入失敗
 ```
 
-這就是動態機密的核心價值：每次取得的帳號都不同、只有讀取權限、一小時後自動消失，懷疑外洩時撤銷單一 Lease 即可，不必通知所有服務一起換密碼，在 .NET 這邊，Npgsql 的連線字串在 Lease 到期前要重新取得，通常是用 `NpgsqlDataSourceBuilder` 搭配 `UsePasswordProvider`（以 Npgsql 當下版本的 API 為準）讓每次新連線拿最新的密碼
+這就是動態機密的核心價值：每次取得的帳號都不同、只有讀取權限、一小時後自動消失，懷疑外洩時撤銷單一 Lease 即可，不必通知所有服務一起換密碼，在 .NET 這邊要注意動態帳號連 username 都會換，而 `NpgsqlDataSource` 的帳號是固定的，所以要在 Lease 到期前用新的帳號密碼重建一個 `NpgsqlDataSource` 再汰換舊的，如果只想輪替密碼，Vault 端改用 static role（帳號固定、定期換密碼），Npgsql 端搭配 `UsePeriodicPasswordProvider` 就夠了
 
 **清理**
 
@@ -750,7 +771,7 @@ deactivate 2>/dev/null; rm -rf .venv validate_jwt.py orders-api.hcl
 **技能**
 
 - 把 Lab A 的驗證腳本加上 `aud` 檢查：在 Keycloak 為 Client 設定 Audience Mapper，讓 Token 帶上 `orders-api`，並以 `AUDIENCE=orders-api` 執行驗證
-- 在 Lab B 的叢集中，為一個前端 Ingress 設定 cert-manager 自動簽發，並以 PromQL 寫出「7 天內到期」的告警規則
+- 在 Lab B 的叢集中，為一個前端 Gateway 設定 cert-manager 自動簽發，並以 PromQL 寫出「7 天內到期」的告警規則
 
 **情境**
 

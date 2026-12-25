@@ -30,7 +30,7 @@ seriesOrder: 2
 **為什麼要用 Factory Method**
 
 - **解耦**：客戶端只認得產品介面，不需要知道具體類別
-- **好擴充**：新增產品只要新增一組子類別，既有的客戶端程式碼不用動
+- **好擴充**：新增產品只要新增一組子類別，再改挑選 Creator 的那一處，用到產品的業務流程不用動
 
 ## When：何時使用？
 
@@ -143,7 +143,7 @@ Logistics logistics = order.IsOverseas ? new SeaLogistics() : new RoadLogistics(
 logistics.PlanDelivery();
 ```
 
-要加空運，就是新增 `Plane` 和 `AirLogistics` 兩個類別，`Logistics.PlanDelivery` 一行都不用改
+要加空運，就是新增 `Plane` 和 `AirLogistics` 兩個類別，再改步驟 3 挑選 Creator 的那一行，`Logistics.PlanDelivery` 一行都不用改，條件判斷沒有消失，只是從散落各處收斂到一個地方
 
 > 注意 `PlanDelivery` 才是重點：Factory Method 不是「一個會 new 東西的方法」而已，而是基底類別裡有一段共用流程，流程中需要的那個物件交給子類別決定
 
@@ -181,7 +181,7 @@ public class DispatchService([FromKeyedServices("sea")] ITransport transport) { 
 
 - **消除緊密耦合**：Creator 和具體產品解耦，客戶端只認介面
 - **單一職責**：建立物件的邏輯集中在工廠方法裡
-- **開放封閉**：新增產品不影響既有的客戶端程式碼
+- **開放封閉**：新增產品不影響既有的業務流程，只有挑選 Creator 的地方要改
 - **代價是類別變多**：每種產品都要一個 Creator 子類別，產品種類一多，結構就變得冗長
 
 ## 相關模式

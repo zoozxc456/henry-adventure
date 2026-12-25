@@ -99,6 +99,8 @@ http.createServer((req, res) => {
 
 ## 測試：以角色定位，以使用者的操作為準
 
+把測試存成 `tests/todo.spec.js`，Playwright 預設只執行 `.spec.js`、`.test.js` 這類檔名（`.ts`、`.mjs` 也可以），取別的檔名會得到 `No tests found`：
+
 ```js
 import { test, expect } from '@playwright/test'
 
@@ -123,7 +125,7 @@ test('空白的輸入會被忽略', async ({ page }) => {
 
 - **定位器用角色與標籤**：`getByLabel`、`getByRole` 是 Playwright 推薦的首選，它們讀起來像使用者的操作，而且也驗證了無障礙的結構，如果找不到元素，通常代表頁面的語意有問題，這正是測試的價值之一
 - **斷言用 `expect` 而不是手動等待**：`toHaveText` 與 `toHaveCount` 會自動重試直到條件成立或逾時，不需要 `waitForTimeout`
-- **測試彼此獨立**：每個測試都用 `page.goto` 開始，不依賴前一個測試留下的狀態
+- **測試彼此獨立**：Playwright 替每個測試開新的 browser context，Cookie 與 localStorage 都不共用，所以不會受前一個測試留下的狀態影響
 
 第二個測試的重點是「空白的輸入會被忽略」，輸入框有 `required`，但它只檢查是否為空字串，空白字元仍然能通過，所以頁面的 JavaScript 需要用 `trim()` 處理，測試就是用來確認這件事
 
@@ -140,7 +142,7 @@ Playwright 建議的順序大致如下：
 
 ## 失敗時的除錯
 
-在 CI 中失敗時，最有用的是 trace 檔，要產生 trace 必須同時開啟重試，在設定中加上 `retries: process.env.CI ? 2 : 0`，並在 `use` 裡加上：
+在 CI 中失敗時，最有用的是 trace 檔，下面用的 `on-first-retry` 只在重試時錄製，所以要在設定中加上 `retries: process.env.CI ? 2 : 0`，並在 `use` 裡加上：
 
 ```js
 use: {
@@ -149,7 +151,7 @@ use: {
 },
 ```
 
-trace 會記錄每一步操作、網路請求與畫面快照，可以用 `pnpm exec playwright show-trace` 開啟，直接看到失敗當下的畫面，而不必在 CI 上重現，`on-first-retry` 只在重試時才錄製，避免每次測試都產生大量檔案
+trace 會記錄每一步操作、網路請求與畫面快照，可以用 `pnpm exec playwright show-trace` 開啟，直接看到每一步的畫面，而不必在 CI 上重現，`on-first-retry` 能避免每次測試都產生大量檔案，但它錄的是重試那一次，想保留第一次失敗的過程就改用 `retain-on-failure`，這個模式不需要開啟重試
 
 ## 常見陷阱
 

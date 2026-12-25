@@ -5,7 +5,7 @@ pubDate: 2026-11-06
 tags: [terraform, ansible, iac, devops]
 series: architect-handbook
 draft: true
-seriesOrder: 13
+seriesOrder: 10
 ---
 
 「這台機器當初是誰、用什麼參數裝的？」「測試環境明明正常，為什麼正式環境不行？」手動點 Console、SSH 進去改設定，最終每台機器都會變成獨一無二的雪花伺服器（Snowflake Server），沒有人敢動，也沒有人能重建，Henry 的 .NET 服務放上雲之後，最早踩到的就是這個坑，這篇把 IaC 的兩把主力工具拆開講，以 Ubuntu 24.04 LTS 為準
@@ -51,7 +51,7 @@ terraform destroy            # 刪除這份設定管理的所有資源（危險�
 
 `plan` 輸出的符號：`+` 新增、`-` 刪除、`~` 原地修改、`-/+` 先刪後建（Replace），**看到 `-/+` 一定要停下來確認**，資料庫或有狀態的資源被 Replace 通常等於資料遺失
 
-團隊流程是：開發者改 `.tf`、開 PR、CI 跑 `fmt`、`validate`、`plan` 並把結果貼回 PR、Reviewer 核准後合併、由 CI 執行 `apply`，正式環境的 `apply` 應只由 CI 執行，個人電腦不持有 prod 的寫入權限，CI 的細節見 [CI/CD 流水線與發布策略](/posts/cicd-release-strategy/)
+團隊流程是：開發者改 `.tf`、開 PR、CI 跑 `fmt`、`validate`、`plan` 並把結果貼回 PR、Reviewer 核准後合併、由 CI 執行 `apply`，正式環境的 `apply` 應只由 CI 執行，個人電腦不持有 prod 的寫入權限，CI 的細節見 [CI/CD Pipeline 與發布策略](/posts/cicd-release-strategy/)
 
 ## How：Provider 設定
 
@@ -68,13 +68,13 @@ terraform {
     }
     google = {
       source  = "hashicorp/google"
-      version = ">= 6.0"
+      version = "~> 8.0"
     }
   }
 }
 ```
 
-- **`~> 6.0`**：允許 `6.x`，但不會自動升到 `7.0`，避免 Major 版本的破壞性變更（版本號請以 Terraform Registry 當下為準）
+- **`~> 6.0`**：允許 `6.x`，但不會自動升到 `7.0`，避免 Major 版本的破壞性變更，`google` 的 `~> 8.0` 也是同樣道理
 - **`.terraform.lock.hcl`**：`terraform init` 產生，記錄實際選用的 Provider 版本與雜湊值，**要提交進 Git**，確保團隊與 CI 用同一份 Provider
 - **升級 Provider**：明確執行 `terraform init -upgrade`，並把 lock 檔的變更一起送審
 
@@ -133,7 +133,7 @@ output "backup_bucket_arn" {
 
 ## How：State 管理
 
-`terraform.tfstate` 是一份 JSON，記錄程式碼中的資源位址（如 `aws_instance.web`）對應到哪個實體 ID（如 `i-0abc...`）、每個資源最後讀到的完整屬性，以及相依關係與輸出值，沒有 State，Terraform 就不知道哪些雲端資源是它管的，**State 遺失或損毀，等同失去整個環境的控制權**
+`terraform.tfstate` 是一份 JSON，記錄程式碼中的資源位址（如 `aws_instance.web`）對應到哪個實體 ID（如 `i-0abc...`）、每個資源最後讀到的完整屬性，以及依賴關係與輸出值，沒有 State，Terraform 就不知道哪些雲端資源是它管的，**State 遺失或損毀，等同失去整個環境的控制權**
 
 | 問題 | 本機 State | 遠端 Backend |
 | --- | --- | --- |
@@ -155,7 +155,7 @@ terraform {
 }
 ```
 
-- **`use_lockfile = true`**：利用 S3 的條件寫入，在 State 旁建立 `.tflock` 鎖定檔，Terraform 1.10 引入（實驗性）、1.11 起轉為正式功能（細節以官方 S3 Backend 文件為準）
+- **`use_lockfile = true`**：利用 S3 的條件寫入，在 State 旁建立 `.tflock` 鎖定檔，Terraform 1.10 引入（實驗性）、1.11 起轉為正式功能
 - **舊做法**是搭配 DynamoDB 表（`dynamodb_table`）鎖定，新版已標記 deprecated，既有專案可先兩者並用，再逐步移除
 - **State Bucket 本身**務必開版本控制、封鎖公開存取，並限制只有 CI 角色能寫入
 
@@ -169,7 +169,7 @@ terraform {
 }
 ```
 
-> State 內含明文機密：資料庫密碼、私鑰等屬性會原封不動寫進 State，`sensitive = true` 只在 CLI 輸出時遮蔽，**不會**加密 State，對策是 State Bucket 嚴格限制讀取權限並啟用加密、機密盡量由 Secrets Manager 或 Vault 產生與保存（見 [系統與網路安全](/posts/security-oauth-vault/)），較新版本的 Terraform 也提供 ephemeral 值與 write-only 參數，讓機密不落地到 State
+> State 內含明文機密：資料庫密碼、私鑰等屬性會原封不動寫進 State，`sensitive = true` 只在 CLI 輸出時遮蔽，**不會**加密 State，對策是 State Bucket 嚴格限制讀取權限並啟用加密、機密盡量由 Secrets Manager 或 Vault 產生與保存（見 [系統與網路安全](/posts/security-oauth-vault/)），較新版本的 Terraform 也提供 ephemeral 值與 write-only 參數，讓機密不落地到 State，`plan -out` 產生的計畫檔同樣含明文機密，不要提交進 Git，要存成 CI artifact 交給後面的 `apply` 時，得限制讀取權限並設短期保留
 
 ```bash
 terraform state list                         # 列出所有被管理的資源位址
@@ -213,11 +213,11 @@ terraform plan -generate-config-out=generated.tf
 # 只比對「實際狀態 vs State」，不提出任何變更
 terraform plan -refresh-only
 
-# 用於排程 CI：結束碼 0 = 無變更、1 = 錯誤、2 = 有差異
-terraform plan -detailed-exitcode -lock=false
+# 用於排程 CI：結束碼 0 = 無漂移、1 = 錯誤、2 = 有漂移
+terraform plan -refresh-only -detailed-exitcode -lock=false
 ```
 
-把 `-detailed-exitcode` 放進每日排程，結束碼為 2 時發出告警，就能抓到「有人半夜在 Console 手動改了 Security Group」這類漂移
+把第二個指令放進每日排程，結束碼為 2 時發出告警，就能抓到「有人半夜在 Console 手動改了 Security Group」這類漂移，少了 `-refresh-only` 的話，已合併但還沒 `apply` 的程式碼也會回傳 2，另外它只看得到 State 裡的資源，別人在 Console 另外新建的資源（包括用獨立資源管理規則時新增的 Security Group 規則）不會出現，要靠 AWS Config 或 CloudTrail 補上
 
 ## How：Module 與環境結構
 
@@ -364,6 +364,7 @@ all:
     prod:
       vars:
         ansible_user: deploy
+        ansible_python_interpreter: /usr/bin/python3
       children:
         web:
           hosts:
@@ -380,10 +381,14 @@ inventory/
 ├── group_vars/
 │   ├── all.yml        # 所有主機共用
 │   ├── web.yml        # web 群組
-│   └── db.yml
+│   └── db/            # db 群組：變數多或含機密時改用目錄
+│       ├── vars.yml
+│       └── vault.yml  # 用 ansible-vault 加密
 └── host_vars/
     └── db-01.yml      # 只屬於 db-01 的參數
 ```
+
+同一個群組不要同時放 `db.yml` 和 `db/` 目錄，Ansible 找到目錄就不會再讀 `db.yml`，而且沒有任何警告
 
 變數優先順序很複雜，記住實務上最常用的規則：**host_vars 覆蓋 group_vars、子群組覆蓋父群組、`-e`（extra vars）永遠最大**，把環境差異放 group_vars，Playbook 本身保持不變
 
@@ -461,10 +466,12 @@ GCP 對應的是 `google.cloud.gcp_compute` Plugin，另一種常見做法是讓
 | `validate` | 寫入前先驗證暫存檔，語法錯誤的設定永遠不會覆蓋正式檔案 |
 | `notify` 搭配 `handlers` | 只有 Task 真的產生變更時才觸發，且同一個 Handler 在 Play 結束前只執行一次 |
 
+> Handler 預設要等 Task 都成功才執行，設定檔已經寫入、後面的 Task 卻失敗時，Handler 不會跑，修好後重跑因為設定檔沒有變更，也不會再觸發，服務就一直用著舊設定，對策是在驗證步驟之前加 `meta: flush_handlers`，或用 `--force-handlers` 執行
+
 ```txt
 # templates/nginx.conf.j2（節錄）
 user www-data;
-worker_processes {{ ansible_processor_vcpus | default('auto') }};
+worker_processes {{ ansible_facts['processor_vcpus'] | default('auto') }};
 
 events {
     worker_connections {{ nginx_worker_connections }};
@@ -483,7 +490,7 @@ http {
 }
 ```
 
-`ansible_processor_vcpus` 這類 `ansible_` 開頭的變數來自 **Facts**：Play 開始時 Ansible 自動蒐集主機資訊，可用 `ansible web-01 -m ansible.builtin.setup` 查看全部
+`ansible_facts` 裡的變數來自 **Facts**：Play 開始時 Ansible 自動蒐集主機資訊，可用 `ansible web-01 -m ansible.builtin.setup` 查看全部，舊寫法是直接用 `ansible_processor_vcpus` 這種頂層變數，ansible-core 2.20 起已棄用、2.24 起預設不再提供
 
 **Role：可重用的設定單元**
 
@@ -499,7 +506,7 @@ roles/nginx/
 ├── handlers/main.yml
 ├── templates/           # .j2 範本
 ├── files/               # 直接複製的靜態檔
-└── meta/main.yml        # 相依 Role 與中繼資料
+└── meta/main.yml        # 依賴的 Role 與中繼資料
 ```
 
 ```yaml
@@ -563,14 +570,14 @@ ansible-playbook -i inventory/prod.ini site.yml --limit web-01     # 先在單�
 # 加密整個變數檔
 ansible-vault encrypt inventory/group_vars/db/vault.yml
 
-# 只加密單一字串，貼進一般 YAML 中
-ansible-vault encrypt_string 'S3cr3t!' --name 'db_password'
+# 只加密單一字串，貼進一般 YAML 中（依提示輸入變數名稱與密碼，不會留在 shell 歷史）
+ansible-vault encrypt_string --prompt
 
 # 執行時提供密碼
 ansible-playbook -i inventory/prod.ini site.yml --ask-vault-pass
 ```
 
-慣例是把機密放在 `vault.yml`、以 `vault_` 為前綴，再於一般變數檔引用（`db_password: "{{ vault_db_password }}"`），讓人不解密也能看出有哪些變數，CI 中可改用 `--vault-password-file` 搭配 CI 的 Secret
+慣例是把機密放在 `vault.yml`、以 `vault_` 為前綴，再於同目錄的 `vars.yml` 引用（`db_password: "{{ vault_db_password }}"`），讓人不解密也能看出有哪些變數，CI 中可改用 `--vault-password-file` 搭配 CI 的 Secret
 
 **品質把關**
 
@@ -702,7 +709,7 @@ echo "exit code = $?"                    # 預期 2：偵測到漂移，plan 會
 terraform apply -var web_count=3 -auto-approve   # 回到程式碼描述的狀態
 ```
 
-真實專案中，這份 State 會放在前面講的 S3 或 GCS 遠端 Backend，`plan` 與 `apply` 由 CI 執行，`-auto-approve` 只適合 Lab，或 CI 中「apply 已審查過的計畫檔」的場景
+真實專案中，這份 State 會放在前面講的 S3 或 GCS 遠端 Backend，`plan` 與 `apply` 由 CI 執行，`-auto-approve` 只適合 Lab，CI 直接 `terraform apply tfplan` 套用已審查過的計畫檔，本來就不會詢問確認，不需要也不該加這個參數
 
 **Step 3：Ansible 專案結構**
 
@@ -735,7 +742,7 @@ X11Forwarding no
 ```html
 <!-- templates/index.html.j2 -->
 <h1>{{ nginx_welcome }}</h1>
-<p>host: {{ ansible_hostname }}</p>
+<p>host: {{ ansible_facts['hostname'] }}</p>
 ```
 
 **Step 4：Playbook**
@@ -777,6 +784,9 @@ X11Forwarding no
         name: nginx
         state: started
         enabled: true
+
+    - name: Reload changed services before verification
+      ansible.builtin.meta: flush_handlers
 
     - name: Verify landing page
       ansible.builtin.uri:
@@ -824,7 +834,7 @@ sed -i 's/Hello from Ansible/Hello from IaC Lab/' group_vars/web.yml
 ansible-playbook -i inventory.ini site.yml --check --diff
 ```
 
-預期看到 `index.html` 的差異預覽（`-` 舊內容、`+` 新內容），檔案尚未被修改，`Verify landing page` 在 check mode 下可能回報失敗，因為頁面實際上還沒更新，這正是前面講的限制，確認無誤後再正式套用：
+預期看到 `index.html` 的差異預覽（`-` 舊內容、`+` 新內容），檔案尚未被修改，`Verify landing page` 則會顯示 `skipping`，因為 `uri` 模組不支援 check mode，所以預覽結果不包含驗證，確認無誤後再正式套用：
 
 ```bash
 ansible-playbook -i inventory.ini site.yml        # 預期 changed=1
@@ -863,7 +873,7 @@ multipass delete iac-lab && multipass purge
 
 ## 重點整理
 
-- **Terraform**：Provider 鎖版本並提交 `.terraform.lock.hcl`，`apply` 只套用審查過的 `plan`，State 一律放遠端 Backend（S3 `use_lockfile` 或 GCS）並開版本控制、加密與最小讀取權限，依「環境 × 元件」拆 State，重構用 `moved`、納管用 `import`、退場用 `removed`，排程跑 `plan -detailed-exitcode` 偵測漂移，團隊統一 Terraform 或 OpenTofu 其中一套
+- **Terraform**：Provider 鎖版本並提交 `.terraform.lock.hcl`，`apply` 只套用審查過的 `plan`，State 一律放遠端 Backend（S3 `use_lockfile` 或 GCS）並開版本控制、加密與最小讀取權限，依「環境 × 元件」拆 State，重構用 `moved`、納管用 `import`、退場用 `removed`，排程跑 `plan -refresh-only -detailed-exitcode` 偵測漂移，團隊統一 Terraform 或 OpenTofu 其中一套
 - **Ansible**：Inventory 分環境、差異放 `group_vars`，雲端主機用動態 Inventory，只用宣告式模組，`command` 與 `shell` 必加 `creates` 或 `changed_when`，設定檔變更透過 Handler reload，機密用 ansible-vault，品質用 ansible-lint 與 Molecule，**第二次執行必須 `changed=0`**
 - **協作流程**：Terraform 建資源、輸出 Inventory、Ansible 設定主機，全部進 Git、走 PR、由 CI 執行，禁止在 Console 或 SSH 手動改正式環境，緊急變更事後必須回寫程式碼
 

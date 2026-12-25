@@ -5,14 +5,14 @@ pubDate: 2026-11-06
 tags: [dns, network, kubernetes, devops]
 series: architect-handbook
 draft: true
-seriesOrder: 5
+seriesOrder: 2
 ---
 
 維運圈有句玩笑話：「It's always DNS」，Henry 自己踩過的就有：新機器上線但舊 IP 被快取了一整天、K8s 裡的服務查詢延遲莫名偏高、公司 VPN 內外網解析到不同地方，DNS 平常隱形，一出事就是全面性的，這篇從基礎一路走到 CoreDNS 實戰
 
 ## What：DNS 是網路的電話簿
 
-網路上每台主機都靠 IP 位址（IPv4 的 `192.168.1.1`、IPv6 的 `2001:db8::`）溝通，但人記不住數字，DNS（Domain Name System）負責把 `www.example.com` 翻譯成 `93.184.216.34`
+網路上每台主機都靠 IP 位址（IPv4 的 `192.168.1.1`、IPv6 的 `2001:db8::`）溝通，但人記不住數字，DNS（Domain Name System）負責把 `www.example.com` 翻譯成 `203.0.113.10`
 
 DNS 不是一台巨大的伺服器，而是分散式的樹狀階層：
 
@@ -43,12 +43,14 @@ TTL 是雙面刃：設長了快取命中率高，但換 IP 時舊記錄會留很
 
 | 記錄 | 名稱 | 功能 | 範例 |
 | --- | --- | --- | --- |
-| A | Address | 網域對應 IPv4 | `example.com -> 93.184.216.34` |
-| AAAA | IPv6 Address | 網域對應 IPv6 | `example.com -> 2606:2800:220:1:248:1893:25c8:1946` |
+| A | Address | 網域對應 IPv4 | `example.com -> 203.0.113.10` |
+| AAAA | IPv6 Address | 網域對應 IPv6 | `example.com -> 2001:db8::10` |
 | CNAME | Canonical Name | 別名指向另一個網域 | `www.example.com -> example.com` |
 | MX | Mail Exchange | 處理郵件的伺服器 | `example.com -> mail.example.com`（優先級 10） |
 | TXT | Text | 驗證與防垃圾信（SPF、DKIM、DMARC） | `v=spf1 include:_spf.google.com ~all` |
 | NS | Name Server | 這個網域由哪些權威伺服器負責 | `example.com -> ns1.cloudflare.com` |
+
+> 同一個名稱設了 CNAME 就不能再有其他記錄，所以網域頂點（`example.com` 本身，一定有 SOA 和 NS）不能用 CNAME，要用 A / AAAA，或 DNS 服務商提供的 ALIAS、CNAME Flattening，另外 MX 和 NS 的目標也不能是 CNAME
 
 ## Why：協定層的細節為什麼重要
 
@@ -63,11 +65,11 @@ TTL 是雙面刃：設長了快取命中率高，但換 IP 時舊記錄會留很
 **UDP、TCP 與 EDNS0**
 
 - **512 Bytes 限制**：傳統 DNS over UDP 的訊息上限是 512 Bytes，超過時伺服器把 Header 的 TC（Truncated）設為 1，客戶端只好改走 TCP 53 重問一次，多付一次三向交握的延遲
-- **EDNS0（RFC 6891）**：在 Additional 區段加一筆 `OPT` 偽記錄，宣告自己能收更大的 UDP 封包（例如 4096 Bytes），大幅減少退回 TCP 的次數
+- **EDNS0（RFC 6891）**：在 Additional 區段加一筆 `OPT` 偽記錄，宣告自己能收更大的 UDP 封包，大幅減少退回 TCP 的次數，建議值是 1232 Bytes（DNS Flag Day 2020），早年常見的 4096 容易被 IP 分片而掉包
 
 **ECS 的效能與隱私衝突**
 
-ECS（EDNS Client Subnet，RFC 7871）讓遞迴解析器把使用者的子網（例如 /24）夾帶給權威伺服器，CDN 才能把人導到最近的機房，代價是洩漏部分隱私，而且權威端的快取會依子網切碎，命中率跟著下降
+ECS（EDNS Client Subnet，RFC 7871）讓遞迴解析器把使用者的子網（例如 /24）夾帶給權威伺服器，CDN 才能把人導到最近的機房，代價是洩漏部分隱私，而且遞迴解析器的快取會依子網切碎，命中率跟著下降
 
 ## Where：安全、雲原生與高可用
 
@@ -82,11 +84,11 @@ ECS（EDNS Client Subnet，RFC 7871）讓遞迴解析器把使用者的子網（
 - **ndots:5 陷阱**：K8s Pod 的 `resolv.conf` 預設 `ndots:5` 加上好幾個搜尋域，查一個外部網域可能先把每個搜尋域都試一遍才查到，無效查詢量暴增
 - **conntrack 枯竭**：大量短命的 UDP 查詢會塞滿 Linux 的 `nf_conntrack` 表，常見解法是部署 NodeLocal DNSCache，在每個節點就近快取
 
-對 .NET 服務來說，呼叫外部 API 時把網域寫成以 `.` 結尾的 FQDN（例如 `api.example.com.`），或在 Pod 的 `dnsConfig` 調低 `ndots`，都能省掉一輪搜尋域的查詢，K8s 的部分在 [Kubernetes 叢集管理](/posts/kubernetes-cluster/) 那篇會再提
+對 .NET 服務來說，優先在 Pod 的 `dnsConfig` 調低 `ndots`，就能省掉一輪搜尋域的查詢，把網域寫成以 `.` 結尾的 FQDN（例如 `api.example.com.`）也有同樣效果，但結尾的點會一起送進 `Host` 標頭，有些服務會直接回 400（GitHub API 就是），用之前要先測，K8s 的部分在 [Kubernetes 叢集管理](/posts/kubernetes-cluster/) 那篇會再提
 
 **Anycast 與 Split-Brain**
 
-- **BGP Anycast**：多個機房宣告同一個 IP，使用者自動走到最近的節點，但機房網路抖動會造成路由頻繁切換（Flapping），查詢跟著逾時，要搭配 BGP 路由懲罰（Dampening）和主動健康檢查撤回路由（Withdraw）
+- **BGP Anycast**：多個機房宣告同一個 IP，使用者自動走到最近的節點，但機房網路抖動會造成路由頻繁切換（Flapping），查詢跟著逾時，要靠健康檢查主動撤回路由（Withdraw），並設定連續失敗才撤、穩定一段時間才重新宣告，不要指望上游的路由懲罰（Dampening），它可能把你的前綴一起壓掉，拉長中斷
 - **Split-Brain DNS**：內網和外網用不同的權威解析，內網回私有 IP，外網回負載平衡器的公網 IP
 
 ## How：內外網解析不一致怎麼查
@@ -103,9 +105,9 @@ dig +trace app.example.com           # 從根一路追蹤，確認權威伺服�
 
 三個結果一對照，就知道是內網 Zone 沒更新、公網記錄錯了，還是這台機器根本問錯 DNS
 
-## Lab：高可用 CoreDNS 叢集
+## Lab：雙節點 CoreDNS
 
-目標：用 Docker Compose 跑兩個 CoreDNS 節點，提供一個內部 Zone、對外查詢用 DoT 加密轉發到 Cloudflare，並開放 Prometheus 指標
+目標：用 Docker Compose 跑兩個 CoreDNS 節點，提供一個內部 Zone、對外查詢用 DoT 加密轉發到 Cloudflare，並開放 Prometheus 指標，兩個節點在同一台主機，只用來觀察設定和行為，真正的高可用要放在兩台主機、各自聽 53，再把兩個 IP 都設給客戶端
 
 **Step 1：自訂 Zone 檔案**
 
@@ -128,7 +130,7 @@ db  IN  A    10.0.20.200
 api IN  CNAME app.internal.lab.
 ```
 
-改 Zone 時記得把 Serial 往上加，次要伺服器靠它判斷要不要同步
+改 Zone 時一定要把 Serial 往上加，CoreDNS 的 `file` 外掛預設每分鐘檢查一次，Serial 變了才會重新載入，沒加就不會生效，傳統主從架構的次要伺服器也是靠它判斷要不要同步
 
 **Step 2：Corefile**
 
@@ -140,9 +142,9 @@ api IN  CNAME app.internal.lab.
     }
     errors
 
-    cache 10000 {
-        success 3600 30
-        denial 300 5
+    cache {
+        success 9984 3600
+        denial 9984 300
     }
 
     file /etc/coredns/zones/db.internal.lab internal.lab
@@ -159,10 +161,10 @@ api IN  CNAME app.internal.lab.
 }
 ```
 
-- **`cache`**：成功回應最多快取 3600 秒，否定回應（查無此網域）300 秒
+- **`cache`**：兩個數字依序是容量（筆數）和 TTL 上限（秒），成功回應最多快取 3600 秒，否定回應（查無此網域）300 秒，記錄本身的 TTL 更短時以它為準
 - **`file`**：`internal.lab` 這個 Zone 由本機的檔案回答
 - **`forward`**：其他網域一律以 DoT 轉發給 Cloudflare，每 5 秒健康檢查
-- **`reload`**：每 30 秒檢查 Corefile 有沒有變，不用重啟
+- **`reload`**：每 30 秒檢查 Corefile 有沒有變，不用重啟，Zone 檔不歸它管，看的是 Serial
 
 **Step 3：雙節點 Compose**
 
@@ -174,9 +176,9 @@ services:
     restart: always
     command: -conf /etc/coredns/Corefile
     ports:
-      - "53:53/udp"
-      - "53:53/tcp"
-      - "9153:9153/tcp"
+      - "127.0.0.1:53:53/udp"
+      - "127.0.0.1:53:53/tcp"
+      - "127.0.0.1:9153:9153/tcp"
     volumes:
       - ./Corefile:/etc/coredns/Corefile
       - ./zones:/etc/coredns/zones
@@ -187,12 +189,14 @@ services:
     restart: always
     command: -conf /etc/coredns/Corefile
     ports:
-      - "5354:53/udp"
-      - "5354:53/tcp"
+      - "127.0.0.1:5354:53/udp"
+      - "127.0.0.1:5354:53/tcp"
     volumes:
       - ./Corefile:/etc/coredns/Corefile
       - ./zones:/etc/coredns/zones
 ```
+
+> Port 刻意只綁 `127.0.0.1`，寫成 `53:53` 會綁所有網卡，在 Ubuntu 上會和佔用 `127.0.0.53:53` 的 systemd-resolved 衝突而啟動失敗，更嚴重的是這份 Corefile 對任何來源都轉發，53 一旦對公網開放就成了開放式解析器，會被拿去做 DNS 放大攻擊，而且 ufw 擋不住 Docker 發布的 Port，要給內網用就改綁內網 IP（例如 `192.168.50.10:53:53/udp`），不要綁公網介面
 
 > 實驗用 `latest` 沒關係，正式環境請釘住版本號，Docker 的細節在 [Docker 容器化實戰](/posts/docker-containerization/) 那篇
 

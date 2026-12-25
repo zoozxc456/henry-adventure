@@ -11,7 +11,7 @@ seriesOrder: 5
 
 這一篇處理的就是這個缺口：在資料跨越系統邊界（API、localStorage、URL 參數、使用者輸入）的地方，用執行期的程式碼把型別檢查一次
 
-範例可以存成 `.ts` 檔，用 `tsc --noEmit --strict` 檢查，並以 Node.js 22.6 以上搭配 `--experimental-strip-types` 執行，裡面的 `fetch` 用假的回應取代，所以不需要真的後端
+範例可以存成 `.ts` 檔，用 TypeScript 6 以上的 `tsc --noEmit --strict` 檢查（5.x 要另外加上 `--target es2022 --module esnext`），並以 Node.js 22.6 以上搭配 `--experimental-strip-types` 執行，裡面的 `fetch` 用假的回應取代，所以不需要真的後端
 
 ## 為什麼編譯時的型別不夠
 
@@ -27,7 +27,7 @@ console.log(p.price.toFixed(2)) // 如果後端把 price 送成字串，這裡�
 
 ## 用型別守衛驗證邊界資料
 
-型別守衛（上一篇收窄的概念）除了用在判斷聯合型別，也能用來驗證來自外部、型別未知（`unknown`）的資料：
+型別守衛（[第三篇](/posts/ts-narrowing-unions/)收窄的概念）除了用在判斷聯合型別，也能用來驗證來自外部、型別未知（`unknown`）的資料：
 
 ```ts
 type Product = { id: number; name: string; price: number }

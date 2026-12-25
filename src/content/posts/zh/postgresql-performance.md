@@ -5,12 +5,12 @@ pubDate: 2026-11-06
 tags: [postgresql, database, performance, devops]
 series: architect-handbook
 draft: true
-seriesOrder: 11
+seriesOrder: 8
 ---
 
 「資料庫好慢」是最模糊的抱怨，慢在 CPU、磁碟、鎖等待，還是連線池滿了在排隊，Henry 看過太多人沒量測就先去調參數，最後只是把問題換個地方出現，這篇走一條固定的路：**量測、解讀、修正、驗證**
 
-文中範例以 Ubuntu 24.04 官方套件（PostgreSQL 16）為準，17 與 18 的行為差異會另外標註
+文中範例以 PostgreSQL 17（Ubuntu 24.04 + PGDG 官方套件庫）為主，和 16、18 有差異的地方會另外標註
 
 ## What：調優的思考框架
 
@@ -36,37 +36,39 @@ seriesOrder: 11
 
 > `EXPLAIN ANALYZE` 會真的執行 SQL，分析 `UPDATE`、`DELETE`、`INSERT` 時一定要包在交易裡再回滾：`BEGIN; EXPLAIN (ANALYZE, BUFFERS) DELETE FROM ...; ROLLBACK;`，另外 PostgreSQL 18 起 `EXPLAIN ANALYZE` 預設就附帶 BUFFERS，舊版要手動加
 
-以下是示意輸出，查詢「已付款訂單與其客戶」：
+以下是 PostgreSQL 17 容器裡的一次輸出，查詢「已付款訂單與其客戶」，為了好讀先關掉並行查詢（`max_parallel_workers_per_gather = 0`）：
 
 ```txt
-Hash Join  (cost=3084.00..48521.34 rows=500000 width=56) (actual time=28.412..412.390 rows=499812 loops=1)
+Hash Join  (cost=2839.00..46378.96 rows=505867 width=30) (actual time=35.841..644.967 rows=500331 loops=1)
   Hash Cond: (o.customer_id = c.id)
-  Buffers: shared hit=1250 read=17834
-  ->  Seq Scan on orders o  (cost=0.00..41687.00 rows=500000 width=48) (actual time=0.021..201.553 rows=499812 loops=1)
+  Buffers: shared hit=12611 read=5190
+  ->  Seq Scan on orders o  (cost=0.00..42212.00 rows=505867 width=30) (actual time=0.037..214.076 rows=500331 loops=1)
         Filter: (status = 'paid'::text)
-        Rows Removed by Filter: 1500188
-        Buffers: shared hit=640 read=17834
-  ->  Hash  (cost=1834.00..1834.00 rows=100000 width=16) (actual time=27.950..27.951 rows=100000 loops=1)
-        Buckets: 131072  Batches: 1  Memory Usage: 5712kB
-        Buffers: shared hit=610
-        ->  Seq Scan on customers c  (cost=0.00..1834.00 rows=100000 width=16) (actual time=0.010..9.870 rows=100000 loops=1)
-              Buffers: shared hit=610
-Planning Time: 0.412 ms
-Execution Time: 430.118 ms
+        Rows Removed by Filter: 1499669
+        Buffers: shared hit=12022 read=5190
+  ->  Hash  (cost=1589.00..1589.00 rows=100000 width=16) (actual time=35.774..35.777 rows=100000 loops=1)
+        Buckets: 131072  Batches: 1  Memory Usage: 6103kB
+        Buffers: shared hit=589
+        ->  Seq Scan on customers c  (cost=0.00..1589.00 rows=100000 width=16) (actual time=0.007..11.768 rows=100000 loops=1)
+              Buffers: shared hit=589
+Planning:
+  Buffers: shared hit=6
+Planning Time: 0.257 ms
+Execution Time: 664.558 ms
 ```
 
-**由最內層（縮排最深）往外讀**，資料從葉節點往上流到根節點，這個例子是：先掃 10 萬筆客戶並在記憶體建雜湊表，同時掃 200 萬筆訂單過濾剩 50 萬筆，再以 `customer_id` 探測雜湊表
+**由最內層（縮排最深）往外讀**，資料從葉節點往上流到根節點，這個例子是：先掃 10 萬筆客戶並在記憶體建好雜湊表，建完才開始掃 200 萬筆訂單，過濾剩約 50 萬筆，逐列以 `customer_id` 探測雜湊表
 
 | 欄位 | 意義 | 判讀重點 |
 | --- | --- | --- |
-| `cost=3084.00..48521.34` | 啟動成本到總成本（抽象單位） | 只拿來比較同一查詢的不同計劃，不等於毫秒 |
-| `rows=500000`（第一組括號） | 規劃器**預估**列數 | 和實際值比較 |
-| `width=56` | 預估每列平均位元組數 | `SELECT *` 會讓它變大 |
-| `actual time=28.412..412.390` | 第一列到最後一列的產出時間（ms） | 找時間跳最多的節點 |
-| `rows=499812`（actual） | **實際**回傳列數 | 與預估差 10 倍以上就懷疑統計資訊 |
+| `cost=2839.00..46378.96` | 啟動成本到總成本（抽象單位） | 只拿來比較同一查詢的不同計劃，不等於毫秒 |
+| `rows=505867`（第一組括號） | 規劃器**預估**列數 | 和實際值比較 |
+| `width=30` | 預估每列平均位元組數 | `SELECT *` 會讓它變大 |
+| `actual time=35.841..644.967` | 第一列到最後一列的產出時間（ms） | 找時間跳最多的節點 |
+| `rows=500331`（actual） | **實際**回傳列數 | 與預估差 10 倍以上就懷疑統計資訊 |
 | `loops=1` | 這個節點執行幾次 | actual time 與 rows 是每次的平均，要乘上 loops |
 | `Rows Removed by Filter` | 讀了但被條件丟掉的列 | 數字很大代表缺少適合的索引 |
-| `Buffers: shared hit` | 從 shared_buffers 命中的資料頁數（8KB 一頁） | 越高越好 |
+| `Buffers: shared hit` | 從 shared_buffers 命中的資料頁數（8KB 一頁） | 先看 hit + read 的總頁數有沒有變少，總數相同時 hit 佔比越高越好 |
 | `Buffers: shared read` | 從 OS 快取或磁碟讀進來的頁數 | 偏高代表 I/O 重 |
 | `temp read / written` | 溢出到暫存檔的頁數 | 排序或 Hash 超過 `work_mem` |
 | `Batches: 1` | Hash 分批數 | 大於 1 代表放不進記憶體 |
@@ -118,7 +120,7 @@ WHERE tablename = 'orders' AND attname = 'status';
 比例門檻沒有固定數字，取決於成本參數、資料實體排列的相關性（`pg_stats.correlation`）與表大小，**有索引卻不走索引不一定是錯的**，要讀 30% 的資料時，循序掃描往往真的比較快
 
 - **`Heap Fetches` 很高**：Index Only Scan 底下看到這個，代表 Visibility Map 不夠新，要 `VACUUM` 才能真正免回表
-- **`Recheck Cond` 與 `lossy`**：Bitmap Heap Scan 出現這些字樣，代表 `work_mem` 不足、點陣圖退化成頁層級，要重新檢查每一列
+- **`Heap Blocks` 出現 `lossy=N`**：代表 `work_mem` 不足、Bitmap Heap Scan 的點陣圖退化成頁層級，那些頁要重新檢查每一列，`Recheck Cond` 則是固定會印的一行，不是警訊
 
 | Join 類型 | 運作方式 | 適合情境 | 注意事項 |
 | --- | --- | --- | --- |
@@ -246,7 +248,7 @@ CREATE INDEX idx_logs_created_brin ON access_logs USING brin (created_at);
 
 | 成本 | 說明 |
 | --- | --- |
-| 寫入放大 | 每次 `INSERT` 都要更新所有索引，`UPDATE` 若改到被索引的欄位就無法使用 HOT 更新 |
+| 寫入放大 | 每次 `INSERT` 都要更新所有索引，`UPDATE` 若改到被索引的欄位就無法使用 HOT 更新（16 起只被 BRIN 索引的欄位除外） |
 | 空間與快取 | 索引佔磁碟，也和資料搶 shared_buffers |
 | 維護 | 索引同樣會膨脹，需要 `REINDEX` |
 
@@ -279,7 +281,7 @@ ORDER BY pg_relation_size(s.indexrelid) DESC;
 
 ```bash
 # Ubuntu：寫在 conf.d，避免直接改主設定檔
-echo "shared_preload_libraries = 'pg_stat_statements'" | sudo tee /etc/postgresql/16/main/conf.d/pg_stat_statements.conf
+echo "shared_preload_libraries = 'pg_stat_statements'" | sudo tee /etc/postgresql/17/main/conf.d/pg_stat_statements.conf
 sudo systemctl restart postgresql
 sudo -u postgres psql -d labdb -c "CREATE EXTENSION IF NOT EXISTS pg_stat_statements;"
 ```
@@ -313,7 +315,7 @@ LIMIT 10;
 
 ```bash
 # 以 session_preload_libraries 載入，只對新連線生效，不需重啟
-sudo tee /etc/postgresql/16/main/conf.d/auto_explain.conf > /dev/null <<'EOF'
+sudo tee /etc/postgresql/17/main/conf.d/auto_explain.conf > /dev/null <<'EOF'
 session_preload_libraries = 'auto_explain'
 auto_explain.log_min_duration = '500ms'
 auto_explain.log_analyze = on
@@ -322,7 +324,7 @@ auto_explain.log_timing = off
 EOF
 sudo systemctl reload postgresql
 
-sudo tail -f /var/log/postgresql/postgresql-16-main.log
+sudo tail -f /var/log/postgresql/postgresql-17-main.log
 ```
 
 > `auto_explain.log_analyze = on` 會對**每一個**查詢收集實際執行資訊，不只慢查詢，會有額外負擔，`log_timing = off` 能大幅降低成本，生產環境先用較高的 `log_min_duration` 並觀察 CPU
@@ -331,7 +333,7 @@ sudo tail -f /var/log/postgresql/postgresql-16-main.log
 
 ## How：連線管理與 PgBouncer
 
-PostgreSQL 是 **Process-per-Connection**：每條連線都由 postmaster `fork()` 出一個獨立的 backend 程序，每個程序有自己的記憶體（包含 `work_mem` 等執行期配置），連線越多，記憶體與 Context Switch 成本越高，建立連線本身又要 fork、SCRAM 認證，可能還有 TLS 握手，短連線應用會把大量時間花在連線而不是查詢，連線數遠超過 CPU 核心數時，吞吐量不升反降
+PostgreSQL 是 **Process-per-Connection**：每條連線都由 postmaster `fork()` 出一個獨立的 backend 行程，每個行程有自己的記憶體（包含 `work_mem` 等執行期配置），連線越多，記憶體與 Context Switch 成本越高，建立連線本身又要 fork、SCRAM 認證，可能還有 TLS 握手，短連線應用會把大量時間花在連線而不是查詢，連線數遠超過 CPU 核心數時，吞吐量不升反降
 
 PgBouncer 擋在中間：應用層數百到數千條客戶端連線進來，後面實際只維持 `default_pool_size` 條伺服器連線
 
@@ -352,14 +354,14 @@ Transaction 模式下，同一個客戶端的兩個交易**可能落在不同的
 | 暫存表 | 跨交易時可能找不到 | 同一個交易內建立、使用並刪除 |
 | SQL 層級 `PREPARE` / `EXECUTE` | 不支援 | 用驅動程式的協定層級 Prepared Statement |
 
-> PgBouncer 1.21 起 Transaction 模式支援「協定層級」的 Prepared Statement（多數驅動使用的方式），需要把 `max_prepared_statements` 設成大於 0，各版本預設值不同，請以實際安裝版本的官方文件為準，SQL 指令層級的 `PREPARE` 仍不支援
+> PgBouncer 1.21 起 Transaction 模式支援「協定層級」的 Prepared Statement（多數驅動使用的方式），需要把 `max_prepared_statements` 設成大於 0（1.21 到 1.23 預設 0，1.24 起預設 200），SQL 指令層級的 `PREPARE` 仍不支援
 
-.NET 的坑在這裡：Npgsql 預設就有自己的連線池與自動 Prepare，前面再接 PgBouncer 要想清楚兩層怎麼配合，應用端的池子可以設小一點，避免兩層都在排隊卻找不到瓶頸，Npgsql 搭配 PgBouncer 的相關設定（例如連線重置與 Prepare 行為）請對照 Npgsql 官方文件的 PgBouncer 章節，這裡不硬記參數名稱
+.NET 的坑在這裡：Npgsql 預設就有自己的連線池，前面再接 PgBouncer 的 Transaction 模式時，必須加上 `No Reset On Close=true`，關掉 Npgsql 重用連線時送出的 `DISCARD ALL`，應用端的池子也可以設小一點，避免兩層都在排隊卻找不到瓶頸，自動 Prepare 則預設關閉（`Max Auto Prepare` 為 0），要啟用得先確認 PgBouncer 的 `max_prepared_statements` 大於 0
 
 ```cs
 // 應用端連線池設小，真正的上限交給 PgBouncer
 var cs = "Host=pgbouncer;Port=6432;Database=appdb;Username=app;Password=...;"
-       + "Maximum Pool Size=20;Minimum Pool Size=0";
+       + "Maximum Pool Size=20;Minimum Pool Size=0;No Reset On Close=true";
 ```
 
 `pgbouncer.ini` 的生產級範例：
@@ -376,14 +378,21 @@ auth_type = scram-sha-256
 auth_file = /etc/pgbouncer/userlist.txt
 
 pool_mode = transaction
-max_client_conn = 1000        ; 最多接受多少條客戶端連線
-default_pool_size = 20        ; 每個「資料庫加使用者」組合的伺服器連線數
-reserve_pool_size = 5         ; 尖峰時可額外借用的連線
-reserve_pool_timeout = 3      ; 客戶端等待超過 3 秒才啟用 reserve pool
-max_prepared_statements = 200 ; 協定層級 Prepared Statement（1.21+）
+; 註解要自成一行，PgBouncer 不支援行尾註解，會把它當成設定值而啟動失敗
+; 最多接受多少條客戶端連線
+max_client_conn = 1000
+; 每個「資料庫加使用者」組合的伺服器連線數
+default_pool_size = 20
+; 尖峰時可額外借用的連線
+reserve_pool_size = 5
+; 客戶端等待超過 3 秒才啟用 reserve pool
+reserve_pool_timeout = 3
+; 協定層級 Prepared Statement（1.21+）
+max_prepared_statements = 200
 
 server_idle_timeout = 600
-query_wait_timeout = 30       ; 客戶端排隊等連線的上限，避免無止盡堆積
+; 客戶端排隊等連線的上限，避免無止盡堆積
+query_wait_timeout = 30
 
 admin_users = pgbouncer_admin
 stats_users = monitoring
@@ -449,11 +458,11 @@ CREATE TABLE sessions_p3 PARTITION OF sessions FOR VALUES WITH (MODULUS 4, REMAI
 
 **分區裁剪（Partition Pruning）**
 
-- **規劃期裁剪**：條件是常數時，被略過的分區根本不會出現在 EXPLAIN 裡
-- **執行期裁剪**：條件來自參數或子查詢（例如 Prepared Statement 的 `$1`）時，執行時才排除分區，EXPLAIN 會顯示 `Subplans Removed: N`
+- **規劃期裁剪**：規劃時就知道條件的值（常數，或 custom plan 帶入的參數值），被略過的分區根本不會出現在 EXPLAIN 裡
+- **執行期裁剪**：規劃時還不知道值（子查詢，或 Prepared Statement 換成 generic plan 後的 `$1`），執行時才排除分區，EXPLAIN 會顯示 `Subplans Removed: N` 或 `(never executed)`
 - **前提是查詢條件必須包含分區鍵**，沒帶 `created_at` 的查詢會掃描全部分區，反而比單一大表更慢
 
-EF Core 的 `Where(e => e.CreatedAt >= from && e.CreatedAt < to)` 帶的是參數，會走執行期裁剪，記得別在分區鍵上套函式
+EF Core 的 `Where(e => e.CreatedAt >= from && e.CreatedAt < to)` 帶的是參數，一般仍會用實際值在規劃期裁剪，只有 Prepared Statement 換成 generic plan 後才走執行期裁剪，兩種都有效，記得別在分區鍵上套函式
 
 **歸檔與生命週期**
 
@@ -461,8 +470,9 @@ EF Core 的 `Where(e => e.CreatedAt >= from && e.CreatedAt < to)` 帶的是參�
 -- 把舊分區從父表分離，變成一張獨立的普通表（可備份、搬到便宜儲存後再刪除）
 ALTER TABLE events DETACH PARTITION events_2026_10;
 
--- 14+：不阻塞查詢的分離方式（不能在交易區塊中執行）
-ALTER TABLE events DETACH PARTITION events_2026_10 CONCURRENTLY;
+-- 14+ 可改用不阻塞查詢的寫法，但不能在交易區塊中執行，父表也不能有 DEFAULT 分區
+-- 上面的 events 有 events_default，直接執行會報錯，沒有 DEFAULT 分區的表才能用：
+-- ALTER TABLE events DETACH PARTITION events_2026_10 CONCURRENTLY;
 
 -- 直接刪除：瞬間完成，不產生大量 WAL，也沒有需要 VACUUM 的死元組
 DROP TABLE events_2026_10;
@@ -479,13 +489,14 @@ DROP TABLE events_2026_10;
 
 ## Lab：索引、慢查詢、連線池與分區裁剪
 
-在 Ubuntu 24.04 VM 上用官方套件的 PostgreSQL 16，完成四件事：產生 200 萬筆測試資料並比較索引前後的計劃、用 `pg_stat_statements` 找最耗時的 SQL、架 PgBouncer 用 pgbench 比較短連線 TPS、建立時間分區表驗證裁剪
+在 Ubuntu 24.04 VM 上用 PGDG 套件庫的 PostgreSQL 17，完成四件事：產生 200 萬筆測試資料並比較索引前後的計劃、用 `pg_stat_statements` 找最耗時的 SQL、架 PgBouncer 用 pgbench 比較短連線 TPS、建立時間分區表驗證裁剪
 
 **Step 1：安裝與建立測試資料庫**
 
 ```bash
-sudo apt update
-sudo apt install -y postgresql pgbouncer
+sudo apt install -y postgresql-common
+sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh    # 加入 PGDG 套件庫
+sudo apt install -y postgresql-17 pgbouncer
 
 sudo -u postgres psql -c "CREATE ROLE app LOGIN PASSWORD 'app_pass';"
 sudo -u postgres createdb -O app labdb
@@ -519,7 +530,7 @@ SELECT 1 + (random() * 99999)::bigint,
        round((random() * 5000)::numeric, 2),
        now() - random() * interval '365 days',
        jsonb_build_object('channel', (ARRAY['web','app','pos'])[1 + (random() * 2)::int],
-                          'vip', random() < 0.05)
+                          'vip', random() < 0.001)
 FROM generate_series(1, 2000000);
 
 ANALYZE customers;
@@ -564,13 +575,15 @@ SELECT count(*) FROM orders WHERE attrs @> '{"channel": "app", "vip": true}';
 | 查詢 | 索引前 | 索引後（示意，依硬體而定） |
 | --- | --- | --- |
 | 單一客戶最新 10 筆 | Parallel Seq Scan，數十到上百 ms | Index Scan 或 Index Only Scan，1 ms 以下 |
-| JSONB 包含查詢 | Seq Scan 全表 | Bitmap Heap Scan，時間顯著下降 |
+| JSONB 包含查詢 | Parallel Seq Scan 全表 | Bitmap Heap Scan，時間顯著下降 |
+
+JSONB 查詢變快的前提是符合的列夠少，這裡只有約萬分之 5，符合的列若多到散在大多數資料頁，走 GIN 可能比 Parallel Seq Scan 還慢
 
 **Step 4：啟用 pg_stat_statements**
 
 ```bash
 echo "shared_preload_libraries = 'pg_stat_statements'" \
-  | sudo tee /etc/postgresql/16/main/conf.d/pg_stat_statements.conf
+  | sudo tee /etc/postgresql/17/main/conf.d/pg_stat_statements.conf
 sudo systemctl restart postgresql
 sudo -u postgres psql -d labdb -c "CREATE EXTENSION IF NOT EXISTS pg_stat_statements;"
 sudo -u postgres psql -d labdb -c "GRANT pg_read_all_stats TO app;"
@@ -592,7 +605,7 @@ ORDER BY total_exec_time DESC
 LIMIT 5;
 ```
 
-預期兩支 `status = 'pending' AND amount > ...` 的查詢會被正規化成同一筆 `amount > $1`，`calls = 2`
+預期兩支 `status = 'pending' AND amount > ...` 的查詢會被正規化成同一筆 `status = $1 AND amount > $2`，`calls = 2`
 
 **Step 5：架設 PgBouncer 並用 pgbench 比較**
 
@@ -629,7 +642,7 @@ sudo ss -tlnp | grep 6432
 
 ```bash
 export PGPASSWORD=app_pass
-PGBENCH=/usr/lib/postgresql/16/bin/pgbench
+PGBENCH=/usr/lib/postgresql/17/bin/pgbench
 
 $PGBENCH -i -s 20 -h 127.0.0.1 -p 5432 -U app labdb
 
@@ -691,7 +704,7 @@ sudo systemctl restart pgbouncer
 
 sudo -u postgres dropdb labdb
 sudo -u postgres psql -c "DROP ROLE app;"
-sudo rm -f /etc/postgresql/16/main/conf.d/pg_stat_statements.conf
+sudo rm -f /etc/postgresql/17/main/conf.d/pg_stat_statements.conf
 sudo systemctl restart postgresql
 ```
 

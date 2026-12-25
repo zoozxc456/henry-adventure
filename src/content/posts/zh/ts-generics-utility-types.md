@@ -9,7 +9,7 @@ seriesOrder: 4
 
 上一篇講的是怎麼在「已知的幾種型別」之間收窄，這一篇處理另一個常見的需求：同一段邏輯要適用於多種型別，或者想從既有的型別推導出新的型別，而不是把欄位再抄一次
 
-範例都可以存成 `.ts` 檔，用 `tsc --noEmit --strict` 通過編譯
+範例都可以存成 `.ts` 檔，除了註解標示「錯誤」的那一行，都能用 `tsc --noEmit --strict` 通過編譯
 
 ## 泛型：把型別當成參數
 
@@ -53,7 +53,7 @@ interface User {
   password: string
 }
 
-type PublicUser = Omit<User, 'password'> // 拿掉密碼
+type PublicUser = Omit<User, 'password'> // 型別上不含密碼
 type UserPatch = Partial<Pick<User, 'name' | 'email'>> // 只允許更新部分欄位
 type Lookup = Record<'admin' | 'member', number> // 鍵固定、值相同的字典
 ```
@@ -64,10 +64,19 @@ type Lookup = Record<'admin' | 'member', number> // 鍵固定、值相同的字�
 | `Required<T>` | 所有欄位變成必填 | 把選項補齊之後再使用 |
 | `Readonly<T>` | 所有欄位變成唯讀 | 不應被修改的設定 |
 | `Pick<T, K>` | 只取指定的欄位 | 列表頁只需要部分欄位 |
-| `Omit<T, K>` | 排除指定的欄位 | 拿掉敏感欄位後回傳給前端 |
+| `Omit<T, K>` | 排除指定的欄位 | 描述不含敏感欄位的回應型別 |
 | `Record<K, V>` | 鍵為 K、值為 V 的物件 | 查表、狀態對應 |
 
 `Omit` 與 `Pick` 是最常用的兩個，前者用「排除哪些」，後者用「保留哪些」，欄位少的時候兩者都可以，欄位多、而且要排除的只有一兩個時用 `Omit`
+
+要特別小心的是，`Omit` 只改變型別，執行期的物件不會少任何欄位，把完整的 `User` 直接當成 `PublicUser` 回傳也能通過編譯，密碼照樣會送到前端，鍵名打錯（例如 `'pasword'`）也不會報錯，要真的移除欄位得用解構：
+
+```ts
+function toPublic(user: User): PublicUser {
+  const { password, ...rest } = user
+  return rest // 執行期的物件裡已經沒有 password
+}
+```
 
 ## 從既有型別推導：ReturnType、Awaited 與 typeof
 
@@ -123,7 +132,7 @@ const g: G = { getName: () => 'a', getAge: () => 1 }
 
 - **過度泛型化**：只用一種型別的函式不需要泛型，泛型會讓錯誤訊息變長，讀的人也要多想一步
 - **用 `as` 硬轉型**：`as` 只是讓編譯器不再檢查，不會讓錯誤消失，它在執行期仍然可能出錯，這一點在下一篇執行期驗證會再談
-- **預設值忘了設**：沒有約束也沒有預設值的泛型，呼叫端沒有指定時會被推導為 `unknown`，後續使用容易出錯
+- **預設值忘了設**：型別參數沒有出現在函式參數裡時，編譯器無從推導，沒有約束也沒有預設值就會變成 `unknown`，後續使用容易出錯
 
 ## 自我檢查
 

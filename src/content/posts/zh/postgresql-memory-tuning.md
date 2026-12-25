@@ -5,19 +5,19 @@ pubDate: 2026-11-06
 tags: [postgresql, database, performance]
 series: architect-handbook
 draft: true
-seriesOrder: 9
+seriesOrder: 6
 ---
 
 Henry 的 .NET 服務幾乎都跑在 PostgreSQL 上，最常被叫起來處理的事故不是 SQL 寫錯，而是「資料庫突然變慢」：表膨脹到原本的三倍、某個報表把主機推進 OOM、`pg_wal` 把磁碟塞滿，這些問題的根源都在 PostgreSQL 的三個核心：記憶體、MVCC、WAL
 
-範例以 PostgreSQL 17（Ubuntu 24.04 + PGDG 官方套件庫）為主，和 16、18 有差異的地方會另外標註
+範例以 PostgreSQL 17（Ubuntu 24.04 + PGDG 官方套件庫）為主，和 16、18、19 有差異的地方會另外標註
 
 ## What：一個連線一個行程
 
-PostgreSQL 是 Process-per-connection：主行程 postmaster 監聽 5432，每來一個客戶端就 fork 一個專屬的 backend 行程，所以 PostgreSQL 的連線很貴，高併發一定要搭連線池（PgBouncer 在 [效能調優與連線管理](/posts/postgresql-performance/) 細講），Npgsql 自己也有用戶端連線池，`Max Pool Size` 乘上服務的實例數，就是你可能開到資料庫的連線上限
+PostgreSQL 是 Process-per-connection：主行程 postmaster 監聽 5432，每來一個客戶端就 fork 一個專屬的 backend 行程，所以 PostgreSQL 的連線很貴，高併發一定要搭連線池（PgBouncer 在 [效能調優與連線管理](/posts/postgresql-performance/) 細講），Npgsql 自己也有客戶端連線池，`Max Pool Size` 乘上服務的實例數，就是你可能開到資料庫的連線上限
 
 <figure class="diagram" tabindex="0">
-  <img src="/diagrams/postgresql-memory-tuning/process-memory.svg" alt="PostgreSQL 行程與記憶體架構：客戶端連到 postmaster，postmaster 為每個連線 fork 一個 backend 行程，backend 各自有 work_mem 等私有記憶體，共用 shared_buffers 與 WAL buffers，背景行程 checkpointer、background writer、walwriter、autovacuum、archiver 負責把資料寫回資料檔與 WAL 檔" width="600" height="440" loading="lazy" decoding="async">
+  <img src="/diagrams/postgresql-memory-tuning/process-memory.svg" alt="PostgreSQL 行程與記憶體架構：客戶端連到 postmaster，postmaster 為每個連線 fork 一個 backend 行程，backend 各自有 work_mem 等私有記憶體，共用 shared_buffers 與 WAL buffers，背景行程 checkpointer、background writer、walwriter、autovacuum 負責把資料寫回資料檔與 WAL 檔並清理 Dead Tuple，archiver 把寫滿的 WAL 段檔歸檔" width="600" height="440" loading="lazy" decoding="async">
   <figcaption>私有記憶體跟著連線數放大，共享記憶體啟動時配置一次</figcaption>
 </figure>
 
@@ -90,14 +90,14 @@ LIMIT 10;
 
 - **作用**：每個排序（ORDER BY、DISTINCT、Merge Join）或雜湊（Hash Join、Hash Aggregate）**節點**溢出到暫存檔前能用的上限
 - **預設**：`4MB`
-- **關鍵陷阱**：不是每個連線的上限，而是**每個連線、每個節點**各自的上限，平行查詢的每個 worker 也各自算
+- **關鍵陷阱**：不是每個連線的上限，而是**每個連線、每個節點**各自的上限，並行查詢的每個 worker 也各自算
 - **雜湊節點更多**：實際上限是 `work_mem × hash_mem_multiplier`，15 起預設 `2.0`
 
 算一下最壞情境：`max_connections = 200`、每個複雜查詢約 4 個排序或雜湊節點、`work_mem = 64MB`，就是 200 × 4 × 64MB ≈ 50GB，雜湊節點還要再乘倍數，16GB 的主機直接觸發 OOM Killer
 
 **調校策略：全域保守、局部放大**
 
-1. 全域維持 `16MB`–`32MB`
+1. 全域維持 `16MB`–`32MB`，並用上面的公式驗算過
 2. 用 `EXPLAIN (ANALYZE)` 找出 `Sort Method: external merge  Disk:` 的查詢，代表排序溢出到磁碟
 3. 只針對需要的情境調高
 
@@ -136,11 +136,13 @@ PostgreSQL 17 把 VACUUM 記錄 Dead Tuple 的結構改成更省記憶體的 TID
 | --- | --- | --- | --- |
 | `shared_buffers` | 128MB | `4GB` | 25%，要重啟 |
 | `effective_cache_size` | 4GB | `12GB` | 75%，只給規劃器參考 |
-| `work_mem` | 4MB | `16MB` | 搭配 `max_connections = 200` 與連線池 |
+| `work_mem` | 4MB | `16MB` | 搭配 `max_connections = 100`（預設值）與連線池 |
 | `maintenance_work_mem` | 64MB | `1GB` | 加速建索引與手動 VACUUM |
 | `autovacuum_work_mem` | -1 | `512MB` | × 3 個 worker ≈ 1.5GB |
 | `wal_buffers` | -1 | `-1` | 自動計算 |
 | `huge_pages` | try | `try` | OS 要配置 `vm.nr_hugepages` |
+
+用前面的公式驗算：100 × 4 × 16MB = 6.25GB，加上 shared_buffers 4GB、autovacuum 1.5GB 與一個手動維護作業 1GB，約 12.75GB，放得進 16GB，但雜湊節點多時 work_mem 這塊會翻倍，所以前面仍要用 PgBouncer 把同時執行的連線壓在二、三十條
 
 PGDG 套件預設會載入 `/etc/postgresql/17/main/conf.d/`，調校值寫成獨立檔案，升級和比對都清楚：
 
@@ -168,7 +170,7 @@ SELECT pg_reload_conf();
 
 ## What：MVCC，讀不擋寫、寫不擋讀
 
-如果讀寫共用同一份資料，讀要等寫、寫要等讀，高併發下大量互相阻塞，MVCC 讓每筆資料保留多個版本：寫入者建立新版本，讀取者看自己交易開始時該看到的版本
+如果讀寫共用同一份資料，讀要等寫、寫要等讀，高併發下大量互相阻塞，MVCC 讓每筆資料保留多個版本：寫入者建立新版本，讀取者看自己快照裡該看到的版本，預設的 Read Committed 每個語句取一次快照，Repeatable Read 以上才是整個交易共用一個
 
 每一列都藏著隱藏欄位：
 
@@ -199,7 +201,7 @@ ctid 和 XID 的數字只是示意，實際依環境而定
 **HOT Update：減少索引膨脹**
 
 - **一般 UPDATE**：新版本出現時，**所有索引**都要新增一筆指向新位置，索引跟著膨脹
-- **HOT（Heap-Only Tuple）**：更新的欄位都**沒被任何索引使用**，且**同一頁還有空間**，新版本直接放同一頁，索引不用動
+- **HOT（Heap-Only Tuple）**：更新的欄位都**沒被任何索引使用**（16 起 BRIN 索引不算），且**同一頁還有空間**，新版本直接放同一頁，索引不用動
 - **提高 HOT 比例**：不要對頻繁更新的欄位（`updated_at`、`view_count`）建不必要的索引，並對更新頻繁的表調低 `fillfactor`
 
 ```sql
@@ -229,8 +231,10 @@ VACUUM 做的事：
 | --- | --- | --- | --- |
 | 鎖定 | SHARE UPDATE EXCLUSIVE，不擋讀寫 | ACCESS EXCLUSIVE，連 SELECT 都擋 | 只在開始與結束短暫取得 ACCESS EXCLUSIVE |
 | 檔案大小 | 通常不縮小 | 重寫整張表，縮到最小 | 重建整張表，縮到最小 |
-| 額外磁碟 | 幾乎不需要 | 約等於表 + 索引 | 約等於表 + 索引 |
+| 額外磁碟 | 幾乎不需要 | 約等於表 + 索引 | 約為表 + 索引的 2 倍 |
 | 適用 | 日常維護 | 維護窗口內的小表 | 生產環境線上重整大表 |
+
+PostgreSQL 19 起內建 `REPACK (CONCURRENTLY)`，同樣只在最後交換檔案時短暫取得 ACCESS EXCLUSIVE，不必另裝擴充套件
 
 > 不要在上班時間對大表下 `VACUUM FULL`，它取得 ACCESS EXCLUSIVE 鎖，所有查詢都排隊，排在後面的請求又擋住更多請求，連線池很快塞滿，整個服務停擺
 
@@ -246,7 +250,7 @@ ALTER TABLE orders ALTER COLUMN status SET STATISTICS 500;   -- 分佈極不平�
 
 launcher 每隔 `autovacuum_naptime`（預設 1 分鐘）檢查一輪：
 
-- **VACUUM 觸發**：Dead Tuple > `autovacuum_vacuum_threshold`（50）+ `autovacuum_vacuum_scale_factor`（0.2）× 列數
+- **VACUUM 觸發**：Dead Tuple > `autovacuum_vacuum_threshold`（50）+ `autovacuum_vacuum_scale_factor`（0.2）× 列數，18 起多了上限 `autovacuum_vacuum_max_threshold`（預設 1 億）
 - **INSERT 觸發**（13 起）：新增列數 > `autovacuum_vacuum_insert_threshold`（1000）+ `autovacuum_vacuum_insert_scale_factor`（0.2）× 列數
 - **ANALYZE 觸發**：變動列數 > `autovacuum_analyze_threshold`（50）+ `autovacuum_analyze_scale_factor`（0.1）× 列數
 - **強制觸發**：距離 Wraparound 超過 `autovacuum_freeze_max_age`，即使 autovacuum 被關掉也會跑
@@ -256,7 +260,7 @@ launcher 每隔 `autovacuum_naptime`（預設 1 分鐘）檢查一輪：
 `scale_factor = 0.2` 代表 1 億列的表要累積 **2,000 萬個 Dead Tuple** 才觸發，這時表已經嚴重膨脹，一次要清的量也大到要跑好幾個小時，解法是對大表個別設定：
 
 ```sql
--- 大表改用固定數量觸發，而不是比例
+-- 大表把比例調低，1 億列約 101 萬個 Dead Tuple 就觸發
 ALTER TABLE orders SET (
   autovacuum_vacuum_scale_factor = 0.01,
   autovacuum_vacuum_threshold = 10000,
@@ -272,7 +276,7 @@ Auto-Vacuum 用成本節流：每做一定量 I/O 就休息一下，避免影響
 
 | 參數 | 預設 | 建議 |
 | --- | --- | --- |
-| `autovacuum_max_workers` | 3 | 表很多可以加到 5–6（要重啟） |
+| `autovacuum_max_workers` | 3 | 表很多可以加到 5–6（要重啟，18 起在 `autovacuum_worker_slots` 範圍內 reload 即可） |
 | `autovacuum_vacuum_cost_limit` | -1（沿用 `vacuum_cost_limit` = 200） | SSD 可調到 1000–2000，注意這是**所有 worker 共用**的總預算 |
 | `autovacuum_vacuum_cost_delay` | 2ms（12 起，之前 20ms） | 通常維持預設 |
 | `log_autovacuum_min_duration` | 10min（15 起） | 調成 `1s` 之類，觀察每次耗時與成果 |
@@ -315,13 +319,14 @@ VACUUM 只能回收對**所有**仍在執行的交易都不可見的 Dead Tuple�
 `idle in transaction` 在 .NET 專案裡最常見的成因，是開了 `BeginTransactionAsync()` 之後在交易裡呼叫外部 API 或做很久的運算，規矩是交易內只碰資料庫，外部呼叫一律移到交易外，需要一致性就用 [Outbox](/posts/ddd-domain-event-outbox/)
 
 ```sql
--- 持有最老快照的連線
-SELECT pid, usename, state, backend_xmin,
+-- 擋住回收的連線：持有最老的快照，或持有最老的交易 ID
+-- 寫過資料的 idle in transaction 通常只有 backend_xid，backend_xmin 是 NULL
+SELECT pid, usename, state, backend_xmin, backend_xid,
        now() - xact_start AS xact_duration,
        left(query, 80) AS query
 FROM pg_stat_activity
-WHERE backend_xmin IS NOT NULL
-ORDER BY age(backend_xmin) DESC
+WHERE backend_xmin IS NOT NULL OR backend_xid IS NOT NULL
+ORDER BY greatest(age(backend_xmin), age(backend_xid)) DESC
 LIMIT 5;
 
 -- 先 cancel，無效再 terminate
@@ -370,17 +375,17 @@ SELECT avg_leaf_density, leaf_fragmentation FROM pgstatindex('orders_pkey');
 **使用前提**
 
 - **要有 Primary Key 或非 NULL 的 Unique Index**
-- **要有額外磁碟空間**：約等於表加索引
+- **要有額外磁碟空間**：約為表加索引的 2 倍
 - **伺服器端擴充套件與客戶端工具版本要一致**
-- **開始與結束會短暫鎖表**：有長交易佔著時會等待，用 `--wait-timeout` 控制
+- **開始與結束會短暫鎖表**：有長交易佔著時會等待，超過 `--wait-timeout`（預設 60 秒）會取消擋路的查詢，再等不到就直接中斷那些連線，不想動到業務連線要加 `--no-kill-backend`，逾時改為跳過這張表
 - **選在離峰**：大量寫入會讓 log 表一直變長
 
 ```bash
 sudo apt install -y postgresql-17-repack
 sudo -u postgres psql -d appdb -c 'CREATE EXTENSION IF NOT EXISTS pg_repack;'
 
-sudo -u postgres pg_repack -d appdb -t public.orders --wait-timeout=60    # 重整表與索引
-sudo -u postgres pg_repack -d appdb -t public.orders --only-indexes       # 只重建索引
+sudo -u postgres pg_repack -d appdb -t public.orders --wait-timeout=60 --no-kill-backend    # 重整表與索引
+sudo -u postgres pg_repack -d appdb -t public.orders --only-indexes                           # 只重建索引
 ```
 
 只有索引膨脹時，也可以用 PostgreSQL 12 起內建的 `REINDEX INDEX CONCURRENTLY orders_pkey;`
@@ -423,7 +428,7 @@ SELECT pg_size_pretty(pg_wal_lsn_diff('0/5000000', '0/3000000'));
 | --- | --- | --- |
 | `on`（預設） | 本機 WAL 已落盤，有同步備庫時備庫也已落盤 | 一般交易資料 |
 | `off` | WAL 只寫到記憶體，當機可能遺失最後幾百毫秒的交易，但**不會**損毀資料 | 可容忍少量遺失的日誌、統計類寫入 |
-| `remote_apply` 等 | 和同步複寫相關的更強保證 | 讀寫分離需要強一致 |
+| `remote_apply` | 同步備庫已重放完成，比 `on` 更強（`remote_write`、`local` 則比 `on` 弱，見 [下一篇](/posts/postgresql-ha-dr/)） | 讀寫分離需要強一致 |
 
 `synchronous_commit` 可以在 Session 或交易層級設，只對特定寫入放寬，比全域關閉安全得多
 

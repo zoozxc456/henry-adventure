@@ -13,7 +13,7 @@ seriesOrder: 4
 
 ## 第一條規則：能用原生元素就不要用 ARIA
 
-W3C 的 ARIA 製作指引第一條規則是：**如果原生的 HTML 能做到，就不要用 ARIA**，`<button>` 已經是按鈕，加上 `role="button"` 是多餘的；`<dialog>` 已經有對話框的語意，只有在原生元素不適合時才需要自己做
+W3C《Using ARIA》的第一條規則是：**如果原生的 HTML 能做到，就不要用 ARIA**，`<button>` 已經是按鈕，加上 `role="button"` 是多餘的；`<dialog>` 已經有對話框的語意，只有在原生元素不適合時才需要自己做
 
 ARIA 是補充，不是替代，它只會改變輔助科技看到的資訊，不會改變行為，所以你寫了 `aria-expanded="true"` 之後，還是要自己實作展開與收合的邏輯
 
@@ -28,7 +28,7 @@ ARIA 是補充，不是替代，它只會改變輔助科技看到的資訊，不
 </ul>
 ```
 
-`aria-expanded` 告訴使用者按鈕控制的內容是展開還是收合，`aria-controls` 指向被控制的元素，切換時兩者都要同步更新：
+`aria-expanded` 告訴使用者按鈕控制的內容是展開還是收合，`aria-controls` 指向被控制的元素，它固定不變，切換時要一起更新的是 `aria-expanded` 與選單的顯示狀態：
 
 ```ts
 function toggleMenu(button: HTMLButtonElement, menu: HTMLElement) {
@@ -49,18 +49,24 @@ function toggleMenu(button: HTMLButtonElement, menu: HTMLElement) {
 ```ts
 export function trapFocus(dialog: HTMLElement) {
   const focusable = () =>
-    [...dialog.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+    [...dialog.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, [tabindex]')]
+      .filter((el) => !el.matches(':disabled, [type="hidden"], [tabindex="-1"]') && !el.closest('[hidden]'))
 
   const onKeydown = (e: KeyboardEvent) => {
     if (e.key !== 'Tab') return
     const items = focusable()
-    if (items.length === 0) return
+    if (items.length === 0) {
+      e.preventDefault()
+      return
+    }
     const first = items[0]
     const last = items[items.length - 1]
-    if (e.shiftKey && document.activeElement === first) {
+    const active = document.activeElement
+    // 焦點可能在對話框容器本身，往回 Tab 也要留在裡面
+    if (e.shiftKey && (active === first || active === dialog)) {
       e.preventDefault()
       last.focus()
-    } else if (!e.shiftKey && document.activeElement === last) {
+    } else if (!e.shiftKey && active === last) {
       e.preventDefault()
       first.focus()
     }
@@ -75,7 +81,7 @@ export function trapFocus(dialog: HTMLElement) {
 
 ```ts
 it('Tab 在對話框內循環，不會跳出去', () => {
-  document.body.innerHTML = '<button id="out">外面</button><div id="dlg" role="dialog"><button id="a">A</button><button id="z">Z</button></div>'
+  document.body.innerHTML = '<button id="out">外面</button><div id="dlg" role="dialog" aria-modal="true" aria-label="範例"><button id="a">A</button><button id="z">Z</button></div>'
   const dlg = document.querySelector<HTMLElement>('#dlg')!
   const cleanup = trapFocus(dlg)
   const z = document.querySelector<HTMLElement>('#z')!
@@ -86,7 +92,7 @@ it('Tab 在對話框內循環，不會跳出去', () => {
 })
 ```
 
-這個範例只處理了 Tab 循環，完整的對話框還要處理 Escape 關閉、開啟時把焦點放到第一個可操作元素、關閉時把焦點還給觸發按鈕，如果可以，直接用原生的 `<dialog>` 與 `showModal()`，瀏覽器會自動處理大部分的焦點行為與背景的 inert 狀態
+這個範例只處理了 Tab 循環，也沒有排除用 CSS 隱藏的元素，完整的對話框還要設定 `aria-modal="true"` 與名稱（`aria-labelledby` 或 `aria-label`）、把背景設成 `inert`、處理 Escape 關閉、開啟時把焦點放到第一個可操作元素、關閉時把焦點還給觸發按鈕，如果可以，直接用原生的 `<dialog>` 與 `showModal()`，瀏覽器會自動處理大部分的焦點行為與背景的 inert 狀態，名稱仍要自己加
 
 ## 動態訊息：aria-live
 

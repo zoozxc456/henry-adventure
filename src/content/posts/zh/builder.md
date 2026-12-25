@@ -79,19 +79,34 @@ var car = new Car(2, true, false, "V8");
 
 - **參數地獄**：讀程式的人看不出每個 `true`、`false` 是什麼意思
 - **沒辦法彈性配置**：不需要行車電腦的車款，也得硬傳一個 `false`
-- **狀態可能不一致**：建構過程中途出錯，物件可能只被初始化了一半
 
 ### 使用後：分步驟精準建構
 
-**步驟 1：定義 Builder 介面**
+**步驟 1：產品改成可以逐步設定，再定義 Builder 介面**
 
 ```cs
+public class Car
+{
+    public int Seats { get; set; }
+    public string Engine { get; set; } = "";
+    public bool HasGps { get; set; }
+    public bool HasTripComputer { get; set; }
+}
+
+public class Manual
+{
+    private readonly List<string> _sections = new();
+
+    public void AddSection(string text) => _sections.Add(text);
+}
+
 public interface ICarBuilder
 {
     void Reset();
     void SetSeats(int number);
     void SetEngine(string engine);
     void SetGps(bool hasGps);
+    void SetTripComputer(bool hasTripComputer);
 }
 ```
 
@@ -106,9 +121,13 @@ public class CarBuilder : ICarBuilder
     public void SetSeats(int number) => _car.Seats = number;
     public void SetEngine(string engine) => _car.Engine = engine;
     public void SetGps(bool hasGps) => _car.HasGps = hasGps;
+    public void SetTripComputer(bool hasTripComputer) => _car.HasTripComputer = hasTripComputer;
 
     public Car GetResult()
     {
+        if (_car.Engine == "")
+            throw new InvalidOperationException("還沒設定引擎");   // 半成品不交出去
+
         var result = _car;
         Reset();   // 交出成品後重置，下一台車從頭開始
         return result;
@@ -123,6 +142,7 @@ public class CarManualBuilder : ICarBuilder
     public void SetSeats(int number) => _manual.AddSection($"本車有 {number} 個座位");
     public void SetEngine(string engine) => _manual.AddSection($"引擎：{engine}");
     public void SetGps(bool hasGps) => _manual.AddSection(hasGps ? "GPS 使用說明" : "本車未配備 GPS");
+    public void SetTripComputer(bool hasTripComputer) => _manual.AddSection(hasTripComputer ? "行車電腦使用說明" : "本車未配備行車電腦");
 
     public Manual GetResult()
     {
@@ -146,6 +166,7 @@ public class Director
         builder.SetSeats(2);
         builder.SetEngine("Sport Engine");
         builder.SetGps(true);
+        // 沒有行車電腦，這一步就不用呼叫
     }
 }
 
@@ -171,13 +192,13 @@ Builder 可能是 .NET 裡最常見的建立型模式，你每天都在用：
 - **`DbContextOptionsBuilder`、`ModelBuilder`**：EF Core 的設定和模型對應都是分步驟建構
 - **`UriBuilder`、`SqlConnectionStringBuilder`**：用具名屬性組出一個格式容易寫錯的字串
 
-這些大多是**流暢介面（Fluent Interface）**版本，每個步驟回傳 Builder 自己，讓呼叫可以串起來，測試裡最常寫的就是這種 Test Data Builder：
+其中 `StringBuilder` 和 `DbContextOptionsBuilder` 是**流暢介面**（Fluent Interface）版本，每個步驟回傳 Builder 自己，讓呼叫可以串起來，測試裡最常寫的就是這種 Test Data Builder：
 
 ```cs
 public class OrderBuilder
 {
     private string _customerId = "C001";
-    private readonly List<OrderItem> _items = new() { new("SKU-1", 1, 100m) };
+    private readonly List<OrderItem> _items = new();
 
     public OrderBuilder ForCustomer(string customerId)
     {
@@ -191,7 +212,10 @@ public class OrderBuilder
         return this;
     }
 
-    public Order Build() => new(_customerId, _items);
+    // 沒指定品項就給一筆預設的，每次都交出新的清單，不和 Builder 共用
+    public Order Build() => new(
+        _customerId,
+        _items.Count > 0 ? [.. _items] : [new OrderItem("SKU-1", 1, 100m)]);
 }
 
 // 測試只寫出跟這個案例有關的部分，其他欄位都有合理預設值

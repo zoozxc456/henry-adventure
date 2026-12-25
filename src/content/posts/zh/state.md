@@ -36,7 +36,7 @@ seriesOrder: 20
 **為什麼要用 State**
 
 - **一個狀態一個類別**：規則集中，要看「已出貨」能做什麼，只讀一個類別
-- **新增狀態不改既有狀態**：符合開放封閉原則
+- **新增狀態影響範圍小**：只有能轉進新狀態的類別要改，其他狀態類別不用動
 - **非法操作自然被擋**：狀態類別沒實作的操作，預設就是拒絕
 
 ## When：何時使用？
@@ -49,7 +49,7 @@ seriesOrder: 20
 ## Where：從哪裡下手？
 
 - **有 `Status` 欄位的 Entity**：訂單、付款、工單、請假、簽核流程
-- **重複的 `switch (Status)` 或 `if (Status == ...)`**：在 Code Smells 裡就是 [Switch Statements](/posts/code-smells-5w1h/) 這個味道
+- **重複的 `switch (Status)` 或 `if (Status == ...)`**：在 Code Smells 裡就是 [Switch Statements](/posts/switch-statements/) 這個味道
 - **狀態轉換規則寫在 Service 裡而不是 Entity 裡**：這是貧血模型的典型症狀
 
 ## Who：誰該負責？
@@ -66,7 +66,7 @@ seriesOrder: 20
 
 ## 實戰：訂單的狀態
 
-訂單有「待付款」、「已付款」、「已出貨」、「已取消」四個狀態，規則是：待付款可以付款或取消，已付款可以出貨或取消（需退款），已出貨什麼都不能再做
+訂單有「待付款」、「已付款」、「已出貨」、「已取消」四個狀態，規則是：待付款可以付款或取消，已付款可以出貨或取消（需退款），已出貨什麼都不能再做，已取消的訂單重複取消就當作成功，其他操作不允許
 
 ### 使用前：每個方法一個 switch
 
@@ -74,6 +74,7 @@ seriesOrder: 20
 public class Order
 {
     public OrderStatus Status { get; private set; } = OrderStatus.Pending;
+    public bool NeedsRefund { get; private set; }   // 由後續的退款流程處理
 
     public void Pay()
     {
@@ -91,13 +92,13 @@ public class Order
         switch (Status)
         {
             case OrderStatus.Pending: Status = OrderStatus.Cancelled; break;
-            case OrderStatus.Paid: Status = OrderStatus.Cancelled; /* 還要退款 */ break;
+            case OrderStatus.Paid: Status = OrderStatus.Cancelled; NeedsRefund = true; break;
             case OrderStatus.Shipped: throw new InvalidOperationException("已出貨不能取消");
             case OrderStatus.Cancelled: break;
         }
     }
 
-    // Ship()、Refund()……每個方法都是同樣的四個 case
+    // Ship()……每個方法都是同樣的四個 case
 }
 ```
 
@@ -124,12 +125,14 @@ public class Order
     private IOrderState _state = new PendingState();
 
     public string StatusName => _state.GetType().Name.Replace("State", "");
+    public bool NeedsRefund { get; private set; }
 
     public void Pay() => _state.Pay(this);
     public void Ship() => _state.Ship(this);
     public void Cancel() => _state.Cancel(this);
 
     internal void TransitionTo(IOrderState next) => _state = next;
+    internal void RequestRefund() => NeedsRefund = true;
 }
 ```
 
@@ -157,22 +160,30 @@ public class PaidState : OrderStateBase
     public override void Ship(Order order) => order.TransitionTo(new ShippedState());
     public override void Cancel(Order order)
     {
-        // 退款邏輯
+        order.RequestRefund();
         order.TransitionTo(new CancelledState());
     }
 }
 
 public class ShippedState : OrderStateBase { }     // 什麼都不能做
-public class CancelledState : OrderStateBase { }   // 什麼都不能做
+public class CancelledState : OrderStateBase
+{
+    public override void Cancel(Order order) { }   // 重複取消當作成功
+}
 ```
 
-新增「退貨中」只要新增一個類別，並在 `ShippedState` 加一個 `Return` 轉換，其他狀態完全不受影響
+新增「退貨中」要新增一個類別，在 `IOrderState`、`OrderStateBase` 和 `Order` 加上 `Return` 操作，再讓 `ShippedState` 覆寫它，其他狀態類別靠基底類別的預設拒絕，完全不用動
 
 ## 持久化的提醒
 
-上面的 `_state` 是一個物件，沒辦法直接存進資料庫，實務上 Entity 還是會保留一個 `Status` 欄位（enum 或字串），載入時再依它還原成對應的狀態物件：
+上面的 `_state` 是一個物件，沒辦法直接存進資料庫，實務上 Entity 會改成只保留 `Status` 欄位（enum 或字串），每次操作時再依它還原成對應的狀態物件，轉換時改的也是 `Status`，狀態類別裡的呼叫跟著變成 `order.TransitionTo(OrderStatus.Paid)`：
 
 ```cs
+public OrderStatus Status { get; private set; } = OrderStatus.Pending;
+
+public void Pay() => From(Status).Pay(this);   // Ship、Cancel 也一樣
+internal void TransitionTo(OrderStatus next) => Status = next;
+
 private static IOrderState From(OrderStatus status) => status switch
 {
     OrderStatus.Pending => new PendingState(),
@@ -196,9 +207,11 @@ public class Order
         [(OrderStatus.Pending, OrderAction.Cancel)] = OrderStatus.Cancelled,
         [(OrderStatus.Paid, OrderAction.Ship)] = OrderStatus.Shipped,
         [(OrderStatus.Paid, OrderAction.Cancel)] = OrderStatus.Cancelled,
+        [(OrderStatus.Cancelled, OrderAction.Cancel)] = OrderStatus.Cancelled,   // 重複取消當作成功
     };
 
     public OrderStatus Status { get; private set; } = OrderStatus.Pending;
+    public bool NeedsRefund { get; private set; }
 
     private void Apply(OrderAction action)
     {
@@ -209,13 +222,19 @@ public class Order
 
     public void Pay() => Apply(OrderAction.Pay);
     public void Ship() => Apply(OrderAction.Ship);
-    public void Cancel() => Apply(OrderAction.Cancel);
+
+    public void Cancel()
+    {
+        var wasPaid = Status == OrderStatus.Paid;
+        Apply(OrderAction.Cancel);
+        if (wasPaid) NeedsRefund = true;   // 副作用放不進表格，寫在方法裡
+    }
 }
 ```
 
 - **轉換規則一眼就看完**：整張表就是狀態圖
 - **和資料庫自然對應**：`Status` 就是一個 enum 欄位
-- **每個狀態的「行為」很少**：只有轉換、沒有各自不同的邏輯時，這個做法比類別簡單得多
+- **每個狀態的「行為」很少**：幾乎只有轉換、頂多像退款這樣一兩個副作用時，這個做法比類別簡單得多
 
 **什麼時候才值得升級成 State 類別？** 當每個狀態都有大量各自不同的行為（不只是轉換），例如「已付款」狀態下要計算退款金額、「待付款」狀態下要計算逾期時間，邏輯多到塞不進表格時，才拆成類別
 
@@ -224,7 +243,7 @@ public class Order
 ## 優缺點
 
 - **單一職責**：每個狀態的規則集中在一個類別
-- **開放封閉**：新增狀態不修改既有的狀態類別
+- **接近開放封閉**：新增狀態時，只有能轉進它的狀態類別要改
 - **消除大型的條件判斷**
 - **類別數量多**：每個狀態一個類別，狀態很少時是過度設計
 - **與持久化不太搭**：狀態物件需要對應資料庫裡的欄位

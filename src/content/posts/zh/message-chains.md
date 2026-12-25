@@ -131,6 +131,8 @@ public class Customer
 }
 ```
 
+客戶還沒下過單時 `LastOrder` 是 `null`，這裡和重構前一樣會丟 `NullReferenceException`，實務上要在委派屬性裡決定怎麼處理，例如回傳 `null`
+
 **步驟 3：呼叫端只和密友說話**
 
 ```cs
@@ -148,4 +150,4 @@ public class ShippingService
 - **耦合大幅降低**：`ShippingService` 只依賴 `Customer`，不再和 `Order`、`Address` 的結構耦合
 - **封裝得到保障**：只要 `LastOrderShippingCity` 的契約不變，`Customer` 內部怎麼改都不影響 `ShippingService`
 - **符合迪米特法則**：每個物件都只和自己的密友溝通
-- **好測試也好維護**：測 `ShippingService` 時，只要準備一個 `Customer` 的城市值就好，不必組出巢狀結構
+- **好維護**：訂單或地址的結構改了，只要調整委派屬性，不過測試資料還是得組出巢狀結構，想連這個都省掉，就讓 `IsShippingToTaipei` 直接收城市字串

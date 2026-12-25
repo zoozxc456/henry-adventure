@@ -37,27 +37,44 @@ const props = withDefaults(
 幾個重點：
 
 - 必填與選填用 `?` 區分，選填的預設值用 `withDefaults` 指定，陣列或物件的預設值要用工廠函式 `() => []`，直接寫字面值會讓所有實例共用同一份參考
+- Vue 3.5 起也可以在解構時直接寫預設值：`const { label, tone = 'info', count = 0 } = defineProps<{ ... }>()`，解構出來的變數仍有響應，陣列或物件的預設值也不需要工廠函式，3.4 以前解構會失去響應，才必須用 `withDefaults`
 - `tone` 的型別是字串聯合，父元件寫 `tone="warning"` 會直接報錯，不再需要在執行期猜
 - 型別參數裡的 `boolean` 欄位，寫成 `disabled?: boolean` 時，`<Badge disabled />` 會自動被視為 `true`，這是 Vue 的 boolean casting 行為
 
 ## 用型別宣告 emits
 
-`defineEmits` 的 call signature 寫法，可以讓事件名稱與 payload 一起被檢查：
+`defineEmits` 的具名元組寫法（Vue 3.3 起），可以讓事件名稱與 payload 一起被檢查，替上面的 `Badge.vue` 加上點擊時送出的 `select` 事件：
 
 ```vue
 <script setup lang="ts">
+type Tone = 'info' | 'success' | 'danger'
+
+const props = withDefaults(
+  defineProps<{
+    label: string
+    tone?: Tone
+    count?: number
+  }>(),
+  { tone: 'info', count: 0 },
+)
+
 const emit = defineEmits<{
-  remove: [id: string]
   select: [payload: { label: string; count: number }]
 }>()
 
-function onSelect(label: string, count: number) {
-  emit('select', { label, count })
+function onClick() {
+  emit('select', { label: props.label, count: props.count })
 }
 </script>
+
+<template>
+  <button type="button" :class="['badge', `badge--${props.tone}`]" @click="onClick">
+    {{ props.label }} · {{ props.count }}
+  </button>
+</template>
 ```
 
-元組語法 `[id: string]` 表示事件的參數列表，父元件若寫 `@remove="(n: number) => ..."`，`vue-tsc` 會指出型別不符，子元件內把事件名稱拼錯（例如 `emit('removee', ...)`）也會報錯
+元組語法 `[payload: { ... }]` 表示事件的參數列表，父元件若寫 `@select="(n: number) => ..."`，`vue-tsc` 會指出型別不符，子元件內把事件名稱拼錯（例如 `emit('selectt', ...)`）也會報錯
 
 ## 父元件使用
 
@@ -80,11 +97,11 @@ function onSelect(p: { label: string; count: number }) {
 
 ## defineModel：雙向綁定的語法糖
 
-`v-model` 本質上是 `modelValue` 加上 `update:modelValue` 事件的組合，Vue 3.4 起的 `defineModel` 把這層包裝省下來：
+元件上的 `v-model` 本質上是 `modelValue` 加上 `update:modelValue` 事件的組合，Vue 3.4 起的 `defineModel` 把這層包裝省下來：
 
 ```vue
 <script setup lang="ts">
-const open = defineModel<boolean>('open', { default: false })
+const open = defineModel<boolean>('open', { required: true })
 </script>
 
 <template>
@@ -94,7 +111,7 @@ const open = defineModel<boolean>('open', { default: false })
 </template>
 ```
 
-父元件用 `<Panel v-model:open="isOpen" />` 即可，`open` 的型別會自動對應到 `isOpen` 的型別，`defineModel` 回傳的是一個 ref，所以在子元件內直接賦值就會通知父元件，不需要手動 `emit('update:open', ...)`
+父元件用 `<Panel v-model:open="isOpen" />` 即可，`isOpen` 的型別必須符合這裡宣告的 `boolean`，否則 `vue-tsc` 會報錯，`defineModel` 回傳的是一個 ref，所以在子元件內直接賦值就會通知父元件，不需要手動 `emit('update:open', ...)`，這裡用 `required` 而不是 `default: false`，因為父元件綁的 ref 是 `undefined` 時，預設值只會出現在子元件，兩邊會不同步
 
 ## 泛型元件：型別隨資料流進來
 
@@ -130,7 +147,7 @@ defineEmits<{
 
 ## 與 composable 的型別銜接
 
-元件內接收的 props 如果要傳給 composable，參數型別應該用 `MaybeRefOrGetter<T>`（見 [Vue 系列的 Composable 設計](/posts/vue-composables-patterns/)），這樣父元件傳入普通值、ref 或 getter 都能使用，元件內部再用 `toValue` 取值
+元件收到的 props 如果要傳給 composable，composable 的參數型別應該用 `MaybeRefOrGetter<T>`（見 [Vue 系列的 Composable 設計](/posts/vue-composables-patterns/)），內部再用 `toValue` 取值，呼叫時要傳 getter：`useUser(() => props.id)`，直接寫 `useUser(props.id)` 只會傳入當下的值，之後 props 改變也不會更新
 
 ## 工具鏈：vue-tsc
 
@@ -156,13 +173,13 @@ defineEmits<{
 ## 常見陷阱
 
 - **把 props 直接改掉**：props 是唯讀的，子元件要改值應該用 `defineModel` 或 emit 事件讓父元件決定
-- **`defineProps` 的型別參數不能引用外部的變數**：編譯器需要在編譯時看見完整的型別，所以型別要寫在 `defineProps` 旁邊，或從其他檔案 `import type`
-- **陣列或物件的預設值要用工廠函式**：`default: () => []` 每次建立元件都會拿到新陣列，直接寫 `default: []` 會讓所有實例共用同一份參考
-- **忘了選填欄位的預設值**：`count?: number` 沒有預設值時，值是 `undefined`，在模板中直接相加會得到 `NaN`，要用 `withDefaults` 補上
+- **`defineProps` 的型別參數不是什麼型別都能放**：編譯器只從語法樹推導，同檔的型別與 `import type`（Vue 3.3 起）都可以，但整包 props 不能是條件型別這類需要型別運算的寫法，另外，`withDefaults` 的預設值不能引用 `<script setup>` 裡宣告的區域變數，字面值常數除外
+- **`withDefaults` 裡陣列或物件的預設值要用工廠函式**：`items: () => []` 每次建立元件都會拿到新陣列，直接寫 `items: []` 會讓所有實例共用同一份參考
+- **忘了選填欄位的預設值**：`count?: number` 沒有預設值時，值是 `undefined`，在模板中直接相加會得到 `NaN`，要用 `withDefaults` 或解構預設值補上
 
 ## 自我檢查
 
-- 能說出 `withDefaults` 與直接寫預設值的差別嗎
+- 能說出 `withDefaults` 與 Vue 3.5 解構時直接寫預設值的差別嗎
 - 能寫出一個事件，型別是 payload 物件的 `defineEmits` 嗎
 - 能解釋 `defineModel` 替代了哪一組手寫的程式碼嗎
 - 能說出為什麼列表元件適合用 `generic` 而不是寫死成某一型別嗎
