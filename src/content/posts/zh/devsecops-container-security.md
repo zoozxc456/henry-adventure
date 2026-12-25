@@ -4,6 +4,7 @@ description: "把安全檢查搬到每天用的流程裡：SAST、DAST、SCA、S
 pubDate: 2026-11-06
 tags: [devsecops, container, trivy, security]
 series: architect-handbook
+draft: true
 seriesOrder: 17
 ---
 

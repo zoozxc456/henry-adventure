@@ -4,6 +4,7 @@ description: "容器不是輕量級 VM，而是被隔離的 Linux 進程，這�
 pubDate: 2026-11-06
 tags: [docker, containers, dotnet, devops]
 series: architect-handbook
+draft: true
 seriesOrder: 7
 ---
 

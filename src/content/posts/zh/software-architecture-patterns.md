@@ -4,6 +4,7 @@ description: "程式碼為什麼越寫越難改：從 SOLID 與 Code Smell、設
 pubDate: 2026-11-06
 tags: [architecture, solid, resilience, service-mesh]
 series: architect-handbook
+draft: true
 seriesOrder: 18
 ---
 

@@ -4,6 +4,7 @@ description: "PostgreSQL 調校最常碰的三件事：記憶體參數、MVCC �
 pubDate: 2026-11-06
 tags: [postgresql, database, performance]
 series: architect-handbook
+draft: true
 seriesOrder: 9
 ---
 

@@ -4,6 +4,7 @@ description: "微服務之間需要一條事件高速公路，這篇拆解 Kafka
 pubDate: 2026-11-06
 tags: [kafka, event-driven, dotnet, architecture]
 series: architect-handbook
+draft: true
 seriesOrder: 8
 ---
 

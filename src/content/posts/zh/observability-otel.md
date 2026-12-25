@@ -4,6 +4,7 @@ description: "系統出事時，能多快回答哪裡壞了、為什麼壞：從
 pubDate: 2026-11-06
 tags: [observability, opentelemetry, prometheus, devops]
 series: architect-handbook
+draft: true
 seriesOrder: 15
 ---
 

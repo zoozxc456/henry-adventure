@@ -4,6 +4,7 @@ description: "程式碼合併之後，怎麼安全又可重複地送上線：釐
 pubDate: 2026-11-06
 tags: [cicd, github-actions, devops, deployment]
 series: architect-handbook
+draft: true
 seriesOrder: 14
 ---
 

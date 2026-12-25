@@ -4,6 +4,7 @@ description: "查詢為什麼慢、連線為什麼爆、表為什麼大到難維
 pubDate: 2026-11-06
 tags: [postgresql, database, performance, devops]
 series: architect-handbook
+draft: true
 seriesOrder: 11
 ---
 

@@ -4,6 +4,7 @@ description: "「是不是 DNS 的問題？」幾乎每次事故都會被問一�
 pubDate: 2026-11-06
 tags: [dns, network, kubernetes, devops]
 series: architect-handbook
+draft: true
 seriesOrder: 5
 ---
 

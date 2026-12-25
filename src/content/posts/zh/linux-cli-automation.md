@@ -4,6 +4,7 @@ description: "維運每天只做三件事：搞懂系統怎麼運作、把重複
 pubDate: 2026-11-06
 tags: [linux, bash, systemd, devops]
 series: architect-handbook
+draft: true
 seriesOrder: 4
 ---
 

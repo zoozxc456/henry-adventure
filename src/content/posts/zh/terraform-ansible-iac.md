@@ -4,6 +4,7 @@ description: "為什麼伺服器不該再手動設定：用 Terraform 把資源�
 pubDate: 2026-11-06
 tags: [terraform, ansible, iac, devops]
 series: architect-handbook
+draft: true
 seriesOrder: 13
 ---
 

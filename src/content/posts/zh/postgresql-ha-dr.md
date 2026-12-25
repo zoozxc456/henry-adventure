@@ -4,6 +4,7 @@ description: "資料庫的可靠性只看兩個數字：掉多少資料、多久
 pubDate: 2026-11-06
 tags: [postgresql, database, high-availability, devops]
 series: architect-handbook
+draft: true
 seriesOrder: 10
 ---
 

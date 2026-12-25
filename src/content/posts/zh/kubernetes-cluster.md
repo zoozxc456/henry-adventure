@@ -4,6 +4,7 @@ description: "從 Control Plane 與 Worker Node 的分工、一次 kubectl apply
 pubDate: 2026-11-06
 tags: [kubernetes, devops, container, infrastructure]
 series: architect-handbook
+draft: true
 seriesOrder: 12
 ---
 

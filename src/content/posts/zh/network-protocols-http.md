@@ -4,6 +4,7 @@ description: "一個 HTTPS 請求怎麼穿越網路？這篇從 OSI 與 TCP/IP �
 pubDate: 2026-11-06
 tags: [network, http, tls, nginx]
 series: architect-handbook
+draft: true
 seriesOrder: 6
 ---
 

@@ -4,6 +4,7 @@ description: "系統撐得住多少流量、機房掛了多久能恢復、團隊
 pubDate: 2026-11-06
 tags: [load-testing, capacity, disaster-recovery, engineering]
 series: architect-handbook
+draft: true
 seriesOrder: 19
 ---
 

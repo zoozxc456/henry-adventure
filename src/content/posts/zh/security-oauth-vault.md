@@ -4,6 +4,7 @@ description: "三道防線：你是誰與能做什麼（OAuth 2.0 的 PKCE 流�
 pubDate: 2026-11-06
 tags: [security, oauth, vault, kubernetes]
 series: architect-handbook
+draft: true
 seriesOrder: 16
 ---
 
