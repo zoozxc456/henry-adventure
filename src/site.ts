@@ -42,6 +42,54 @@ export const SERIES: Record<string, { total: number; title: Record<Lang, string>
       en: 'The 22 GoF patterns, each starting from C# code that hurts and broken down with 5W1H, including when not to use it.',
     },
   },
+  vue: {
+    total: 12,
+    title: { zh: 'Vue 從入門到實戰', en: 'Vue from First Steps to Production' },
+    blurb: {
+      zh: '從 Vue 是什麼、Vue 2 的 Options API，一路讀到 Vue 3 的響應式原理、Composable、Pinia、效能與測試',
+      en: 'From what Vue is and the Vue 2 Options API to Vue 3 reactivity, composables, Pinia, performance and testing.',
+    },
+  },
+  'frontend-lang': {
+    total: 5,
+    title: { zh: 'JavaScript 與 TypeScript', en: 'JavaScript and TypeScript' },
+    blurb: {
+      zh: '事件迴圈、非同步、型別收窄、泛型與執行期驗證，把前端語言層面最容易踩的坑一個一個拆開',
+      en: 'The event loop, async patterns, narrowing, generics and runtime validation: the language-level traps of frontend work.',
+    },
+  },
+  'frontend-browser': {
+    total: 8,
+    title: { zh: '瀏覽器與 CSS', en: 'The Browser and CSS' },
+    blurb: {
+      zh: '從渲染管線、事件與儲存、CORS，到 Flexbox、Grid、Cascade Layers 與設計系統的 token',
+      en: 'From the rendering pipeline, events, storage and CORS to Flexbox, Grid, cascade layers and design tokens.',
+    },
+  },
+  'frontend-performance': {
+    total: 4,
+    title: { zh: '前端效能與渲染', en: 'Frontend Performance and Rendering' },
+    blurb: {
+      zh: 'SSR 與 CSR 的渲染選型、Vite 建構、圖片優化，以及用 DevTools 和 RUM 找出 LCP 與 INP 的瓶頸',
+      en: 'SSR vs CSR, Vite builds, image optimization, and finding LCP and INP bottlenecks with DevTools and RUM.',
+    },
+  },
+  'frontend-security-a11y': {
+    total: 4,
+    title: { zh: '前端安全與無障礙', en: 'Frontend Security and Accessibility' },
+    blurb: {
+      zh: 'XSS、CSP、CSRF 與 Cookie 的 SameSite，加上語意化 HTML、鍵盤操作、ARIA 與焦點管理',
+      en: 'XSS, CSP, CSRF and SameSite cookies, plus semantic HTML, keyboard support, ARIA and focus management.',
+    },
+  },
+  'frontend-quality': {
+    total: 4,
+    title: { zh: '前端套件、測試與部署', en: 'Frontend Packages, Testing and Delivery' },
+    blurb: {
+      zh: '套件管理器與依賴安全、測試策略、Playwright 端對端測試，以及靜態資源的快取與 CDN 發布',
+      en: 'Package managers and dependency safety, testing strategy, Playwright end-to-end tests, and caching and CDN delivery.',
+    },
+  },
   'architect-handbook': {
     total: 19,
     title: { zh: '全棧與 DevOps 架構師修煉手冊', en: 'Full-Stack & DevOps Architect Handbook' },

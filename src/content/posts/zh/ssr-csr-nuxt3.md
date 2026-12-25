@@ -3,8 +3,8 @@ title: SSR 還是 CSR？渲染模式選型與 Nuxt 3 混合渲染
 description: "首屏慢、SEO 抓不到、伺服器又不想太貴，這篇從 Web 渲染演進講起，拆解 CSR、SSR、Hydration 的運作，再用 Nuxt 3 的 routeRules 做路由級的混合渲染與選型決策"
 pubDate: 2026-11-06
 tags: [nuxt, vue, frontend, seo]
-series: architect-handbook
-seriesOrder: 2
+series: frontend-performance
+seriesOrder: 1
 ---
 
 行銷部門說商品頁分享到 LINE 沒有縮圖，SEO 顧問說爬蟲抓到的是空白頁，結果一查，整個電商前台是純 SPA，這種事 Henry 遇過不只一次，渲染模式不是前端的私事，它直接決定 SEO、首屏速度和伺服器帳單

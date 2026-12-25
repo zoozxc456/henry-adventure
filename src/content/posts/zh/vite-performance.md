@@ -3,8 +3,8 @@ title: Vite 與前端效能優化：從建構工具到 Core Web Vitals
 description: "為什麼 Vite 啟動比 Webpack 快？Code Splitting 和 Lazy Loading 底層靠什麼？這篇拆解建構工具的差異，再用 LCP、INP、CLS 三個指標整理實戰優化策略"
 pubDate: 2026-11-06
 tags: [vite, frontend, performance]
-series: architect-handbook
-seriesOrder: 3
+series: frontend-performance
+seriesOrder: 2
 ---
 
 Henry 接手過一個 Webpack 專案，改一行 CSS 要等十幾秒才看得到結果，換成 Vite 之後幾乎是存檔就更新，開發體驗（DX）和使用者體驗（UX）其實都是效能問題，這篇從建構工具講到 Core Web Vitals

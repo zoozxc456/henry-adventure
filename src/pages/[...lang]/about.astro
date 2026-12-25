@@ -17,7 +17,7 @@ const stacks = [
   ['C# / .NET', 'PostgreSQL', 'Docker'],
   ['Flutter'],
 ];
-const seriesIcons = ['code', 'layers', 'layers', 'server'];
+const seriesIcons: Record<string, string> = { 'code-smells': 'code', ddd: 'layers', 'design-patterns': 'layers', frontend: 'globe', 'architect-handbook': 'server' };
 const c = {
   zh: {
     title: '關於我',
@@ -99,7 +99,9 @@ const contacts = [
   { label: 'GitHub', href: github },
   { label: 'RSS', href: `${LANGS[lang].prefix}/rss.xml` },
 ];
-const topics = Object.values(SERIES).map((s, i) => ({ icon: seriesIcons[i], name: s.title[lang], text: s.blurb[lang] }));
+const topics = Object.entries(SERIES)
+  .filter(([k]) => seriesParts(allPosts, k).length)
+  .map(([k, s]) => ({ icon: seriesIcons[k], name: s.title[lang], text: s.blurb[lang] }));
 
 const url = new URL(`${LANGS[lang].prefix}/about/`, SITE.url).href;
 const jsonLd = [

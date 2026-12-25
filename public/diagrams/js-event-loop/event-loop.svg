@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 640 230" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="event-loop-title event-loop-desc" id="event-loop-root">
+        <title id="event-loop-title">事件迴圈的一輪</title>
+        <desc id="event-loop-desc">Call Stack 清空後先清空全部 microtask，必要時渲染畫面，再從 macrotask 佇列取下一個任務</desc>
+        <defs>
+      <style>@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500;600&amp;family=Noto+Serif:ital@0;1&amp;family=Noto+Sans+KR:wght@400;500;600&amp;family=Noto+Serif+KR:wght@400&amp;family=Noto+Sans+TC:wght@400;500;600&amp;family=Noto+Serif+TC:wght@400&amp;display=swap');
+      #event-loop-root { --color-paper: #f6f5ea; --color-ink: #17261f; --color-muted: #4b5a50; --color-accent: #1f5c8f; --font-sans: 'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', 'Noto Serif TC', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #event-loop-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #event-loop-root .diagram-container { width: 100%; overflow-x: auto; }
+      @media print {
+#event-loop-root .diagram-container { overflow-x: visible; }
+}</style>
+          <marker id="event-loop-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4b5a50"/></marker>
+          <marker id="event-loop-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#1f5c8f"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#f6f5ea"/>
+        <path d="M 200,68 L 235,68" fill="none" stroke="#1f5c8f" stroke-width="1.2" marker-end="url(#event-loop-arrow-accent)"/>
+        <path d="M 405,68 L 440,68" fill="none" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#event-loop-arrow)"/>
+        <path d="M 525,96 L 525,178 L 405,178" fill="none" stroke="#4b5a50" stroke-width="1.2" marker-end="url(#event-loop-arrow)"/>
+        <path d="M 235,178 L 115,178 L 115,96" fill="none" stroke="#1f5c8f" stroke-width="1.2" marker-end="url(#event-loop-arrow-accent)"/>
+        <rect x="206.0" y="52" width="22" height="12" rx="2" fill="#f6f5ea"/><text x="217" y="61" fill="#56645a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">空了</text>
+        <rect x="411.0" y="52" width="22" height="12" rx="2" fill="#f6f5ea"/><text x="422" y="61" fill="#56645a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">清空</text>
+        <rect x="511.0" y="132" width="28" height="12" rx="2" fill="#f6f5ea"/><text x="525" y="141" fill="#56645a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">下一輪</text>
+        <rect x="101.0" y="132" width="28" height="12" rx="2" fill="#f6f5ea"/><text x="115" y="141" fill="#56645a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">取一個</text>
+        <rect x="30" y="40" width="170" height="56" rx="6" fill="#f6f5ea"/><rect x="30" y="40" width="170" height="56" rx="6" fill="#1f5c8f" stroke="#1f5c8f" stroke-width="1.2" fill-opacity="0.08"/>
+        <text x="115.0" y="66.0" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">Call Stack</text><text x="115.0" y="81.0" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">執行同步程式碼</text>
+        <rect x="235" y="40" width="170" height="56" rx="6" fill="#f6f5ea"/><rect x="235" y="40" width="170" height="56" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="320.0" y="66.0" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">Microtask 佇列</text><text x="320.0" y="81.0" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Promise.then / queueMicrotask</text>
+        <rect x="440" y="40" width="170" height="56" rx="6" fill="#f6f5ea"/><rect x="440" y="40" width="170" height="56" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="525.0" y="66.0" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">渲染</text><text x="525.0" y="81.0" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">必要時更新畫面</text>
+        <rect x="235" y="150" width="170" height="56" rx="6" fill="#f6f5ea"/><rect x="235" y="150" width="170" height="56" rx="6" fill="#ffffff" stroke="#17261f" stroke-width="1"/>
+        <text x="320.0" y="176.0" fill="#17261f" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">Macrotask 佇列</text><text x="320.0" y="191.0" fill="#4b5a50" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">setTimeout / 事件 / I/O</text>
+      </svg>
