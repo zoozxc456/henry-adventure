@@ -1,6 +1,6 @@
 ---
 title: SSR 還是 CSR？渲染模式選型與 Nuxt 4 混合渲染
-description: "首屏慢、SEO 抓不到、伺服器又不想太貴，這篇從 Web 渲染演進講起，拆解 CSR、SSR、Hydration 的運作，再用 Nuxt 4 的 routeRules 做路由級的混合渲染與選型決策"
+description: "首屏慢、SEO 抓不到、伺服器又不想太貴，這篇從 Web 渲染演進講起，拆解 CSR、SSR、Hydration 的運作，再用 Nuxt 4 的 routeRules 做路由級的混合渲染與選型決策，已經上線的 SPA 該改到什麼程度也一併比較"
 pubDate: 2026-11-06
 tags: [nuxt, vue, frontend, seo]
 series: frontend-performance
@@ -113,6 +113,8 @@ useSeoMeta({
 
 > 本篇以 Nuxt 4 為準，Nuxt 3 已在 2026 年 7 月 31 日終止支援，不再有安全修補，另外，Nuxt 4 的 `pending` 只在請求進行中為 `true`，要分辨 `idle`、`success`、`error` 時用 `status`
 
+一個頁面要組合多個請求，或某些資料只想在瀏覽器抓，見 [Nuxt 資料取得](/posts/nuxt3-data-fetching/)
+
 ## How：用 routeRules 做混合渲染
 
 現代框架已經不是「全站 SSR」或「全站 CSR」二選一，而是 Hybrid Rendering，常見的幾種模式：
@@ -167,6 +169,59 @@ export default defineNuxtConfig({
   <figcaption>從 SEO 需求開始問，四個問題走到五種渲染模式</figcaption>
 </figure>
 
+## When：已經上線的 SPA 怎麼改
+
+決策樹假設專案還沒開始，如果和開頭的案例一樣，手上是一個運作中的 SPA，不需要為了幾個分享頁重寫整站，先確認缺的是什麼，再從成本最低的開始：
+
+| 做法 | 解決什麼 | 代價 |
+| --- | --- | --- |
+| 1. 只補分享用的 meta | 社群分享縮圖與標題 | 後端多一個端點 |
+| 2. 公開頁預渲染 | 分享、SEO、首屏 | 內容更新要重新建置 |
+| 3. 公開頁獨立成 Nuxt | 分享、SEO、首屏、即時資料 | 兩個專案，登入與樣式要共用 |
+| 4. 整站遷移 | 同上，且只剩一套程式 | 每一頁都要處理 SSR 相容 |
+
+- **只有分享縮圖不對**：做第 1 項就停，Googlebot 多半能執行 JavaScript，頁面內容不一定要動
+- **公開頁少、幾天才改一次**（官網、說明文件）：第 2 項
+- **公開頁多、內容常變**（商品、文章）：第 3 項，反向代理把 `/products/` 轉給 Nuxt，後台路徑維持原本的 SPA
+- **公開頁和登入後的頁面共用大量元件**，拆兩個專案反而重複：才考慮第 4 項
+
+第 1 項不需要動前端，由後端在回傳 `index.html` 之前把 meta 填進去，先在 `index.html` 的 `<head>` 放一個 `<!--share-meta-->` 記號，以 ASP.NET Core 為例：
+
+```csharp
+using System.Text.Encodings.Web;
+
+app.MapGet("/products/{id:int}", async (int id, ProductRepository products, IWebHostEnvironment env) =>
+{
+    var html = await File.ReadAllTextAsync(Path.Combine(env.WebRootPath, "index.html"));
+    var product = await products.FindAsync(id);
+    if (product is null) return Results.Content(html, "text/html; charset=utf-8", statusCode: 404);
+
+    var encoder = HtmlEncoder.Default; // 商品名稱是資料，不編碼就是 XSS 漏洞
+    var meta = $"""
+        <meta property="og:title" content="{encoder.Encode(product.Name)}">
+        <meta property="og:image" content="{encoder.Encode(product.ImageUrl)}">
+        """;
+    return Results.Content(html.Replace("<!--share-meta-->", meta), "text/html; charset=utf-8");
+});
+
+app.MapFallbackToFile("index.html"); // 其他路由照舊交給 SPA
+```
+
+所有訪客拿到的 HTML 都一樣，不用判斷是不是爬蟲，附帶的好處是不存在的商品會回真正的 404，而不是 200 的空殼，前端若放在純靜態主機、沒有後端可以改，同樣的替換可以放在 CDN 的邊緣函式
+
+選第 4 項也可以逐頁進行，先讓所有路由維持 CSR，處理好一頁再打開一頁：
+
+```ts
+export default defineNuxtConfig({
+  routeRules: {
+    '/**': { ssr: false }, // 預設維持原本的 SPA 行為
+    '/products/**': { ssr: true }, // 已確認相容 SSR 的頁面
+  },
+})
+```
+
+不要把最外層的 `ssr` 設成 `false` 再逐頁打開，用 Nuxt 4.4 實測，全域關掉之後，`routeRules` 裡的 `ssr: true` 不會生效，商品頁拿到的仍是空殼
+
 ## Where：三個落地建議
 
 - **混合渲染是現代解答**：C 端商品頁走 SWR，需要即時資料的頁面走 SSR，權限嚴格的 B 端後台關掉 SSR，資源和效能兩邊都顧到
@@ -179,5 +234,6 @@ export default defineNuxtConfig({
 - 列出兩種會造成 Hydration Mismatch 的寫法，以及怎麼修
 - `useFetch` 為什麼不會在瀏覽器重複打一次 API？
 - 一個同時有官網、商品頁、會員後台的專案，`routeRules` 你會怎麼配？
+- 一個已上線的 SPA 只有分享縮圖不對，最小的改法是什麼？什麼情況才值得整站遷移？
 
 頁面怎麼渲染決定了，[下一篇](/posts/vite-performance/)來看建構工具和效能指標，把首屏再壓快一點

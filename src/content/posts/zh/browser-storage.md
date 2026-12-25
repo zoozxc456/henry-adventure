@@ -1,6 +1,6 @@
 ---
 title: 瀏覽器儲存機制：Cookie、localStorage、sessionStorage 與 IndexedDB 怎麼選
-description: "使用者的登入狀態、主題偏好與離線資料應該存在哪裡？Cookie 會隨每個請求一起送出，localStorage 是同步 API，IndexedDB 又能存多少？這篇比較四種儲存機制的差異，並用可以測試的封裝函式處理配額與壞掉的資料"
+description: "使用者的登入狀態、主題偏好與離線資料應該存在哪裡？Cookie 會隨每個請求一起送出，localStorage 是同步 API，IndexedDB 又能存多少？在一個分頁登出，其他分頁怎麼同步？這篇比較四種儲存機制的差異，並用可以測試的封裝函式處理配額與壞掉的資料"
 pubDate: 2026-12-21
 tags: [browser, storage, security]
 series: frontend-browser
@@ -18,7 +18,7 @@ seriesOrder: 3
 | Cookie | 每個約 4 KB | 由 `Expires` 或 `Max-Age` 決定，都沒設就是瀏覽器關閉時清除 | 可以，除非設定 `HttpOnly` | 會，符合條件的請求都會帶上 | 登入的 session，伺服器需要知道的狀態 |
 | localStorage | 通常 5 MB 左右 | 沒有到期日，但可能被瀏覽器清除 | 可以 | 不會 | 主題、語言等小型偏好 |
 | sessionStorage | 通常 5 MB 左右 | 分頁關閉即清除 | 可以 | 不會 | 單一分頁的暫存狀態 |
-| IndexedDB | 依瀏覽器與磁碟空間而定，遠大於前三者 | 沒有到期日，但可能被瀏覽器清除 | 可以，但是非同步 API | 不會 | 大量結構化資料、離線快取 |
+| IndexedDB | 依瀏覽器與磁碟空間而定，遠大於前三者 | 沒有到期日，但可能被瀏覽器清除 | 可以，但是非同步 API | 不會 | 大量結構化資料、需要離線查詢的資料 |
 
 容量數字依瀏覽器與版本而異，寫程式時不要把它當成保證，應該處理寫入失敗的情況
 
@@ -76,6 +76,8 @@ export function writeJSON(key: string, value: unknown): boolean {
 
 `readJSON` 中的 `as T` 只是型別斷言，並不驗證資料內容，如果資料結構可能改變，應該像[執行期驗證](/posts/ts-runtime-validation/)那篇說的，用型別守衛檢查，`writeJSON` 回傳 `false` 讓呼叫端可以決定要提示使用者，還是忽略這次儲存
 
+在 Nuxt 這類 SSR 專案裡，伺服器拿不到使用者的 `localStorage`，`readJSON` 只會回傳預設值，不會報錯，但瀏覽器讀到的是真正的資料，兩邊畫面就對不上，處理方式見 [Pinia Store 設計](/posts/pinia-store-design/)的 `skipHydrate`
+
 下面的測試模擬配額錯誤與壞掉的 JSON：
 
 ```ts
@@ -95,6 +97,30 @@ it('readJSON 遇到壞掉的 JSON 回傳 fallback', () => {
 })
 ```
 
+## 多分頁同步：storage 事件
+
+localStorage 由同來源的所有分頁共享，但共享的只有資料，畫面不會自己更新，使用者在 A 分頁切成深色主題，B 分頁仍是亮色，直到重新整理才會變，要即時同步，就在每個分頁監聽 `storage` 事件：
+
+```ts
+window.addEventListener('storage', (event) => {
+  if (event.key === 'theme') applyTheme(event.newValue)
+  if (event.key === 'logout-at') location.assign('/login')
+})
+
+// 登出成功後，通知其他分頁
+export function broadcastLogout() {
+  localStorage.setItem('logout-at', String(Date.now()))
+}
+```
+
+`applyTheme` 是專案自己切換主題的函式，做法見[設計系統的 Design Tokens](/posts/design-system-tokens/)，有三個行為要先知道，都在瀏覽器實測過：
+
+- **寫入的分頁自己不會收到**：A 分頁寫入，只有其他分頁會觸發，所以 A 分頁要自己更新畫面，不能只靠這個事件
+- **值沒有改變就不會觸發**：連續兩次寫入相同的值，第二次沒有事件，這是登出訊號要寫入時間、而不是固定寫 `true` 的原因
+- **`clear()` 的 `key` 是 `null`**：整個清空時不會逐一列出被刪掉的 key，`newValue` 為 `null` 則代表這個 key 被刪除
+
+登入狀態放在 `HttpOnly` Cookie 時，登出是由伺服器讓 session 失效，`logout-at` 只是叫其他分頁離開目前的畫面，免得留著前一個使用者的資料，它不是安全機制，只想通知、不需要留下資料時，也可以用 `BroadcastChannel`，它同樣不會通知送出訊息的那一方
+
 ## 無痕模式與隱私設定
 
 在某些瀏覽器的無痕模式或隱私設定下，`localStorage` 的寫入可能直接失敗，或是頁面關閉後就被清除，這就是為什麼 `writeJSON` 不能假設寫入一定成功，把儲存當成「盡力而為的快取」，而不是可靠的資料庫，設計會穩定很多
@@ -103,10 +129,13 @@ it('readJSON 遇到壞掉的 JSON 回傳 fallback', () => {
 
 IndexedDB 是非同步的資料庫，容量大，支援索引與查詢，當資料量大到 localStorage 放不下，或是需要離線時能查詢、修改大量資料，才值得引入它，它的 API 比較繁瑣，通常會搭配 Promise 包裝的函式庫使用，只為了存幾個設定值用 IndexedDB 是過度設計
 
+想離線保存的如果是頁面、CSS、圖片這類檔案，不要把回應塞進 IndexedDB，那是 Cache API 的工作，它直接以「請求對應回應」的形式保存，再由 Service Worker 攔截請求、從快取回覆，分工是：**請求與回應用 Cache API，要查詢與修改的結構化資料用 IndexedDB**，一個能離線使用的應用通常兩個都會用到
+
 ## 常見陷阱
 
 - **把 access token 存進 localStorage**：任何能執行的 XSS 都可以讀取，這是最常見的安全問題之一
 - **把大型資料塞進 localStorage**：同步 API 會卡住主執行緒，且很快就會超過配額
+- **以為寫進 localStorage，其他分頁的畫面就會更新**：資料共享，畫面不會，要監聽 `storage` 事件
 - **以為 sessionStorage 能跨分頁共享**：每個分頁有自己的 sessionStorage，新開的分頁通常是空的，由 `window.open` 等保留 `opener` 的方式開啟時，會先複製一份，之後各自獨立
 - **Cookie 超過約 4 KB 會被忽略**：單一 Cookie 超過大小限制時瀏覽器會直接忽略它，不會報錯，Cookie 只適合放小型的識別資料
 
@@ -115,4 +144,5 @@ IndexedDB 是非同步的資料庫，容量大，支援索引與查詢，當資�
 - 能說明登入憑證為什麼應該放在 `HttpOnly` Cookie，而不是 localStorage 嗎
 - 能比較 localStorage 與 sessionStorage 在有效期限上的差別嗎
 - 能解釋為什麼 `writeJSON` 要回傳成功與否，而不是假設一定成功嗎
-- 能說出 IndexedDB 適合與不適合的情境嗎
+- 能說明 `storage` 事件會在哪些分頁觸發嗎
+- 能說出 IndexedDB 適合與不適合的情境，以及它和 Cache API 的分工嗎

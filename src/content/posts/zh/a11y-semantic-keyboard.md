@@ -1,6 +1,6 @@
 ---
 title: 無障礙入門：語意化 HTML、鍵盤操作與 focus 的可見性
-description: "為什麼用 div 寫的按鈕對螢幕閱讀器與鍵盤使用者都是壞的？語意化 HTML 能省下多少 ARIA？自訂元件要怎麼補上鍵盤操作？這篇用一個可以在 jsdom 執行的範例，說明無障礙的基礎：先用對的元素，再補必要的互動"
+description: "為什麼用 div 寫的按鈕對螢幕閱讀器與鍵盤使用者都是壞的？語意化 HTML 能省下多少 ARIA？自訂元件要怎麼補上鍵盤操作？現有的網站要怎麼檢查？這篇用一個可以在 jsdom 執行的範例，說明無障礙的基礎：先用對的元素，再補必要的互動"
 pubDate: 2026-12-21
 tags: [accessibility, html, frontend]
 series: frontend-security-a11y
@@ -25,7 +25,7 @@ seriesOrder: 3
 
 原生的 `<button>` 免費提供了四樣東西：可以用 Tab 聚焦、按 Enter 或空白鍵會觸發點擊、螢幕閱讀器會報出「按鈕」的角色、用 `type` 屬性控制是否送出表單（沒寫時預設為 `submit`），`div` 要全部自己補，而且很容易漏掉其中一兩個
 
-其他常見的對應：導覽用 `<nav>`，主要內容用 `<main>`，標題用 `<h1>` 到 `<h6>` 按層級排列，清單用 `<ul>` 或 `<ol>`，表單欄位搭配 `<label>`，這些元素讓螢幕閱讀器能快速跳到需要的區塊，使用者不必逐字聽完整頁
+其他常見的對應：導覽用 `<nav>`，主要內容用 `<main>`，標題用 `<h1>` 到 `<h6>` 按層級排列，清單用 `<ul>` 或 `<ol>`，表單欄位搭配 `<label>`（錯誤訊息與送出失敗的處理見[無障礙表單](/posts/a11y-forms/)），這些元素讓螢幕閱讀器能快速跳到需要的區塊，使用者不必逐字聽完整頁
 
 ## 必要時才自己補互動
 
@@ -81,7 +81,47 @@ button:focus-visible {
 
 ## 跳過導覽連結
 
-頁面的導覽列通常有很多連結，鍵盤使用者每次進入頁面都要按很多次 Tab 才能到主要內容，在頁面最前面放一個「跳到主要內容」的連結，平時隱藏、聚焦時才顯示，可以省下這些操作
+頁面的導覽列通常有很多連結，鍵盤使用者每次進入頁面都要按很多次 Tab 才能到主要內容，在頁面最前面放一個「跳到主要內容」的連結，平時隱藏、聚焦時才顯示，可以省下這些操作：
+
+```html
+<a class="skip-link" href="#main">跳到主要內容</a>
+<nav>...</nav>
+<main id="main" tabindex="-1">...</main>
+```
+
+```css
+.skip-link { position: absolute; top: 8px; left: 8px; padding: 8px 16px; background: #fff; }
+.skip-link:not(:focus) { transform: translateY(-200%); }
+```
+
+隱藏的方式是移到畫面外，不能用 `display: none` 或 `visibility: hidden`，那會讓它完全不能聚焦，Tab 永遠到不了，`<main>` 的 `tabindex="-1"` 則讓它能接收焦點，之後按 Tab 就從主要內容往下走
+
+## 檢查現有的網站
+
+三個步驟由快到慢，挑一條主要流程（例如登入到送出訂單）開始，不要一次檢查全站：
+
+1. **自動檢測**：抓得到缺少 label、對比不足、錯誤的 ARIA 這類固定規則的問題，瀏覽器裡用 Lighthouse 或 axe DevTools 擴充功能，每頁幾秒
+2. **只用鍵盤走一次**：把滑鼠放一邊，用 Tab、Shift+Tab、Enter、空白鍵與 Escape 走完流程，每一步都問：看得到焦點嗎、順序合理嗎、會不會卡在某處出不來
+3. **用螢幕閱讀器聽一次**：macOS 按 Command+F5 開 VoiceOver，Windows 按 Win+Ctrl+Enter 開朗讀程式，閉上眼睛聽，按鈕有沒有名稱、送出後知不知道結果
+
+第一步可以放進 CI，已經有 [Playwright](/posts/playwright-e2e/) 的話，加上 `@axe-core/playwright` 就能在每次發佈前擋下新增的問題：
+
+```ts
+import { test, expect } from '@playwright/test'
+import AxeBuilder from '@axe-core/playwright'
+
+test('訂單頁沒有可自動偵測的無障礙問題', async ({ page }) => {
+  await page.goto('/orders')
+  const results = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+    .analyze()
+  expect(results.violations).toEqual([])
+})
+```
+
+既有網站第一次跑通常會有一長串，先用 `.include('#order-form')` 限定在正在改的區塊，修完一塊再擴大，否則測試永遠是紅的，沒有人會看
+
+自動檢測全部通過不等於無障礙，它看得出圖片有沒有 `alt`，看不出 `alt` 寫得對不對，也不知道 Tab 順序合不合邏輯，[Playwright 的文件](https://playwright.dev/docs/accessibility-testing)同樣提醒要搭配人工檢查，所以後兩步省不掉
 
 ## 常見陷阱
 
@@ -96,3 +136,4 @@ button:focus-visible {
 - 能寫出自訂按鈕需要的最小鍵盤支援，並說明每一項的用途嗎
 - 能解釋為什麼 `outline: none` 沒有替代樣式會造成問題嗎
 - 能說出為什麼 `:focus-visible` 比 `:focus` 更適合設計焦點樣式嗎
+- 能說出自動檢測抓不到哪些問題，以及要用什麼步驟補上嗎

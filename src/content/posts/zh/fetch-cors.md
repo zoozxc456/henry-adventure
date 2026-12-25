@@ -1,6 +1,6 @@
 ---
 title: 跨來源請求與 CORS：為什麼 fetch 被擋、預檢請求在做什麼、怎麼設定才正確
-description: "前端明明呼叫了 API，瀏覽器卻顯示 Failed to fetch？同源政策到底擋了什麼？簡單請求與預檢請求（preflight）的差別是什麼？帶 Cookie 時 Access-Control-Allow-Origin 為什麼不能寫星號？這篇用一個真的在兩個 port 之間跑的例子，說明 CORS 的實際行為"
+description: "前端明明呼叫了 API，瀏覽器卻顯示 Failed to fetch？同源政策到底擋了什麼？簡單請求與預檢請求（preflight）的差別是什麼？帶 Cookie 時 Access-Control-Allow-Origin 為什麼不能寫星號？ASP.NET Core 的 UseCors 要放在哪裡？正式環境能不能不用 CORS？這篇用一個真的在兩個 port 之間跑的例子，說明 CORS 的實際行為"
 pubDate: 2026-12-21
 tags: [browser, http, security]
 series: frontend-browser
@@ -66,50 +66,72 @@ const res = await fetch('http://localhost:4601/cred', {
 - **同站**（例如 `https://app.example.com` 呼叫 `https://api.example.com`）：`SameSite=Lax` 的 Cookie 照樣會送出，滿足上面的 CORS 條件就夠了
 - **跨站**（前後端的可註冊網域不同）：Cookie 必須設成 `SameSite=None; Secure` 才會送出，而且瀏覽器仍可能封鎖第三方 Cookie，Safari 預設就會全部封鎖，所以不要把登入狀態建立在跨站 Cookie 上，細節見 [CSRF 與 SameSite](/posts/csrf-samesite-cookie/)
 
-## 常見的正確設定
+## 在 ASP.NET Core 設定 CORS
 
-伺服器端的設定通常要依來源白名單處理，而不是把 `*` 寫死，以下用 Express 示範，核心是檢查請求的 `Origin` 是否在允許清單中：
+伺服器端要依來源白名單處理，而不是把 `*` 寫死，ASP.NET Core 內建這個功能，註冊政策，再把中介層放對位置：
 
-```ts
-import express from 'express'
+```csharp
+var builder = WebApplication.CreateBuilder(args);
 
-const app = express()
-const allowedOrigins = new Set(['https://blog.example.com', 'https://admin.example.com'])
+builder.Services.AddCors(options => options.AddPolicy("Frontend", policy => policy
+    .WithOrigins("https://blog.example.com", "https://admin.example.com") // 結尾不能有斜線
+    .WithMethods("GET", "POST")
+    .WithHeaders("Content-Type", "Authorization")
+    .AllowCredentials()));
+builder.Services.AddProblemDetails();
+// AddAuthentication、AddAuthorization 沿用專案原本的設定
 
-app.use((req, res, next) => {
-  res.vary('Origin') // 不論是否放行都要加
-  const origin = req.headers.origin
-  if (origin && allowedOrigins.has(origin)) {
-    res.set('Access-Control-Allow-Origin', origin)
-    res.set('Access-Control-Allow-Credentials', 'true')
-    res.set('Access-Control-Allow-Methods', 'GET, POST')
-    res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization')
-  }
-  if (req.method === 'OPTIONS') {
-    res.sendStatus(204) // 預檢到這裡結束，不進入路由
-    return
-  }
-  next()
-})
+var app = builder.Build();
+
+app.UseExceptionHandler();
+app.UseCors("Frontend"); // 一定要在驗證與授權之前
+app.UseAuthentication();
+app.UseAuthorization();
+
+app.MapPost("/api/todos", (Dictionary<string, string> todo) => Results.Ok(todo))
+    .RequireAuthorization();
+app.Run();
 ```
 
-來源在清單內時，回應會帶上這些標頭：
+預檢由 `UseCors` 直接回應，不必自己寫 `OPTIONS` 端點，來源在清單內時，用 `curl` 送出預檢會看到：
 
 ```http
-Access-Control-Allow-Origin: https://blog.example.com
-Access-Control-Allow-Methods: GET, POST
-Access-Control-Allow-Headers: Content-Type, Authorization
+HTTP/1.1 204 No Content
 Access-Control-Allow-Credentials: true
+Access-Control-Allow-Headers: Content-Type,Authorization
+Access-Control-Allow-Methods: GET,POST
+Access-Control-Allow-Origin: https://blog.example.com
 Vary: Origin
 ```
 
-**不要省略比對、把請求的 `Origin` 原樣回傳**，搭配 `Allow-Credentials: true` 等於對所有網站開放，任何頁面都能帶著使用者的 Cookie 讀取回應
+來源不在清單內時，狀態碼一樣是 204，只是沒有任何 `Access-Control-*` 標頭，所以要看標頭，不能只看狀態碼
 
-`Vary: Origin` 很重要：當伺服器會因為來源不同而回應不同的 `Access-Control-Allow-Origin`，快取層（例如 CDN）必須知道要依來源分開快取，否則 A 網站的快取回應可能被 B 網站拿到
+最容易出錯的是順序，下面在 .NET 10 用瀏覽器實測，未登入時從另一個來源送出 `POST /api/todos`：
 
-## 開發時的替代方案
+| 寫法 | 前端得到什麼 |
+| --- | --- |
+| `UseCors` 在驗證與授權之前 | `401`，程式可以導去登入頁 |
+| `UseCors` 在 `UseAuthorization` 之後 | `Failed to fetch` |
+| 只寫 `UseCors`，省略 `UseAuthentication` 與 `UseAuthorization` | `Failed to fetch` |
 
-本地開發時，前端與後端常常是不同的 port，與其在後端到處設定 CORS，可以讓開發伺服器做代理，讓瀏覽器以為請求是同源的：
+後兩種的伺服器其實都回了 401，只是授權先結束了請求，`UseCors` 沒有機會加標頭，瀏覽器就把它報成 CORS 錯誤，第三種特別隱蔽：有註冊驗證與授權服務、程式卻沒有呼叫這兩個中介層時，`WebApplication` 會自動補上，[補的位置在你寫的中介層之前](https://learn.microsoft.com/aspnet/core/fundamentals/middleware/)，所以用了 `UseCors`，就要把另外兩個也明確寫在它後面
+
+還有兩種情況會讓預檢本身失敗：
+
+- **全站預設要登入**：用 `FallbackPolicy` 要求所有請求都要登入、`UseCors` 又放在後面時，預檢會直接得到 401，因為瀏覽器送預檢時不會帶 Cookie 或 `Authorization`
+- **HTTP 轉 HTTPS**：前端呼叫 `http://` 的網址，被 `UseHttpsRedirection` 轉址，瀏覽器不允許預檢被轉址，前端的 API 位址要直接寫 `https://`
+
+用 Express 這類沒有內建 CORS 的框架時，中介層要做同樣的事：比對白名單、只回傳比對到的來源、加上 `Vary: Origin`，並讓 `OPTIONS` 在進入驗證與路由之前就以 204 結束
+
+**不要省略比對、把請求的 `Origin` 原樣回傳**，搭配 `Allow-Credentials: true` 等於對所有網站開放，任何頁面都能帶著使用者的 Cookie 讀取回應，在 ASP.NET Core 裡寫成 `SetIsOriginAllowed(_ => true)` 就是這個效果，而 `AllowAnyOrigin()` 加 `AllowCredentials()` 會直接拋出例外
+
+`Vary: Origin` 很重要：當伺服器會因為來源不同而回應不同的 `Access-Control-Allow-Origin`，快取層（例如 CDN）必須知道要依來源分開快取，否則 A 網站的快取回應可能被 B 網站拿到，要注意 ASP.NET Core 只在白名單有兩個以上的來源、而且這次的來源在清單內時才會加，沒帶 `Origin` 或來源不符的回應沒有這個標頭，如果回應會進 CDN 的共用快取，要自己為所有回應補上
+
+## 讓前後端同源，就不需要 CORS
+
+CORS 不是必經之路，只要瀏覽器看到的頁面與 API 是同一個來源，就沒有預檢，也沒有跨站 Cookie 的問題
+
+開發時，前端與後端常常是不同的 port，讓 Vite 的開發伺服器代理 API：
 
 ```ts
 // vite.config.ts
@@ -124,13 +146,44 @@ export default defineConfig({
 })
 ```
 
-代理只影響開發環境，正式環境仍然需要正確的 CORS 設定，或讓前後端共用同一個來源，這也是為什麼「開發時能跑，部署後壞掉」是 CORS 的典型症狀
+這個代理只在開發環境有效，部署後就不存在，「開發時能跑，部署後壞掉」常常是這樣來的，正式環境要由反向代理做同一件事，例如 Nginx 同時提供靜態檔與 API：
+
+```nginx
+server {
+  listen 80;
+  root /usr/share/nginx/html;
+
+  location / {
+    try_files $uri /index.html;
+  }
+
+  location /api/ {
+    proxy_pass http://127.0.0.1:5000;
+  }
+}
+```
+
+前端改用相對路徑 `fetch('/api/todos')`，實測後端完全沒有設定 CORS，JSON 的 `POST` 也能成功，後端只收到這一個請求，沒有預檢，連 `SameSite=Strict` 的 Cookie 都有帶上
+
+用 Nuxt 時還有第三個選擇：瀏覽器只呼叫 Nuxt 自己的 [server route](/posts/nuxt3-data-fetching/)，再由它在伺服器端呼叫後端，這種專門服務前端的中間層稱為 BFF（Backend for Frontend），三種做法的差別：
+
+| 做法 | Cookie | 預檢 | 代價 |
+| --- | --- | --- | --- |
+| 直接開 CORS | 同站可用，跨站會被 Safari 等瀏覽器擋下 | JSON 請求會多一次往返，可快取 | 每個環境都要維護來源白名單 |
+| 反向代理同網域 | 同源，直接可用 | 沒有 | 要管理代理的路徑規則 |
+| Nuxt server route | 同源，但要自己轉交給後端 | 沒有 | 多一層服務要部署與監控，每支 API 多一跳 |
+
+**自己的前端配自己的後端，優先用反向代理**，改動最少，問題也最少，需要把多支 API 合併成一次回應、或要把後端的金鑰留在伺服器時，才值得用 server route，API 本來就要給其他網域使用，或前後端無法放在同一個網域底下，才需要直接開 CORS
+
+選 server route 時要記得，伺服器端的 `$fetch` 不會自動帶上瀏覽器送來的 Cookie，要自己從請求讀出來再轉交，否則後端看到的永遠是未登入
 
 ## 常見陷阱
 
-- **用 curl 測試通過，瀏覽器卻失敗**：CORS 是瀏覽器的規則，curl 不會檢查，測試時一定要從瀏覽器發出請求
+- **用 curl 測試通過，瀏覽器卻失敗**：CORS 是瀏覽器的規則，curl 不會檢查，最後一定要從瀏覽器確認，curl 適合用來看標頭：`curl -i -H 'Origin: https://blog.example.com' https://api.example.com/api/todos`，要記得帶 `Origin`，否則伺服器不會回 CORS 標頭
+- **代理與應用都加了 CORS 標頭**：Nginx 或閘道加一次，後端又加一次，回應就有兩個 `Access-Control-Allow-Origin`，即使兩個值相同，Chrome 也會以 `contains multiple values` 拒絕，而兩層的設定單獨看都正確，只讓其中一層負責，再用上面的 curl 檢查經過代理之後的最終標頭
+- **只有成功的回應有標頭**：4xx、5xx 也要有 CORS 標頭，前端才讀得到狀態碼與錯誤內容，否則真正的錯誤會被蓋成 `Failed to fetch`，Nginx 的 `add_header` 預設不會加在錯誤回應上，要寫 `always`，ASP.NET Core 若沒有 `UseExceptionHandler`，正式環境未處理的例外也會變成沒有標頭的 500，後端沒啟動時，代理自己產生的 502 同樣沒有標頭，看到 CORS 錯誤時先查伺服器的狀態碼
 - **把 CORS 當成安全機制**：CORS 只是放寬同源政策，不是認證，任何能發出請求的人都可以用 curl 直接呼叫 API，權限檢查要在伺服器端完成
-- **在錯誤的地方除錯**：CORS 錯誤的修正幾乎都在伺服器的回應標頭，改前端的 fetch 寫法通常沒有幫助
+- **在錯誤的地方除錯**：CORS 錯誤的修正幾乎都在伺服器的回應標頭，改前端的 `fetch` 寫法通常沒有幫助，加上 `mode: 'no-cors'` 也不行，錯誤會消失，但回應內容一樣讀不到
 - **對預檢請求忘了處理 OPTIONS**：有些框架會對所有路由回應 405，導致預檢失敗，錯誤訊息會指向 CORS，實際問題卻是 OPTIONS 沒有被處理
 
 ## 自我檢查
@@ -139,3 +192,5 @@ export default defineConfig({
 - 能分辨簡單請求與預檢請求，並說明為什麼 `application/json` 的 POST 會觸發預檢嗎
 - 能解釋為什麼帶 Cookie 時 `Access-Control-Allow-Origin` 不能是 `*` 嗎
 - 能說明 `Vary: Origin` 為什麼對快取重要嗎
+- 能說出 `UseCors` 為什麼要放在驗證與授權之前嗎
+- 能判斷一個專案該直接開 CORS、用反向代理，還是用 server route 嗎

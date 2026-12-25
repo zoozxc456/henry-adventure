@@ -107,6 +107,30 @@ console.log('同步迴圈結束')
 
 timer 要求 10ms，實際等了約 200ms，因為迴圈佔著 Call Stack，計時器的回呼只能排隊，在瀏覽器裡，這 200ms 就是畫面凍結的時間，Core Web Vitals 中的 INP（互動延遲）直接受它影響，見 [Vite 與前端效能優化](/posts/vite-performance/)
 
+### 在伺服器上，一個長任務會卡住所有人
+
+瀏覽器裡的長任務只影響一位使用者，Node.js 伺服器（包括 Nuxt 的 SSR）則是用同一條主執行緒處理所有請求，一個請求做同步的大量計算，其他人都要跟著等：
+
+```js
+import http from 'node:http'
+
+http.createServer((req, res) => {
+  if (req.url === '/report') {
+    const end = Date.now() + 1000
+    while (Date.now() < end) {} // 模擬同步的大量計算
+  }
+  res.end('ok')
+}).listen(3000)
+```
+
+先打 `/report`，0.1 秒後再打什麼都不做的 `/health`，本機實測 `/health` 花了 0.9 秒才回應，ASP.NET Core 的請求分散在執行緒池，一個請求吃滿 CPU 只佔用其中一條執行緒，把這個直覺帶到 Node.js 就會誤判
+
+- **等 I/O 不算長任務**：`await fetch(...)`、查資料庫的等待期間主執行緒是空的，要小心的是大型 `JSON.parse`、圖片處理、組很大的 HTML 這類純計算
+- **計算搬出請求流程**：交給 `node:worker_threads`、背景工作或其他服務
+- **SSR 頁面加快取**：渲染本身就是計算，公開頁面不要每個請求都重算一次，見 [SSR 與 CSR 選型的落地建議](/posts/ssr-csr-nuxt3/)
+
+### Microtask 也能卡死畫面
+
 Microtask 有一個容易被忽略的風險：因為「清空才結束」，如果 microtask 不斷產生新的 microtask，macrotask 與渲染都永遠輪不到，效果等同無窮迴圈
 
 ## 把長任務切開
@@ -146,7 +170,7 @@ processInChunks(data, 100_000, x => { sum += x }).then(() => console.log('sum', 
 
 - **`setTimeout(fn, 0)`**：相容性最好，但瀏覽器對巢狀計時器有最低延遲限制，連續使用時每輪可能多等幾毫秒
 - **`scheduler.yield()`**：專為讓出主執行緒設計，讓出後還能以較高優先權繼續，Chrome 129、Firefox 142 起支援，Safari 到 2026 年底仍未支援，使用前先檢查 `globalThis.scheduler?.yield`
-- **Web Worker**：計算量真的很大時，直接搬到另一條執行緒，不佔用主執行緒
+- **Web Worker**：單一運算切不開（例如排序、解析大檔）時，搬到另一條執行緒，但資料要複製過去、也不能碰 DOM，小工作搬過去反而更慢，寫法與實測數字見 [Web Worker 實戰](/posts/js-web-worker/)
 
 ## 三個落地建議
 
@@ -160,3 +184,4 @@ processInChunks(data, 100_000, x => { sum += x }).then(() => console.log('sum', 
 - 能解釋為什麼 `setTimeout(fn, 0)` 比 `Promise.then` 晚執行嗎
 - 能說出 `async` 函式裡哪一段是同步、哪一段是 microtask 嗎
 - 能說明為什麼同步迴圈會讓計時器延遲，以及怎麼切開長任務嗎
+- 能說明同樣一段同步計算，放在 Node.js 伺服器和放在 ASP.NET Core 影響有什麼不同嗎

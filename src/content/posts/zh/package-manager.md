@@ -1,6 +1,6 @@
 ---
 title: 套件管理器：npm、pnpm、Yarn 與可重現的依賴安裝
-description: "同一個專案在兩台機器上裝出不同版本、程式碼用到沒宣告的套件卻能跑？這篇比較 npm、pnpm、Yarn 的安裝結構與 lockfile，整理 semver 範圍、依賴類型、CI 的可重現安裝與供應鏈安全"
+description: "同一個專案在兩台機器上裝出不同版本、程式碼用到沒宣告的套件卻能跑？這篇比較 npm、pnpm、Yarn 的安裝結構與 lockfile，整理 semver 範圍、依賴類型、CI 的可重現安裝、公司私有套件的來源設定，以及依賴多久升級一次、怎麼升"
 pubDate: 2026-12-21
 tags: [npm, pnpm, frontend, tooling]
 series: frontend-quality
@@ -87,7 +87,7 @@ node_modules/
 
 - **嚴格**：沒宣告的依賴看不到，幽靈依賴在開發階段就會暴露
 - **省空間與時間**：同一個版本的套件在整台機器只存一份，各專案以硬連結共用（macOS 預設改用檔案系統的寫入時複製），第二次安裝幾乎只是建立連結
-- **對 monorepo 友善**：workspace 之間共用依賴，不會各自重複安裝
+- **對 monorepo 友善**：workspace 之間共用依賴，不會各自重複安裝，怎麼拆、怎麼只建置受影響的部分見 [pnpm workspace 與 monorepo](/posts/pnpm-monorepo/)
 
 ### Yarn：兩個世代
 
@@ -153,7 +153,73 @@ corepack enable
 - **審視 lockfile 的變更**：Pull Request 裡 lockfile 出現不認識的新套件或來源網址改變，要當成需要審查的程式碼
 - **控制生命週期腳本**：套件可以宣告 `postinstall` 在安裝時執行任意指令，npm 11 以前預設會執行，可以用 `npm install --ignore-scripts` 關閉，npm 12 起預設封鎖依賴套件的腳本，用 `npm approve-scripts` 放行需要的套件，pnpm 10 起預設也不執行，pnpm 11 起在 `pnpm-workspace.yaml` 的 `allowBuilds` 逐一標明允許或拒絕（pnpm 10 的設定是 `onlyBuiltDependencies`），有腳本還沒審核時安裝會直接失敗
 - **定期檢查已知漏洞**：`npm audit` 或 `pnpm audit`，並把它納入 CI，但要有人看結果，否則只是噪音
-- **鎖定並審慎升級**：用 lockfile 加上有節奏的升級流程，不要讓依賴在沒人注意時漂移
+- **鎖定並定期升級**：lockfile 讓版本不會自己漂移，但鎖住不等於安全，已知漏洞要靠升級修掉，做法見下面的升級節奏
+
+### 公司內部套件：綁定來源，權杖不進版控
+
+團隊開始共用元件或型別時，套件通常放在私有 registry（GitHub Packages、Azure Artifacts、Google Artifact Registry 等），這裡有兩個常見錯誤
+
+第一個是**沒有綁定來源**，假設內部套件叫 `acme-ui`，沒有 scope，也沒有指定從哪裡下載，那麼設定漏掉的那台機器會去 npmjs.org 找同名套件，只要有人先在公開 registry 註冊這個名字，裝到的就是他的程式碼，這種攻擊叫依賴混淆（dependency confusion），防法是內部套件一律用 scope，並在專案的 `.npmrc` 把整個 scope 綁到私有來源：
+
+```ini
+@acme:registry=https://npm.acme.example/
+```
+
+這個檔案只有網址，可以提交，同時在 npmjs.org 把 `@acme` 這個組織名稱也註冊下來，設定漏掉時就只會安裝失敗，不會裝到別人的套件
+
+第二個是**把權杖寫進會提交的 `.npmrc`**，權杖應該放在使用者層級的設定，本機用登入指令，CI 則在安裝前從機密變數寫入：
+
+```bash
+# 本機，登入一次
+pnpm login --registry=https://npm.acme.example/ --scope=@acme
+
+# CI，NPM_TOKEN 來自平台的機密變數
+pnpm config set "//npm.acme.example/:_authToken" "$NPM_TOKEN"
+```
+
+網路上常見的寫法是在專案的 `.npmrc` 放 `//npm.acme.example/:_authToken=${NPM_TOKEN}`，npm 仍然支援，pnpm 從 10.34.2 與 11.5.3 起會忽略專案設定檔裡的這種變數，原因是惡意的 repo 可以改掉網址，把 CI 的權杖送到自己的伺服器（[官方說明](https://pnpm.io/blog/2026/06/11/env-variables-in-repository-npmrc)），升級 pnpm 後突然拿到 401，先檢查這裡
+
+CI 的權杖只給讀取權限，平台能發短效權杖就用短效的，例如 GitHub Actions 每次執行自動產生的 `GITHUB_TOKEN`，外洩時的影響比一把長期有效的權杖小得多
+
+## 升級節奏：小步、定期、有測試把關
+
+鎖定版本之後最常見的結局有兩種，一種是再也不升級，累積兩三年後一次跨好幾個主版本；另一種是開了自動更新，每天冒出十幾個 PR，最後沒人看，解法是依風險分級，讓小更新自己走完，把人的時間留給大更新：
+
+| 更新 | 頻率 | 誰來處理 |
+| --- | --- | --- |
+| 安全修補 | 發現就處理 | 測試通過後盡快合併，不等固定排程 |
+| 修訂號 | 每週一批 | 測試通過就自動合併 |
+| 次版本 | 每週一批 | 併成一個 PR，有人看過 changelog 再合併 |
+| 主版本、0.x 的次版本 | 一次一個 | 單獨開 PR，照遷移指南改 |
+
+這套流程可以交給 Renovate，設定檔 `renovate.json` 大致如下：
+
+```json
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "schedule:weekly"],
+  "minimumReleaseAge": "7 days",
+  "packageRules": [
+    {
+      "matchUpdateTypes": ["minor"],
+      "matchCurrentVersion": "!/^0/",
+      "groupName": "每週次版本"
+    },
+    {
+      "matchUpdateTypes": ["patch"],
+      "matchCurrentVersion": "!/^0/",
+      "groupName": "每週修訂號",
+      "automerge": true
+    }
+  ]
+}
+```
+
+- **等幾天再收新版本**：惡意版本通常在發布後不久就被發現並下架，`minimumReleaseAge` 讓 Renovate 等七天再提出，安全修補預設不受這個等待限制，pnpm 11 起安裝時也有同名的設定，預設擋下發布不到一天的版本，npm 對應的設定是 `min-release-age`，單位是天，預設不啟用
+- **自動合併的前提是有測試**：Renovate 預設要等狀態檢查通過才合併，專案沒有任何測試時不要開，先照[前端測試策略](/posts/frontend-testing-strategy/)替關鍵流程補上端對端測試
+- **沒人看的 PR 就關掉**：每週的更新連續幾週沒人處理，代表頻率或分組不符合團隊的能力，改成每月一次比放著累積好
+
+Renovate 之外也可以用 GitHub 內建的 Dependabot，它同樣支援分組與等待天數，也支援 pnpm，但沒有內建的自動合併，要另外寫一個 workflow，程式碼都在 GitHub、只需要定期開 PR 的團隊用 Dependabot 最省事，需要自動合併或跨多種平台時再選 Renovate
 
 ## 選擇的原則
 
@@ -168,3 +234,5 @@ corepack enable
 - 能說明 CI 為什麼要用 `npm ci` 而不是 `npm install` 嗎
 - 能分辨 `dependencies`、`devDependencies`、`peerDependencies` 各自的用途嗎
 - 能列出至少兩項降低供應鏈風險的做法嗎
+- 能說明內部套件為什麼要用 scope 綁定來源，以及權杖該放在哪裡嗎
+- 團隊現在的依賴由誰、多久升級一次，說得出來嗎

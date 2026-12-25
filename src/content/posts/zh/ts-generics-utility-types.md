@@ -26,6 +26,40 @@ const s = first(['a', 'b']) // 型別推導為 string | undefined
 
 呼叫時不需要寫 `<number>`，編譯器會從參數推導出 `T`，回傳值的型別也跟著變，這就是泛型比 `any` 好的地方：型別資訊不會在過程中丟失
 
+### 和 C# 泛型不一樣的地方
+
+語法很像，背後的規則卻不同，從 C# 過來最容易踩到這四點：
+
+| 項目 | C# | TypeScript |
+| --- | --- | --- |
+| 執行期 | 型別還在，`typeof(T)` 可用 | 編譯後全部消失 |
+| 相容性 | 看名稱與繼承 | 看結構 |
+| 約束 | `where T : IEntity` | `T extends { id: number }` |
+| 建立實例 | `where T : new()` 之後 `new T()` | 傳入建構函式再 `new` |
+
+執行期需要知道型別時，就要把「值」當成參數傳進去，例如建構函式，或下面會用到的驗證函式：
+
+```ts
+function create<T>(ctor: new () => T): T {
+  return new ctor() // new T() 無法編譯，T 不是一個值
+}
+```
+
+看結構而不是看名稱，代表 `type UserId = string` 和 `type OrderId = string` 是同一個型別，把訂單編號傳給要使用者編號的函式也不會報錯，需要像 C# 的強型別 ID 那樣分開，就加上一個只存在於型別的標記：
+
+```ts
+type Brand<T, Name extends string> = T & { readonly __brand: Name }
+type UserId = Brand<string, 'UserId'>
+type OrderId = Brand<string, 'OrderId'>
+
+function loadUser(id: UserId) { /* ... */ }
+
+loadUser('U-1' as UserId) // OK，在資料進來的地方轉一次
+loadUser('O-1' as OrderId) // 錯誤：OrderId 不能指派給 UserId
+```
+
+### 約束
+
 約束（constraint）用來限制 `T` 必須具備的形狀，例如要求有 `id`，或限制第二個參數必須是第一個參數的鍵：
 
 ```ts
@@ -40,6 +74,8 @@ pick({ a: 1, b: 2 }, ['c']) // 錯誤：'c' 不是 'a' | 'b'
 ```
 
 `pick` 內部用了 `{} as Pick<T, K>`，這是泛型函式裡少數合理的斷言，因為函式內部的物件是逐步填入的，編譯器無法追蹤，但對外的型別是正確的
+
+同樣的寫法也能用在畫面上，讓列表元件的型別跟著傳入的資料走，見 [Vue 的泛型元件](/posts/vue-typescript-components/)
 
 ## 常用的內建工具型別
 
@@ -128,15 +164,49 @@ const g: G = { getName: () => 'a', getAge: () => 1 }
 
 這種寫法適合為一組資料自動產生對應的存取器型別，例如表單的 `setXxx` 或 API 的 `useXxx`，欄位增減時型別會自動跟上
 
+## `get<T>(url)` 是包裝過的 as
+
+很多專案第一個自己寫的泛型長這樣：
+
+```ts
+type Product = { id: number; name: string; price: number }
+
+async function get<T>(url: string): Promise<T> {
+  const res = await fetch(url)
+  return res.json()
+}
+
+const product = await get<Product>('/api/products/1')
+product.price.toFixed(2) // 編譯通過，price 是字串時執行期才爆掉
+```
+
+`T` 只出現在回傳型別，編譯器沒有任何東西可以推導，呼叫端寫什麼它就信什麼，效果等於 `(await res.json()) as Product`，只是 `as` 被藏了起來，讓 `T` 由參數決定才有意義，做法是把驗證函式傳進去：
+
+```ts
+async function get<T>(url: string, isValid: (value: unknown) => value is T): Promise<T> {
+  const res = await fetch(url)
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  const json: unknown = await res.json()
+  if (!isValid(json)) throw new Error(`${url} 回應格式不符`)
+  return json
+}
+
+const product = await get('/api/products/1', isProduct) // T 由 isProduct 推導為 Product
+```
+
+`isProduct` 是回傳 `value is Product` 的型別守衛，寫法見下一篇[執行期驗證](/posts/ts-runtime-validation/)，暫時不想驗證時，讓函式回傳 `Promise<unknown>`，由呼叫端自己寫 `as`，至少看得出來這裡沒有檢查
+
 ## 泛型的常見陷阱
 
 - **過度泛型化**：只用一種型別的函式不需要泛型，泛型會讓錯誤訊息變長，讀的人也要多想一步
-- **用 `as` 硬轉型**：`as` 只是讓編譯器不再檢查，不會讓錯誤消失，它在執行期仍然可能出錯，這一點在下一篇執行期驗證會再談
-- **預設值忘了設**：型別參數沒有出現在函式參數裡時，編譯器無從推導，沒有約束也沒有預設值就會變成 `unknown`，後續使用容易出錯
+- **用 `as` 硬轉型**：`as` 只是讓編譯器不再檢查，不會讓錯誤消失，它在執行期仍然可能出錯
+- **型別參數只出現一次**：只在回傳型別出現就是前一節的 `get<T>`，呼叫端沒寫 `<T>` 時會推導成 `unknown`，只在參數出現一次則通常直接寫具體型別就夠
 
 ## 自我檢查
 
 - 能說出 `Partial`、`Pick`、`Omit` 各自適合什麼情境嗎
+- 能說明為什麼 TypeScript 寫不出 `new T()`，以及兩個都是 `string` 的 ID 型別為什麼會混用嗎
+- 能指出 `get<T>(url)` 的 `T` 是誰決定的，以及怎麼改成可以推導嗎
 - 能用 `ReturnType` 從函式推導出回傳型別，而不是手抄一份嗎
 - 能解釋 `T extends (infer U)[] ? U : never` 在做什麼嗎
 - 能判斷什麼時候該用泛型，什麼時候用一個具體型別就夠了嗎

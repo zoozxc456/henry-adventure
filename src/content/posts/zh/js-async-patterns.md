@@ -7,7 +7,7 @@ series: frontend-lang
 seriesOrder: 2
 ---
 
-[上一篇](/posts/js-event-loop/)說明了 `await` 之後的程式碼是 microtask，這一篇進入日常更常碰到的問題：多個非同步工作怎麼組合、怎麼控制併發數量、怎麼取消、怎麼避免舊資料蓋掉新資料，範例都可以存成 `.mjs` 直接用 Node.js 22 執行（請求的網址假設本機 3000 埠有服務），使用到的 `AbortSignal.timeout` 在現代瀏覽器也能用
+[上一篇](/posts/js-event-loop/)說明了 `await` 之後的程式碼是 microtask，這一篇進入日常更常碰到的問題：多個非同步工作怎麼組合、怎麼控制併發數量、怎麼取消、怎麼避免舊資料蓋掉新資料，範例都可以存成 `.mjs` 直接用 Node.js 22 執行（請求的網址假設本機 3000 埠有服務），使用到的 `AbortSignal.timeout` 與 `AbortSignal.any` 在現代瀏覽器也能用
 
 先準備一個共用的輔助函式，後面的範例都會用到：
 
@@ -137,7 +137,7 @@ controller.abort() // 例如使用者離開頁面、按下取消
 await p.catch(e => console.log(e.name)) // AbortError
 ```
 
-分辨兩種錯誤名稱很重要：逾時是 `TimeoutError`，主動取消是 `AbortError`，主動取消通常不該顯示成錯誤訊息給使用者
+分辨兩種錯誤名稱很重要：逾時是 `TimeoutError`，主動取消是 `AbortError`，主動取消通常不該顯示成錯誤訊息給使用者，真實的請求往往兩種都要，`fetch` 卻只收一個 `signal`，這時用 `AbortSignal.any` 合併，寫法在後面的[失敗重試](#失敗重試)
 
 ## 請求競態
 
@@ -150,7 +150,7 @@ await p.catch(e => console.log(e.name)) // AbortError
 
 有兩種對策，視情況選擇：
 
-- **取消舊請求**：送出新請求前先對舊的 `abort()`，最省資源，前提是請求本身支援取消，Vue 系列的 [Composable 設計](/posts/vue-composables-patterns/)裡的 `useFetch` 就是這個做法
+- **取消舊請求**：送出新請求前先對舊的 `abort()`，最省資源，前提是請求本身支援取消，Vue 系列的 [Composable 設計](/posts/vue-composables-patterns/)裡的 `useFetch` 就是這個做法，Nuxt 專案的頁面資料直接用[內建的 `useFetch` 或 `useAsyncData`](/posts/nuxt3-data-fetching/)，不必自己寫這一段
 - **忽略過時的結果**：請求照常跑完，但只採用最新一次的結果，適合無法取消的工作
 
 忽略過時結果的通用寫法：
@@ -184,7 +184,7 @@ console.log(r1, r2)
 
 ## 失敗重試
 
-網路請求偶爾失敗是常態，暫時性的錯誤（逾時、5xx、連線中斷）值得重試，並且每次等得更久（指數退避），再加上隨機抖動（jitter），否則同時失敗的客戶端會在同一刻一起重試，又把伺服器壓垮，另外 `fetch` 遇到 4xx、5xx 並不會 reject，要自己檢查 `res.ok` 並丟出錯誤：
+網路請求偶爾失敗是常態，暫時性的錯誤（逾時、5xx、連線中斷）值得重試，並且每次等得更久（指數退避），再加上隨機抖動（jitter），否則同時失敗的客戶端會在同一刻一起重試，又把伺服器壓垮，另外 `fetch` 遇到 4xx、5xx 並不會 reject，要自己檢查 `res.ok` 並丟出錯誤，下面把逾時、呼叫端取消與重試放在一起：
 
 ```js
 class HttpError extends Error {
@@ -194,8 +194,10 @@ class HttpError extends Error {
   }
 }
 
-async function getJSON(url) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(3000) })
+async function getJSON(url, { signal, timeout = 3000 } = {}) {
+  const signals = [AbortSignal.timeout(timeout)]
+  if (signal) signals.push(signal)
+  const res = await fetch(url, { signal: AbortSignal.any(signals) }) // 逾時或呼叫端取消，先到的算
   if (!res.ok) throw new HttpError(res.status)
   return res.json()
 }
@@ -203,13 +205,24 @@ async function getJSON(url) {
 // 5xx、逾時、連線中斷（fetch 丟出 TypeError）才重試，4xx 與主動取消直接放棄
 const isTransient = e => e.status >= 500 || e.name === 'TimeoutError' || e.name === 'TypeError'
 
-async function retry(fn, { times = 3, delay = 100 } = {}) {
+// 和 sleep 一樣是等待，差別在取消時立刻結束
+const wait = (ms, signal) =>
+  new Promise((resolve, reject) => {
+    const timer = setTimeout(resolve, ms)
+    const stop = () => {
+      clearTimeout(timer)
+      reject(signal.reason)
+    }
+    signal?.addEventListener('abort', stop, { once: true })
+  })
+
+async function retry(fn, { times = 3, delay = 100, signal } = {}) {
   for (let i = 0; ; i++) {
     try {
       return await fn(i)
     } catch (e) {
-      if (i >= times - 1 || !isTransient(e)) throw e
-      await sleep(Math.random() * delay * 2 ** i) // 上限依序加倍，實際等待時間取隨機值
+      if (signal?.aborted || i >= times - 1 || !isTransient(e)) throw e
+      await wait(Math.random() * delay * 2 ** i, signal) // 上限依序加倍，實際等待時間取隨機值
     }
   }
 }
@@ -228,7 +241,19 @@ await retry(async () => {
 }).catch(e => console.log(e.message, '共呼叫', calls, '次')) // HTTP 404 共呼叫 1 次
 ```
 
-實際使用時寫成 `retry(() => getJSON(url))`，重試有兩個前提：**操作必須是冪等的**（重複執行結果相同，例如查詢，扣款就不能無腦重試），以及**只重試暫時性錯誤**，驗證失敗、權限不足這類 4xx 重試也不會成功，要直接放棄（例外是 429，應該依照 `Retry-After` 標頭等待後再試）
+實際使用時，同一個 `signal` 要傳給兩個地方：
+
+```js
+const page = new AbortController() // 離開頁面時呼叫 page.abort()
+const { signal } = page
+const items = await retry(() => getJSON('http://localhost:3000/api/items', { signal }), { signal })
+```
+
+- **傳給 `getJSON`**：中斷正在進行的請求
+- **傳給 `retry`**：中斷兩次請求之間的等待，少了這個，使用者離開頁面後，`retry` 還是會等到時間到，再呼叫一次才結束
+- **逾時每次重新計算**：`AbortSignal.timeout` 在 `getJSON` 裡建立，所以 3 秒是單次請求的上限，不是全部重試加起來的上限，要限制總時間就把 `AbortSignal.any([page.signal, AbortSignal.timeout(10_000)])` 當成外層的 `signal`
+
+重試有兩個前提：**操作必須是冪等的**（重複執行結果相同，例如查詢，扣款就不能無腦重試），以及**只重試暫時性錯誤**，驗證失敗、權限不足這類 4xx 重試也不會成功，要直接放棄（例外是 429，應該依照 `Retry-After` 標頭等待後再試）
 
 ## 別讓錯誤消失
 
@@ -247,4 +272,5 @@ sleep(1, 'boom', true) // 沒有 await、也沒有 catch
 - 能解釋為什麼 `forEach` 加 `async` 回呼不會被等待，以及該怎麼改嗎
 - 能寫出限制併發數量的做法，並說明為什麼要限制嗎
 - 能分辨 `TimeoutError` 與 `AbortError`，以及什麼情況下不該重試嗎
+- 能說明逾時和手動取消怎麼合併成一個 `signal`，以及為什麼重試的等待也要能取消嗎
 - 能講出兩種處理請求競態的策略嗎

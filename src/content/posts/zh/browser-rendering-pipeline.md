@@ -44,9 +44,14 @@ JavaScript 則是**解析阻塞資源**：遇到同步的 `<script>` 時，HTML 
 
 <!-- async：下載完就執行，不保證順序，適合獨立的第三方腳本 -->
 <script src="analytics.js" async></script>
+
+<!-- module：不用寫 defer，預設就等 DOM 解析完才依序執行 -->
+<script type="module" src="app.js"></script>
 ```
 
-大多數的應用腳本應該用 `defer`，它不會擋住解析，而且執行時 DOM 已經就緒，第三方的統計與廣告腳本則常用 `async`，因為它們不依賴頁面的其他部分
+自己寫的傳統腳本大多應該用 `defer`，它不會擋住解析，而且執行時 DOM 已經就緒，第三方的統計與廣告腳本則常用 `async`，因為它們不依賴頁面的其他部分
+
+用 Vite 或 Nuxt 的話，打包產物裡看到的是 `<script type="module">`，它預設就延後執行，與 `defer` 的腳本排在同一個佇列，依出現順序執行，不需要再補 `defer`，寫在 `<head>` 裡也不會擋住解析，兩者有一個差別：內嵌的 `<script type="module">` 同樣會延後，但 `defer` 對沒有 `src` 的傳統內嵌腳本無效，它會照樣同步執行，所以想在畫面出現之前就跑完的小段腳本（例如[設定深色模式](/posts/design-system-tokens/)），要用傳統的內嵌腳本，不能用 module
 
 ## 排版與繪製的成本
 
@@ -83,17 +88,17 @@ items.forEach((el, i) => {
 })
 ```
 
-這個模式在 DevTools 的 Performance 面板裡會看到大量連續的 Layout 區塊，是常見的卡頓來源，把讀取與寫入分開，是最直接的修正方式
+這個模式在 DevTools 的 Performance 面板裡會看到大量連續的 Layout 區塊，是常見的卡頓來源，把讀取與寫入分開，是最直接的修正方式，用 Vue 時，資料變動造成的 DOM 更新會[合併成一批](/posts/vue-reactivity-internals/)，但自己直接讀寫 DOM 的程式碼仍然要遵守這個順序
 
 ## 怎麼判斷問題在哪一段
 
-- **載入慢、首次渲染晚**：檢查 CSS 與同步腳本是否擋住了首屏，Network 面板中的瀑布圖會顯示阻塞的資源
+- **載入慢、首次渲染晚**：檢查 CSS 與同步腳本是否擋住了首屏，Network 面板中的瀑布圖會顯示阻塞的資源，上線後怎麼量、怎麼找到是哪個元素拖慢，見 [LCP 與 INP](/posts/inp-lcp-debugging/)那篇
 - **動畫掉幀**：檢查動畫是否在改寫排版屬性，Performance 面板中的 Layout 與 Paint 區塊會顯示成本
 - **互動延遲**：檢查主執行緒是否被長任務佔住，這個問題與[事件迴圈](/posts/js-event-loop/)的概念直接相關
 
 ## 自我檢查
 
 - 能說出 CSS 與同步 script 各自阻塞渲染的原因嗎
-- 能解釋 `defer` 與同步 `<script>` 的差別嗎
+- 能解釋 `defer` 與同步 `<script>` 的差別，以及 `type="module"` 為什麼不用再加 `defer` 嗎
 - 能說明為什麼 `transform` 比改 `left` 適合做動畫嗎
 - 能描述強制同步排版是怎麼發生的，以及怎麼避免嗎
