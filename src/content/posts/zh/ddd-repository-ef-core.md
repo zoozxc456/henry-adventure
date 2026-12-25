@@ -60,6 +60,12 @@ public sealed record OrderLine(string Sku, int Quantity, Money UnitPrice)
 {
     private OrderLine() : this(default!, default, default!) { }   // 給 EF Core 物化用
 
+    private OrderLine(OrderLine other)   // with 會呼叫這裡，單價也要複製一份
+    {
+        (Sku, Quantity) = (other.Sku, other.Quantity);
+        UnitPrice = other.UnitPrice with { };
+    }
+
     public Money Subtotal => UnitPrice.Multiply(Quantity);
 }
 
@@ -70,13 +76,19 @@ public sealed class Order : AggregateRoot<OrderId>
 
     public CustomerId CustomerId { get; private set; }
     public OrderStatus Status { get; private set; }
+    public DateTime UpdatedAt { get; private set; }   // 第四篇：改品項時一起更新，版本才會被檢查
     public IReadOnlyList<OrderLine> Lines => _lines;
     public Money Total => _lines.Aggregate(Money.Zero("TWD"), (sum, line) => sum.Add(line.Subtotal));
     // ... 第四篇的 AddLine、Place、Cancel
 }
 ```
 
-為了 EF Core，領域模型只讓步了一件事：`Order` 和 `OrderLine` 各多一個私有的無參數建構子，這是可以接受的代價，它對外完全不可見
+為了 EF Core，領域模型讓步了兩件事，都是私有的，對外完全不可見：
+
+- **無參數建構子**：`Order` 和 `OrderLine` 各一個，EF Core 從資料庫讀出來時要用
+- **複製建構子**：`Money` 等一下會設定成 Owned Type，EF Core 不允許兩個品項共用同一個 Owned 物件，而 `with { Quantity = 5 }` 預設會讓新舊品項指向同一個 `UnitPrice`，存檔就會丟例外，所以要連單價一起複製
+
+同樣的道理，加品項時也不要把同一個 `Money` 變數傳給兩個品項，每次都 `new` 一個
 
 接著是設定類別，放在 `Sales.Infrastructure`：
 
@@ -148,6 +160,13 @@ public sealed class EfOrderRepository(SalesDbContext db) : IOrderRepository
     public async Task AddAsync(Order order, CancellationToken ct) =>
         await db.Orders.AddAsync(order, ct);
 }
+```
+
+第四篇的 `ExpectVersion` 也加在這裡，介面和實作各一行，這裡的版本欄位叫 `Version`，PostgreSQL 的型別是 `uint`：
+
+```cs
+public void ExpectVersion(Order order, uint version) =>
+    db.Entry(order).Property("Version").OriginalValue = version;
 ```
 
 存檔的時機交給 Application Service 決定，用一個極薄的 Unit of Work 介面：

@@ -259,14 +259,67 @@ public sealed class PlaceOrderHandler(IOrderRepository orders, ICreditQueries cr
 
 ## 並行衝突：樂觀並行控制
 
-Aggregate 是一致性邊界，也是並行控制的單位，兩個客服同時修改同一張草稿訂單，後存的那個不能默默蓋掉前一個，EF Core 加一個版本欄位就好：
+Aggregate 是一致性邊界，也是並行控制的單位，兩個客服同時修改同一張草稿訂單，後存的那個不能默默蓋掉前一個，EF Core 從加一個版本欄位開始：
 
 ```cs
 // SQL Server 用 rowversion，PostgreSQL 可以改用系統欄位 xmin
 builder.Property<byte[]>("RowVersion").IsRowVersion();
 ```
 
-存檔時版本對不上，EF Core 會丟 `DbUpdateConcurrencyException`，在 API 層轉成 409：
+存檔時版本對不上，EF Core 會丟 `DbUpdateConcurrencyException`，但只加這一行，還有兩個漏洞
+
+### 漏洞一：只改品項，版本不會被檢查
+
+版本放在 `orders` 那一列，EF Core 只有更新到那一列時才會檢查，加品項只會寫入 `order_lines`，所以兩個人同時在 19 個品項的訂單各加一項，兩邊都會成功，最後變成 21 項，「最多 20 個品項」就被突破了
+
+解法是讓每次修改品項，都連聚合根一起更新，在 `Order` 加一個修改時間：
+
+```cs
+public DateTime UpdatedAt { get; private set; }
+
+public void AddLine(string sku, int quantity, Money unitPrice)
+{
+    EnsureDraft();
+    // 讓 orders 那一列也跟著更新，版本才會被檢查
+    UpdatedAt = DateTime.UtcNow;
+    // ... 後面和前面的版本一樣
+}
+```
+
+`ChangeQuantity` 也要加同一行，`Place` 和 `Cancel` 本來就會改 `Status`，不用另外處理
+
+### 漏洞二：版本沒有跟著畫面走
+
+客服 B 的畫面停在十分鐘前，按下儲存時，後端重新載入訂單，拿到的是**最新**版本，存檔當然對得上，客服 A 剛改的就被蓋掉了，要比對的是「B 當初看到的版本」，所以查詢訂單時要把版本一起回傳，修改時再送回來：
+
+```cs
+public sealed record AddLineRequest(string Sku, int Quantity, decimal UnitPrice, byte[] Version);
+
+public sealed class AddOrderLineHandler(IOrderRepository orders, IUnitOfWork uow)
+{
+    public async Task HandleAsync(OrderId id, AddLineRequest request, CancellationToken ct)
+    {
+        var order = await orders.GetAsync(id, ct)
+            ?? throw new InvalidOperationException($"Order {id} not found");
+
+        orders.ExpectVersion(order, request.Version);   // 用畫面當初看到的版本，不是剛讀到的
+        order.AddLine(request.Sku, request.Quantity, new Money(request.UnitPrice, "TWD"));
+
+        await uow.SaveChangesAsync(ct);
+    }
+}
+```
+
+`ExpectVersion` 的實作只有一行，放在 Infrastructure 的 Repository 裡：
+
+```cs
+public void ExpectVersion(Order order, byte[] version) =>
+    db.Entry(order).Property("RowVersion").OriginalValue = version;
+```
+
+### 對不上就回 409
+
+最後在 API 層把例外轉成 409，請使用者重新載入，不要自動重試，不然又會蓋掉別人的修改：
 
 ```cs
 app.MapPost("/orders/{id}/lines", async (OrderId id, AddLineRequest request, AddOrderLineHandler handler, CancellationToken ct) =>
@@ -283,7 +336,7 @@ app.MapPost("/orders/{id}/lines", async (OrderId id, AddLineRequest request, Add
 });
 ```
 
-因為品項跟著 `Order` 一起存，版本號也只要放在聚合根上，這又是 Aggregate 要小的理由：越大，被別人同時改到的機率越高
+版本只放在聚合根上，一個就夠，前提是每次修改都會動到聚合根，這又是 Aggregate 要小的理由：越大，被別人同時改到的機率越高
 
 ## 用單元測試守住不變條件
 
