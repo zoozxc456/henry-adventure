@@ -1,6 +1,6 @@
 ---
 title: Vue Composable 設計：重用狀態邏輯、清理副作用與取消請求
-description: "Mixins 的來源不明與命名衝突，Composable 怎麼解？這篇用 useCounter、useMouse、useFetch 三個範例，整理 Composable 的寫法、副作用清理、請求競態處理，以及參數、回傳值與呼叫時機的設計守則"
+description: "Mixins 的來源不明與命名衝突，Composable 怎麼解？這篇用 useCounter、useMouse、useFetch 三個範例，整理 Composable 的寫法、副作用清理、請求競態處理、設計守則、怎麼用 Vitest 測試，以及什麼時候該把手寫的 useFetch 換掉"
 pubDate: 2026-12-21
 tags: [vue, frontend, typescript]
 series: vue
@@ -193,9 +193,92 @@ const { data: user, error, loading } = useFetch<User>(url)
 
 元件只剩下「要什麼資料、怎麼顯示」，請求、取消、錯誤處理全在 Composable 裡
 
+## 用 Vitest 測試 Composable
+
+寫法看它有沒有依賴元件，環境設定見 [Vue 元件測試](/posts/vue-testing/)
+
+**只用響應式 API 與 `onScopeDispose` 的**，在 `effectScope` 裡呼叫就好，還能順便驗證清理，下面測的是前面的 `useFetch`：
+
+```ts
+import { it, expect, vi, afterEach } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
+import { effectScope, ref } from 'vue'
+import { useFetch } from './useFetch'
+
+afterEach(() => vi.unstubAllGlobals())
+
+it('網址改變會重抓，scope 停止後不再抓', async () => {
+  const fetchMock = vi.fn(async (url: string) => new Response(JSON.stringify({ url })))
+  vi.stubGlobal('fetch', fetchMock)
+
+  const url = ref('/a')
+  const scope = effectScope()
+  const { data } = scope.run(() => useFetch<{ url: string }>(url))!
+  await flushPromises()
+  expect(data.value).toEqual({ url: '/a' })
+
+  url.value = '/b'
+  await flushPromises()
+  expect(data.value).toEqual({ url: '/b' })
+
+  scope.stop()
+  url.value = '/c'
+  await flushPromises()
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+})
+```
+
+**用到 `onMounted` 這類生命週期或 `inject` 的**，直接呼叫只會得到警告，`onMounted` 的內容不會執行，這不代表它不能測，只是需要一個元件當宿主，例如這個設定頁面標題的 Composable：
+
+```ts
+import { inject, onMounted, onUnmounted, type InjectionKey } from 'vue'
+
+export const SiteNameKey: InjectionKey<string> = Symbol('siteName')
+
+export function usePageTitle(title: string) {
+  const siteName = inject(SiteNameKey, '後台')
+  onMounted(() => { document.title = `${title}｜${siteName}` })
+  onUnmounted(() => { document.title = siteName })
+}
+```
+
+寫一個 `withSetup` 把它掛在空元件裡，`provide` 也從這裡給，卸載時的行為同樣測得到：
+
+```ts
+import { it, expect } from 'vitest'
+import { mount } from '@vue/test-utils'
+import { usePageTitle, SiteNameKey } from './usePageTitle'
+
+function withSetup<T>(composable: () => T, provide: Record<symbol, unknown> = {}) {
+  let result!: T
+  const wrapper = mount(
+    { setup() { result = composable(); return () => null } },
+    { global: { provide } },
+  )
+  return { result, wrapper }
+}
+
+it('掛載時設定標題，卸載時還原', () => {
+  const { wrapper } = withSetup(() => usePageTitle('訂單'), { [SiteNameKey]: '門市後台' })
+  expect(document.title).toBe('訂單｜門市後台')
+  wrapper.unmount()
+  expect(document.title).toBe('門市後台')
+})
+```
+
 ## 先查 VueUse 再自己寫
 
-常見的需求大多已有社群維護的實作：[VueUse](https://vueuse.org/) 是以 Composable 組成的工具集，涵蓋滑鼠與鍵盤、`localStorage`、媒體查詢、計時器等，自己動手前先看看有沒有現成的，它同時也是學習 Composable 寫法的好範本，不過，資料請求這類牽涉快取與重試的需求，專案變大後通常會改用專門的資料請求函式庫，不要讓手寫的 `useFetch` 無限膨脹
+常見的需求大多已有社群維護的實作：[VueUse](https://vueuse.org/) 是以 Composable 組成的工具集，涵蓋滑鼠與鍵盤、`localStorage`、媒體查詢、計時器等，自己動手前先看看有沒有現成的，它同時也是學習 Composable 寫法的好範本
+
+## 什麼時候該把手寫的 useFetch 換掉
+
+上面的 `useFetch` 每個元件各抓各的，沒有快取，對只在一頁用到的資料這樣就夠了，出現下面任一個訊號，就換成專門的函式庫，不要再往裡面加功能：
+
+- **同一份資料有好幾個畫面在用**：同一頁發了好幾次一樣的請求，或切回上一頁又要等一次載入
+- **存檔之後要通知別人重抓**：在編輯頁改了名稱，清單頁還是舊的，開始有人用事件或 store 互相通知
+- **開始替它加選項**：快取時間、重試、切回視窗時更新，一個個加上去，就是在重寫別人維護好的東西
+
+選項有 TanStack Query、Pinia Colada，用 Nuxt 的則先看內建的 `useFetch`，怎麼選、快取鍵怎麼設計、存檔後怎麼失效，見 [Vue 的伺服器資料](/posts/vue-server-state/)
 
 ## 自我檢查
 
@@ -203,3 +286,5 @@ const { data: user, error, loading } = useFetch<User>(url)
 - 能解釋為什麼清理邏輯要放在 `onScopeDispose` 或 `onCleanup` 嗎
 - 能說明請求競態怎麼發生，以及 `AbortController` 加 `onCleanup` 怎麼解決嗎
 - 能講出為什麼 Composable 要在 `setup` 同步階段呼叫嗎
+- 用到 `onMounted` 的 Composable 要怎麼測，直接呼叫會發生什麼事
+- 能說出三個該把手寫 `useFetch` 換掉的訊號嗎

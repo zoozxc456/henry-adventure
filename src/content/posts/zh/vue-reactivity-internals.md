@@ -101,7 +101,7 @@ state.count++
 
 實務上單一規則比較省事：**預設一律用 `ref`**，雖然多打 `.value`，但行為一致，而且 `ref` 包物件時內部會自動用 `reactive`，深層同樣有響應式
 
-## 三個最常見的陷阱
+## 四個最常見的陷阱
 
 ### 陷阱一：解構會失去響應
 
@@ -172,6 +172,40 @@ await nextTick() // 印出 Y2，這時依賴變成 flag 與 y
 
 這是優點也是陷阱：條件分支沒走到的資料不會造成多餘更新，但如果 effect 提前 return，後面的資料在條件改變、effect 重跑之前都不會被追蹤，要是那個條件是普通變數而不是響應式資料，就永遠等不到重跑
 
+### 陷阱四：把外部函式庫的實例放進 ref
+
+圖表、地圖、編輯器這類函式庫會給你一個類別實例，順手存進 `ref`，它就被包成 Proxy，問題常常要到呼叫方法時才出現，而且錯誤訊息完全沒提到 Vue：
+
+```js
+import { ref, shallowRef } from 'vue'
+
+class Chart {
+  #points = []
+  add(n) {
+    this.#points.push(n)
+    return this.#points.length
+  }
+}
+
+const deep = ref(new Chart())
+try {
+  deep.value.add(1)
+} catch (e) {
+  console.log(e.message)
+  // Cannot read private member #points from an object whose class did not declare it
+}
+
+const chart = shallowRef(new Chart())
+console.log(chart.value.add(1)) // 1
+
+const raw = new Chart()
+console.log(ref(raw).value === raw, shallowRef(raw).value === raw) // false true
+```
+
+`this` 變成 Proxy 之後，讀不到類別的私有欄位，就算函式庫沒用私有欄位，內部拿實例做比對（`===`）或當成 `Map` 的鍵時，Proxy 和原物件也不是同一個，行為會變得很奇怪
+
+實例用 `shallowRef` 保存（下一節會細講），它只追蹤「換了一個實例」，要放進 `reactive` 物件的某個欄位時，改用 `markRaw(instance)` 標記它永遠不要被包裝，另外，這些函式庫多半自己註冊了事件與計時器，記得在 `onBeforeUnmount` 呼叫它的銷毀方法（例如 `destroy()` 或 `dispose()`，名稱看函式庫文件），否則換頁幾次就會累積好幾份
+
 ## computed 的快取與 shallowRef
 
 `computed` 只在依賴改變後才重新計算，其餘時間直接回傳快取：
@@ -191,7 +225,7 @@ a.value++
 b.value // 依賴變了，再印一次 compute
 ```
 
-因此 `computed` 內應該是**沒有副作用的純計算**，要發請求、改別的狀態，用 `watch`
+因此 `computed` 內應該是**沒有副作用的純計算**，要發請求、改別的狀態，用 `watch` 或 `watchEffect`，兩者的差別見下一節
 
 另一個和效能相關的工具是 `shallowRef`，它只追蹤 `.value` 本身被替換，不深入內部：
 
@@ -208,9 +242,52 @@ data.value = { a: 3 } // 整個替換才觸發，輸出 shallow triggered
 
 適合存放大型且只會整批替換的資料，例如幾萬筆的列表或圖表資料，省去讀取時逐層包成 Proxy 並追蹤的成本，之後的效能篇會再用到
 
+## watch 與 watchEffect 怎麼選
+
+兩者都用來執行副作用，差別在依賴由誰決定：
+
+| | `watch` | `watchEffect` |
+| --- | --- | --- |
+| 依賴 | 自己指定來源，回呼裡讀到的不算 | 同步執行期間讀到的全部都算 |
+| 第一次 | 來源改變才執行，加 `immediate: true` 才會先跑 | 建立時立刻執行 |
+| 舊值 | 拿得到新值與舊值 | 拿不到 |
+
+- **會打 API 的優先用 `watch`**：觸發條件寫在第一個參數，一眼就看得出什麼時候會重抓
+- **讀到的都該觸發時用 `watchEffect`**：例如 [Composable 那篇](/posts/vue-composables-patterns/)的 `useFetch`，裡面只讀網址，少寫一次來源比較省事
+
+用 `watchEffect` 打 API 時最容易多讀到東西，下面的 `keyword` 只是順手印出來，它一變也會重跑：
+
+```js
+import { ref, watch, watchEffect, nextTick } from 'vue'
+
+const id = ref(1)
+const keyword = ref('')
+
+watch(id, (now, old) => console.log('watch', old, '->', now, keyword.value))
+watchEffect(() => console.log('watchEffect', id.value, keyword.value)) // 立刻印出 watchEffect 1
+
+keyword.value = 'vue'
+await nextTick() // 只有 watchEffect 重跑：watchEffect 1 vue
+
+id.value = 2
+await nextTick() // 兩個都跑：watch 1 -> 2 vue、watchEffect 2 vue
+```
+
+反過來也會漏：`watchEffect` 傳入非同步函式時，第一個 `await` 之後才讀的資料不會被追蹤
+
+**執行時機**也有陷阱，兩者的回呼預設都在元件更新自己的 DOM **之前**執行，在裡面量高度、捲到底部，拿到的是更新前的畫面，需要更新後的 DOM 時加上 `flush: 'post'`：
+
+```js
+watch(messages, () => {
+  list.value.scrollTop = list.value.scrollHeight // list 是清單元素的模板 ref
+}, { flush: 'post' })
+```
+
 ## 自我檢查
 
 - 能用自己的話說出 track、trigger 各在什麼時機被呼叫嗎
 - 能解釋為什麼 `let { count } = reactive(...)` 之後 `count` 不會更新嗎
 - 能說出 `ref` 與 `reactive` 各自的限制，以及為什麼換掉整個 `reactive` 物件會失效嗎
 - 能說明為什麼 `computed` 裡不應該放副作用嗎
+- 圖表實例該用什麼保存，直接放進 `ref` 會怎樣
+- 在 `watch` 裡量元素高度，為什麼拿到的是舊的，要怎麼改

@@ -120,7 +120,27 @@ seriesOrder: 1
 - **人才與生態**：Vue、React、Angular 都有足夠的職缺與第三方套件，選型時要把團隊熟悉度與招募成本算進去
 - **執行期成本**：Svelte 把部分工作移到編譯期，產出的程式碼小，但生態規模比前三者小
 
-Vue 的位置落在中間：模板接近 HTML，比 React 容易讀，官方方案比 React 完整，規範又比 Angular 輕，這也是它常被推薦給後端轉前端的人的原因，不過，只要團隊熟悉度與生態需求不同，答案就會跟著變，本系列最後會有一篇專門對照 Vue 與 React 的心智模型
+Vue 的位置落在中間：模板接近 HTML，比 React 容易讀，官方方案比 React 完整，規範又比 Angular 輕，這也是它常被推薦給後端轉前端的人的原因，不過，只要團隊熟悉度與生態需求不同，答案就會跟著變，系列後面有一篇專門[對照 Vue 與 React](/posts/vue-vs-react/) 的心智模型
+
+## .NET 團隊先問：需要前後端分離嗎
+
+上面比的都是 JavaScript 框架，但寫 .NET 的團隊手上還有兩個不必另開前端專案的選項，選型要先過這一關：
+
+| 做法 | 適合 | 代價 |
+| --- | --- | --- |
+| Razor Pages 或 MVC，加少量 JavaScript | 表單、清單、報表為主的內部系統，團隊全是後端 | 互動一多，狀態同步的老問題會回來 |
+| Blazor | 想用 C# 寫互動畫面，團隊不打算養 JavaScript 技能 | 前端套件與人才池比 JavaScript 小，還要選渲染模式 |
+| 前後端分離的 Vue | 互動密集、同一組 API 還要給 App 用、有人專門維護前端 | 多一套建構與部署，還要處理登入狀態與跨來源 |
+
+Blazor 的代價要看用哪種渲染模式，[官方文件](https://learn.microsoft.com/en-us/aspnet/core/blazor/hosting-models)寫得很清楚：在伺服器執行的 Blazor Server 每次互動都要走一趟網路，連線斷了就不能操作，伺服器還要替每個開著的分頁保留狀態，在瀏覽器執行的 Blazor WebAssembly 沒有這個問題，但第一次要下載的檔案較大，載入較慢
+
+判斷的順序可以很簡單：
+
+- **後台只有幾個表單和清單**：留在 Razor Pages，某一頁需要即時計算或動態欄位時，用下一節的 `<script>` 寫法只在那一塊放 Vue，不需要另一個專案
+- **整個系統都是高互動畫面，團隊只會 C#**：先評估 Blazor，用最複雜的那一頁和實際的網路環境試做
+- **有前端人力，或前後端要各自發版**：才值得開獨立的 Vue 專案，前端與 API 放在同一個網域底下，用反向代理分流，可以省掉大半跨來源與 Cookie 的設定
+
+主管問「為什麼不用 Blazor」時，能拿出來的理由應該是這張表裡的條件，而不是框架的流行程度
 
 ## 一個檔案就能跑的 Vue 應用
 
@@ -260,9 +280,16 @@ Vue 的核心只負責「資料到畫面」，其餘功能由官方維護或官�
 
 這個系列接下來依序是：
 
-1. 下一篇看 Vue 2 的 Options API，因為很多現有專案仍在使用，讀得懂它才能維護與升級
-2. 再進入 Vue 3 的 Composition API 與元件設計
-3. 之後逐篇深入響應式原理、Composable、TypeScript、Pinia、路由、效能與測試
+1. 下一篇看 [Vue 2 的 Options API](/posts/vue2-options-api/)，因為很多現有專案仍在使用，讀得懂它才能維護與升級
+2. 再進入 [Vue 3 的 Composition API 與元件設計](/posts/vue3-component-design/)
+3. 之後逐篇深入[響應式原理](/posts/vue-reactivity-internals/)、[Composable](/posts/vue-composables-patterns/)、[TypeScript](/posts/vue-typescript-components/)、[Pinia](/posts/pinia-store-design/)、[路由](/posts/vue-router-data-loading/)、[效能](/posts/vue-rendering-performance/)與[測試](/posts/vue-testing/)
+4. 接著是 [Nuxt 的資料取得](/posts/nuxt3-data-fetching/)，以及 [Vue 與 React 怎麼選](/posts/vue-vs-react/)
+5. 最後三篇處理後台專案一定會碰到的題目：[UI 元件庫的選型與封裝](/posts/vue-ui-library/)、[伺服器資料的快取與失效](/posts/vue-server-state/)、[登入與權限](/posts/vue-admin-auth/)
+
+不想照順序讀的話，可以依手上的專案挑：
+
+- **做後台**：先讀元件設計、Pinia、路由，再讀元件庫、伺服器資料、登入與權限這三篇，最後補測試
+- **做形象網站或需要 SEO 的頁面**：先讀 [SSR 還是 CSR](/posts/ssr-csr-nuxt3/) 決定渲染方式，再讀 Nuxt 的資料取得
 
 ## 自我檢查
 
@@ -272,3 +299,4 @@ Vue 的核心只負責「資料到畫面」，其餘功能由官方維護或官�
 - 能講出父子元件之間資料傳遞的方向與限制嗎
 - 能說出不用框架時，狀態與畫面同步為什麼會越來越難維護嗎
 - 能對照 Vue、React、Angular 在響應式模型與官方整合度上的差異嗎
+- 手上的 .NET 系統該用 Razor Pages、Blazor 還是獨立的 Vue 專案，能說出理由嗎

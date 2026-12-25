@@ -92,7 +92,7 @@ watch(
 
 Pinia 是 Vue 官方推薦的狀態管理庫，和 Vuex 最大的差別是拿掉了 Mutation，Store 裡只有 State、Getters、Actions，而且可以直接用 Composition API 的寫法定義，TypeScript 推導也完整很多
 
-資料流是一個單向的圈：元件呼叫 Action，Action 修改 State，Getters 自動跟著更新，元件再重新渲染，需要的話再用外掛把 State 存到 LocalStorage
+資料流是一個單向的圈：元件呼叫 Action，Action 修改 State，Getters 自動跟著更新，元件再重新渲染，需要的話再用外掛把 State 存到 LocalStorage，這裡先看它長什麼樣子，什麼該放進 store、怎麼測試，在 [Pinia Store 設計](/posts/pinia-store-design/)細講
 
 ```ts
 // stores/useUserStore.ts
@@ -153,6 +153,8 @@ export function useCounter(initialValue = 0, step = 1) {
   return { count, increment, decrement, reset }
 }
 ```
+
+這個例子沒有副作用，一旦碰到事件監聽、計時器或 API 請求，就要處理清理與取消，寫法見 [Vue Composable 設計](/posts/vue-composables-patterns/)
 
 **Slots：讓外部決定長相**
 
@@ -219,11 +221,29 @@ if (!theme) throw new Error('找不到 ThemeKey，祖先元件要先 provide')
 
 對 .NET 工程師來說，這就是元件樹版本的 DI Container，差別在作用範圍是「這棵子樹」而不是整個應用程式
 
+## Which：五種工具怎麼選
+
+加上 props 與 Pinia，手上有五種工具，選的時候問兩個問題：共用的是**資料、邏輯還是外觀**，以及要**跨幾層、跨不跨頁**
+
+| 要共用的東西 | 範圍 | 用什麼 | 用錯的後果 |
+| --- | --- | --- | --- |
+| 資料 | 父子，隔一兩層 | props 與事件 | 只隔兩層就用 inject，看不出值從哪來，元件也搬不走 |
+| 資料 | 同一棵子樹，隔很多層 | Provide / Inject | 硬用 props 傳，中間每層都要宣告用不到的東西 |
+| 資料 | 不相鄰的元件，或跨頁保留 | Pinia | 什麼都放進去，元件離開 store 就不能用 |
+| 邏輯 | 各元件各有一份狀態 | Composable | 拿 store 裝邏輯，兩個元件會搶同一份狀態 |
+| 外觀與內容 | 父元件決定子元件的某一塊 | Slots | 用一堆 props 控制長相，每個新需求多一個開關 |
+
+拿不定主意時從最上面一列開始，props 最囉唆，但資料從哪來一眼看得到，真的傳到中間的元件都在幫忙轉手了，再往下換，另外，向 API 要來的清單和網址上的篩選條件看起來像「跨頁資料」，但它們有更合適的去處，見 [Pinia Store 設計](/posts/pinia-store-design/)的四類狀態
+
+## 用了現成元件庫，還要自己設計元件嗎
+
+後台很少從零寫按鈕和表格，通常會採用 Element Plus 這類元件庫，這時元件設計的重點變成「要不要包一層」：每頁直接用，之後換版或統一樣式要改幾百處，包一層卻沒有轉送屬性、事件與插槽，功能會越包越少，選型與薄包裝的寫法見 [Vue UI 元件庫選型與封裝](/posts/vue-ui-library/)
+
 ## Where：三條團隊規矩
 
 - **職責分離**：業務邏輯一律放進 `composables/`，元件只負責渲染和分派事件
 - **型別嚴謹**：全面 TypeScript，`defineProps()`、`defineEmits()` 都要寫型別
-- **狀態邊界**：全域共享的狀態交給 Pinia，元件內部的狀態用 `ref` 或 Composable 自己管
+- **狀態邊界**：只有不相鄰元件要共用的狀態交給 Pinia，其餘用 `ref` 或 Composable 留在元件附近
 
 ## 自我檢查
 

@@ -1,6 +1,6 @@
 ---
 title: Pinia Store 設計：什麼該放進 store，setup store 怎麼寫，怎麼測試
-description: "Vue 的 ref 與 reactive 已經能做響應式，為什麼還要 Pinia？哪些狀態應該放進 store，哪些留在元件？購物車的 setup store 怎麼寫、怎麼持久化、怎麼用 vitest 測試？這篇用一個可以跑通的例子說明"
+description: "Vue 的 ref 與 reactive 已經能做響應式，為什麼還要 Pinia？哪些狀態應該放進 store，哪些該留在元件、網址或伺服器資料的快取？購物車的 setup store 怎麼寫、怎麼持久化、怎麼用 vitest 測試？這篇用一個可以跑通的例子說明"
 pubDate: 2026-12-21
 tags: [vue, pinia, state-management]
 series: vue
@@ -13,12 +13,42 @@ seriesOrder: 7
 
 ## 什麼時候需要 store
 
-不是所有狀態都應該放進 store，判斷的標準很簡單：
+不是所有狀態都應該放進 store，先分清楚它是哪一類：
 
-- **應該放進 store**：多個不相鄰的元件要讀寫、需要跨頁面保留（例如購物車、登入使用者）、需要在非元件的地方（路由守衛、API 攔截器）存取
-- **應該留在元件**：只有這個元件會用的狀態，例如彈窗是否開啟、表單的草稿、輸入框的焦點
+| 類型 | 例子 | 放哪裡 |
+| --- | --- | --- |
+| 元件內的狀態 | 彈窗開關、表單草稿、輸入框焦點 | 元件的 `ref` 或 Composable |
+| 網址狀態 | 篩選條件、分頁、排序、目前開著的頁籤 | 路由的查詢參數 |
+| 伺服器資料 | 訂單清單、商品明細、下拉選項 | 資料請求函式庫的快取 |
+| 真正的全域狀態 | 購物車、登入使用者、版面偏好 | Pinia store |
 
-把所有狀態都丟進 store，會讓元件失去獨立性，而且每次改動都要追蹤是哪個地方寫入的，建議從元件開始，真的需要共享時再搬進 store
+判斷時依序問三個問題：
+
+1. **重新整理或把網址貼給同事，要不要看到一樣的畫面**：要，就放網址，放進 store 一重新整理就不見了
+2. **真正的資料是不是在後端**：是，前端手上的只是副本，重點是「什麼時候過期、什麼時候重抓」，store 不管這件事，自己放的話，切頁回來看到舊資料又不知道何時該更新，做法見[伺服器資料的快取與失效](/posts/vue-server-state/)
+3. **是不是有多個不相鄰的元件要讀寫，或要在路由守衛、API 攔截器這類非元件的地方存取**：是，才進 store，不是就留在元件，之後真的要共用再搬
+
+登入使用者看起來也是伺服器資料，但守衛和攔截器都要讀它，整個工作階段又很少變，放 store 比較順手
+
+網址狀態不需要另外存一份，把查詢參數包成可以讀寫的 `computed` 就好：
+
+```ts
+import { computed } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+
+export function usePageQuery() {
+  const route = useRoute()
+  const router = useRouter()
+  return computed({
+    get: () => Number(route.query.page) || 1,
+    set: (page: number) => {
+      router.push({ query: { ...route.query, page } }) // 保留其他篩選條件
+    },
+  })
+}
+```
+
+元件裡寫 `const page = usePageQuery()`，改 `page.value` 就會改網址，按瀏覽器的上一頁也會回到前一個頁碼，改篩選條件時要連同 `page` 一起重設，不然會停在新結果沒有的頁數，網址任何人都能改，拿去查詢前要當成不可信的輸入，邊輸入邊更新的搜尋框改用 `router.replace`，免得每個字都留下一筆瀏覽紀錄
 
 ## setup store：用 Composition API 寫 store
 
@@ -90,6 +120,8 @@ export const useCartStore = defineStore('cart', () => {
 對應到 options store 的概念：`ref` 是 state，`computed` 是 getters，函式是 actions，setup store 裡的一般函式不需要特別標記，只要 `return` 出去就會成為 action，state 也必須全部 `return`，漏掉的 `ref` 不會被 Pinia 當成 state，SSR、DevTools 與持久化外掛都會失效
 
 `load()` 在 store 建立時讀取 localStorage，`watch` 則在資料變動時寫回去，兩個地方都先判斷 `localStorage` 是否存在，因為在伺服器端渲染（SSR）時沒有瀏覽器的儲存空間，Nuxt 這類框架會在每個請求建立獨立的 Pinia 實例，所以這個 store 不會在請求之間互相污染，但光有 `typeof` 的判斷還不夠：伺服器端的購物車一定是空的，瀏覽器接手時 Pinia 會用這個空陣列覆蓋 `load()` 讀到的內容，`watch` 再把空陣列寫回 localStorage，使用者的購物車就被清空了，`skipHydrate` 就是用來跳過這次覆蓋，另外，伺服器與瀏覽器的購物車內容不同，顯示它的元件要包在 `<ClientOnly>` 裡，避免 hydration 不一致
+
+`load()` 只擋得住壞掉的 JSON，解析成功不代表格式正確，之後替 `CartItem` 加欄位或改名，使用者瀏覽器裡的舊資料照樣會被讀進來，正式專案要用[型別守衛檢查](/posts/ts-runtime-validation/)過再採用，其他儲存機制的取捨見[瀏覽器儲存機制](/posts/browser-storage/)，不想自己寫 `load` 與 `watch`，也可以用 [Vue 3 元件設計](/posts/vue3-component-design/)那篇示範的持久化外掛
 
 ## 非同步 action 與錯誤處理
 
@@ -242,12 +274,13 @@ describe('checkout store', () => {
 
 - **setup store 沒有 `$reset`**：options store 會自動提供 `$reset()`，setup store 則需要自己寫一個 `clear` 之類的 action，直接呼叫 `$reset()` 在開發模式會丟出錯誤，正式版則什麼都不做，也沒有任何提示
 - **store 之間循環依賴**：A 與 B 在頂層互相呼叫，又直接讀對方的 state，其中一方會拿到還沒建立完成的 store，讀到 `undefined` 而且沒有錯誤訊息，把讀取放在 action 或 `computed` 裡，就能避開這個問題
-- **把所有東西都放進 store**：表單草稿、彈窗開關這類只有單一元件使用的狀態，留在元件內比較好維護
+- **把所有東西都放進 store**：API 清單、篩選條件、彈窗開關各有更合適的地方，回頭對一次前面的四類表
 - **直接改 state 而不經過 action**：小專案沒有問題，但隨著團隊變大，所有寫入都經過 action 會比較容易追蹤與測試
+- **登入使用者還沒載入就判斷權限**：重新整理後 store 會重新建立，使用者資料要等 API 回來才有，[路由守衛](/posts/vue-router-data-loading/)要先等它載入完成再判斷，不然已登入的人也會被導到登入頁
 
 ## 自我檢查
 
-- 能說出哪些狀態應該放進 store，哪些應該留在元件嗎
+- 能把訂單頁的狀態分成四類，並說出篩選條件與訂單清單為什麼都不該放進 store 嗎
 - 能解釋為什麼解構 store 會丟失響應式，並用 `storeToRefs` 修正嗎
 - 能說明為什麼 `useCheckoutStore` 裡要在 action 內才呼叫 `useCartStore` 嗎
 - 能寫出測試，確認失敗的結帳不會清空購物車嗎
