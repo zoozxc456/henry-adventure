@@ -1,11 +1,11 @@
 ---
 title: 基礎設施即程式碼：Terraform 狀態與模組化 × Ansible 冪等組態管理
-description: "為什麼伺服器不該再手動設定：用 Terraform 把資源建出來、用 Ansible 把機器設定好，涵蓋 Provider 版本鎖定、State 與遠端後端、moved 與 import 區塊、Module 與環境目錄、OpenTofu，以及 Ansible 的 Inventory、Role、Handler 與冪等性，最後用零成本的 Lab 串起來"
+description: "為什麼伺服器不該再手動設定：用 Terraform 把資源建出來、用 Ansible 把機器設定好，涵蓋 Provider 版本鎖定、State 與遠端後端、moved 與 import 區塊、怎麼防止資料庫被刪掉重建、拆開的 State 怎麼互相取值、Module 與環境目錄、OpenTofu 與 Pulumi 與 Bicep 怎麼選，以及 Ansible 的 Inventory、Role、Handler 與冪等性，最後用零成本的 Lab 串起來"
 pubDate: 2026-11-06
 tags: [terraform, ansible, iac, devops]
 series: architect-handbook
 draft: true
-seriesOrder: 10
+seriesOrder: 14
 ---
 
 「這台機器當初是誰、用什麼參數裝的？」「測試環境明明正常，為什麼正式環境不行？」手動點 Console、SSH 進去改設定，最終每台機器都會變成獨一無二的雪花伺服器（Snowflake Server），沒有人敢動，也沒有人能重建，Henry 的 .NET 服務放上雲之後，最早踩到的就是這個坑，這篇把 IaC 的兩把主力工具拆開講，以 Ubuntu 24.04 LTS 為準
@@ -33,7 +33,7 @@ IaC 把基礎設施寫成程式碼，帶來四個價值：
 
 宣告式（Declarative）描述「最終要長什麼樣子」，Terraform 是典型代表，程序式描述「依序執行哪些步驟」，Ansible 的 Playbook 是有順序的步驟清單，但每個模組本身是宣告式的（例如 `state: present`），所以仍可做到冪等，兩者常見的接法是：Terraform 建出 VM、輸出 IP 並產生 Inventory，再交給 Ansible 安裝套件、強化 SSH、部署服務
 
-> 容器化與 Kubernetes 普及後，「機器內部長怎樣」越來越多由 Image 與 Manifest 決定（見 [Docker 容器化實戰](/posts/docker-containerization/) 與 [Kubernetes 叢集管理實戰](/posts/kubernetes-cluster/)），但 VM、裸機、資料庫主機、跳板機與 K8s 節點本身的設定，仍是 Ansible 的主場
+> 容器化與 Kubernetes 普及後，「機器內部長怎樣」越來越多由 Image 與 Manifest 決定（見 [Docker 容器化實戰](/posts/docker-containerization/) 與 [Kubernetes 叢集管理實戰](/posts/kubernetes-cluster/)），VM 也有同樣思路的做法：預先做好映像檔，更新時整台換掉（見下方「Terraform 以外的選擇」），但長期存在的 VM、裸機、資料庫主機、跳板機與 K8s 節點本身的設定，仍是 Ansible 的主場
 
 ## How：Terraform 核心流程
 
@@ -49,7 +49,7 @@ terraform output             # 查看輸出值
 terraform destroy            # 刪除這份設定管理的所有資源（危險）
 ```
 
-`plan` 輸出的符號：`+` 新增、`-` 刪除、`~` 原地修改、`-/+` 先刪後建（Replace），**看到 `-/+` 一定要停下來確認**，資料庫或有狀態的資源被 Replace 通常等於資料遺失
+`plan` 輸出的符號：`+` 新增、`-` 刪除、`~` 原地修改、`-/+` 先刪後建（Replace），`+/-` 先建後刪，**看到 `-/+` 一定要停下來確認**，資料庫或有狀態的資源被 Replace 通常等於資料遺失，但變更一多，人眼會漏看，所以還要有下方[防止誤刪與重建](#how防止誤刪與重建)的設定擋住
 
 團隊流程是：開發者改 `.tf`、開 PR、CI 跑 `fmt`、`validate`、`plan` 並把結果貼回 PR、Reviewer 核准後合併、由 CI 執行 `apply`，正式環境的 `apply` 應只由 CI 執行，個人電腦不持有 prod 的寫入權限，CI 的細節見 [CI/CD Pipeline 與發布策略](/posts/cicd-release-strategy/)
 
@@ -169,7 +169,7 @@ terraform {
 }
 ```
 
-> State 內含明文機密：資料庫密碼、私鑰等屬性會原封不動寫進 State，`sensitive = true` 只在 CLI 輸出時遮蔽，**不會**加密 State，對策是 State Bucket 嚴格限制讀取權限並啟用加密、機密盡量由 Secrets Manager 或 Vault 產生與保存（見 [系統與網路安全](/posts/security-oauth-vault/)），較新版本的 Terraform 也提供 ephemeral 值與 write-only 參數，讓機密不落地到 State，`plan -out` 產生的計畫檔同樣含明文機密，不要提交進 Git，要存成 CI artifact 交給後面的 `apply` 時，得限制讀取權限並設短期保留
+> State 內含明文機密：資料庫密碼、私鑰等屬性會原封不動寫進 State，`sensitive = true` 只在 CLI 輸出時遮蔽，**不會**加密 State，對策是 State Bucket 嚴格限制讀取權限並啟用加密、機密盡量由 Secrets Manager 或 Vault 產生與保存（見[機密管理](/posts/secrets-management/)），較新版本的 Terraform 也提供 ephemeral 值與 write-only 參數，讓機密不落地到 State，`plan -out` 產生的計畫檔同樣含明文機密，不要提交進 Git，要存成 CI artifact 交給後面的 `apply` 時，得限制讀取權限並設短期保留
 
 ```bash
 terraform state list                         # 列出所有被管理的資源位址
@@ -218,6 +218,81 @@ terraform plan -refresh-only -detailed-exitcode -lock=false
 ```
 
 把第二個指令放進每日排程，結束碼為 2 時發出告警，就能抓到「有人半夜在 Console 手動改了 Security Group」這類漂移，少了 `-refresh-only` 的話，已合併但還沒 `apply` 的程式碼也會回傳 2，另外它只看得到 State 裡的資源，別人在 Console 另外新建的資源（包括用獨立資源管理規則時新增的 Security Group 規則）不會出現，要靠 AWS Config 或 CloudTrail 補上
+
+## How：防止誤刪與重建
+
+有狀態的資源至少疊三層保護，每一層擋的情況不同：
+
+| 設定 | 擋下什麼 | 擋不住什麼 |
+| --- | --- | --- |
+| `lifecycle.prevent_destroy` | 計畫裡只要有刪除或重建，`plan` 直接報錯 | 整個 `resource` 區塊被刪掉時，這行保護也一起不見 |
+| 雲端的刪除保護（如 RDS `deletion_protection`） | 任何人呼叫刪除 API，包括 Console | 有權限的人先關掉它 |
+| 刪除前的最後快照 | 真的刪了還救得回來 | 快照之後的寫入，單筆誤刪也不歸它管 |
+
+```hcl
+resource "aws_db_instance" "main" {
+  # ... 引擎、規格、儲存
+
+  deletion_protection       = true                # Provider 預設是 false
+  skip_final_snapshot       = false
+  final_snapshot_identifier = "acme-prod-db-final"
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# 無狀態、但不能中斷的資源：先建新的、切過去，再刪舊的
+resource "aws_lb_target_group" "web" {
+  name_prefix = "web-"      # 新舊會同時存在，名稱不能寫死
+  port        = 8080
+  protocol    = "HTTP"
+  vpc_id      = var.vpc_id
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+```
+
+前兩層都是可以改掉的設定，CI 再加一道檢查，把會被刪除或重建的資源列出來，有輸出就要求另一個人核准：
+
+```bash
+terraform show -json tfplan \
+  | jq -r '.resource_changes[] | select(.change.actions | index("delete")) | .address'
+```
+
+`-/+`、`+/-` 與單純刪除的 `actions` 都含有 `delete`，所以一個條件就能抓到三種情況（見 [JSON 輸出格式](https://developer.hashicorp.com/terraform/internals/json-format)）
+
+**`count` 刪中間項，後面的會跟著動**
+
+`count` 用位置當識別，`for_each` 用鍵值當識別，假設有三台主機 `["api", "admin", "web"]`，要拿掉中間的 `admin`：
+
+| 寫法 | 拿掉 `admin` 之後的計畫 |
+| --- | --- |
+| `count = length(var.names)` | `[1]` 從 admin 變成 web，`[2]` 被刪除，等於動到兩台，改到的屬性若不能原地修改，`[1]` 還會先刪後建 |
+| `for_each = toset(var.names)` | 只刪 `["admin"]`，其他不動 |
+
+```hcl
+resource "aws_instance" "app" {
+  for_each      = toset(["api", "web"])
+  ami           = var.ami_id
+  instance_type = "t3.small"
+  tags          = { Name = each.key }
+}
+
+# 既有的 count 改成 for_each：要留下的索引各對應一個鍵，否則會全部重建，沒對應的 [1] 會被刪除
+moved {
+  from = aws_instance.app[0]
+  to   = aws_instance.app["api"]
+}
+moved {
+  from = aws_instance.app[2]
+  to   = aws_instance.app["web"]
+}
+```
+
+選法是：每一個都一樣、只會從尾端增減的用 `count`（後面 Lab 的容器就是這種），每一個有自己名字的用 `for_each`，`for_each` 的鍵必須在 `plan` 時就已知，不能用建立後才產生的 ID
 
 ## How：Module 與環境結構
 
@@ -315,6 +390,44 @@ infra/
 
 > 縮小爆炸半徑：不要把整個公司的基礎設施塞進同一個 State，依「環境 × 元件」拆分（例如 `prod/network`、`prod/database`、`prod/app`），一次 `apply` 出錯只影響一小塊，`plan` 也會快很多
 
+拆開之後，`prod/app` 還是需要 `prod/network` 建出來的子網路 ID，把 ID 複製貼上會在網路重建後失效，三種取值方式：
+
+| 方式 | 讀取端需要的權限 | 適合 |
+| --- | --- | --- |
+| 用標籤查 data source | 查詢雲端資源 | 對方是雲端資源，而且標籤有統一規則 |
+| 寫進參數存放區（如 SSM） | 讀那幾個參數 | 跨團隊、跨帳號，或值查不出來（內部網址、命名） |
+| `terraform_remote_state` | **讀整份 State** | 同一個團隊、同一組權限 |
+
+```hcl
+# 一、data source：envs/prod/app 直接用標籤找
+data "aws_subnets" "private" {
+  filter {
+    name   = "tag:Name"
+    values = ["acme-prod-private-*"]
+  }
+}
+
+# 二、參數存放區：envs/prod/network 明確發布
+resource "aws_ssm_parameter" "private_subnet_ids" {
+  name  = "/acme/prod/network/private_subnet_ids"
+  type  = "StringList"
+  value = join(",", [for s in aws_subnet.private : s.id])
+}
+
+# envs/prod/app 讀取，insecure_value 不會被標成機密，plan 看得到實際的 ID
+data "aws_ssm_parameter" "private_subnet_ids" {
+  name = "/acme/prod/network/private_subnet_ids"
+}
+
+locals {
+  private_subnet_ids = split(",", data.aws_ssm_parameter.private_subnet_ids.insecure_value)
+}
+```
+
+先試 data source，查不到或標籤不可靠時改用參數存放區，`terraform_remote_state` 雖然只拿得到根模組的 `output`，但[官方文件](https://developer.hashicorp.com/terraform/language/state/remote-state-data)明講讀取端必須能存取整份 State，裡面的密碼也一起給了出去
+
+不管用哪一種，依賴都只能單向（app 讀 network，network 不能回頭讀 app），而且沒有工具會自動通知：`network` 改了輸出值之後，要再對 `app` 跑一次 `plan` 才會生效
+
 ## When：授權變更與 OpenTofu
 
 2023 年 8 月，HashiCorp 把 Terraform（1.6 之後的版本）授權由 MPL 2.0 改為 **BSL 1.1**，一般企業內部使用不受影響，但限制了與 HashiCorp 競爭的商業產品，社群因此從最後一個 MPL 版本分支出 **OpenTofu**，由 Linux Foundation 託管，指令是 `tofu`，與 Terraform 的 HCL 語法與 Provider 生態高度相容，並發展出自己的功能，例如 State 加密（1.7 起）
@@ -327,6 +440,30 @@ infra/
 | 商業支援 | HashiCorp（HCP Terraform） | 多家廠商與社群 |
 
 > 從 Terraform 遷移到 OpenTofu 時，請從雙方都支援的版本開始並先備份 State，兩者分家後各自新增的功能（只有一方支援的語法或加密 State）會讓 State 無法再無痛切回去，團隊應統一選定一套工具與版本，不要混用
+
+## When：Terraform 以外的選擇
+
+| 工具 | 語言 | 範圍 | 狀態放哪裡 |
+| --- | --- | --- | --- |
+| Terraform / OpenTofu | HCL | 多雲與 SaaS | State 檔，自己管 Backend |
+| [Pulumi](https://www.pulumi.com/docs/iac/concepts/state-and-backends/) | C#、TypeScript、Python、Go 等 | 多雲與 SaaS | 預設 Pulumi Cloud，也能放 S3、Azure Blob、GCS |
+| [Bicep](https://learn.microsoft.com/azure/azure-resource-manager/bicep/overview) | 專用語法 | 只有 Azure | 不需要，由 Azure 保存 |
+| [CloudFormation](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/Welcome.html) / [AWS CDK](https://docs.aws.amazon.com/cdk/v2/guide/languages.html) | YAML 或 JSON，CDK 可用 C# | 只有 AWS | 由 AWS 保存 |
+
+怎麼選：只用 Azure 的 .NET 團隊先看 Bicep，少管一份 State，全在 AWS 又想寫 C# 的看 CDK，多雲、需要一起管 DNS 與監控 SaaS、或想要最多現成範例的用 Terraform 或 OpenTofu，Pulumi 適合真的需要迴圈、型別與單元測試的複雜平台，代價是審查者要讀懂程式才知道會建出什麼，更要依賴 `preview` 的輸出，另外「用 C# 寫 Terraform」的 CDK for Terraform 已在 2025 年 12 月 10 日[封存](https://github.com/hashicorp/terraform-cdk)，新專案不要選
+
+**不可變的做法：先做好映像檔**
+
+上面比的是「怎麼建資源」，機器內部的設定也有兩條路，一條是本篇的 Ansible：機器長期存在，反覆套用設定，另一條是用 [Packer](https://developer.hashicorp.com/packer/docs/intro) 先把套件與設定裝進 VM 映像檔，Terraform 只負責用新映像檔換掉舊機器，誰都不登入改設定
+
+| 比較 | 就地更新（Ansible） | 換掉整台（Packer 加 Terraform） |
+| --- | --- | --- |
+| 更新速度 | 改一行設定就能套用 | 要重做映像檔再輪替機器 |
+| 漂移 | 會，靠定期重跑拉回來 | 少，機器壽命短 |
+| 回滾 | 套用舊版 Playbook，不保證回到原樣 | 換回上一個映像檔 |
+| 適合 | 資料庫主機、裸機、少量長壽機器 | 放在自動擴展群組後面的無狀態機器 |
+
+兩者不互斥，Packer 製作映像檔時可以直接執行既有的 Playbook，有狀態的主機留給 Ansible，能隨時換掉的機器走映像檔
 
 ## How：Ansible
 
@@ -860,11 +997,12 @@ multipass delete iac-lab && multipass purge
 - 為什麼 `sensitive = true` 不足以保護資料庫密碼？Terraform State 應該如何保護？
 - 把 `aws_instance.web` 搬進 `module.web` 時，若沒有寫 `moved` 區塊，`plan` 會出現什麼結果？對正式環境的影響是什麼？
 - dev、staging、prod 三個環境，為什麼通常建議「目錄分離加獨立 State」，而不是用 Workspace 切換？
+- 資料庫設了 `prevent_destroy`，但有人把整個 `resource` 區塊刪掉，`plan` 會報錯嗎？還有哪些保護會生效？
 - 一個 Ansible Task 每次執行都回報 `changed`，可能是什麼原因？列出至少三種修正方式
 
 **技能**
 
-- 把 Lab 的 Docker 容器資源抽成 `modules/web`，以 `count` 或 `for_each` 參數化，並用 `moved` 區塊完成重構，確認 `plan` 顯示 `0 to add, 0 to destroy`
+- 把 Lab 的 Docker 容器資源抽成 `modules/web`，改用 `for_each` 以名稱參數化，並用 `moved` 區塊完成重構，確認 `plan` 顯示 `0 to add, 0 to destroy`
 - 把 Lab 的 Playbook 拆成 `ssh_hardening` 與 `nginx` 兩個 Role，通過 `ansible-lint` 且第二次執行 `changed=0`
 
 **情境**
@@ -873,10 +1011,10 @@ multipass delete iac-lab && multipass purge
 
 ## 重點整理
 
-- **Terraform**：Provider 鎖版本並提交 `.terraform.lock.hcl`，`apply` 只套用審查過的 `plan`，State 一律放遠端 Backend（S3 `use_lockfile` 或 GCS）並開版本控制、加密與最小讀取權限，依「環境 × 元件」拆 State，重構用 `moved`、納管用 `import`、退場用 `removed`，排程跑 `plan -refresh-only -detailed-exitcode` 偵測漂移，團隊統一 Terraform 或 OpenTofu 其中一套
+- **Terraform**：Provider 鎖版本並提交 `.terraform.lock.hcl`，`apply` 只套用審查過的 `plan`，State 一律放遠端 Backend（S3 `use_lockfile` 或 GCS）並開版本控制、加密與最小讀取權限，依「環境 × 元件」拆 State、彼此用 data source 或參數存放區取值，有狀態的資源疊上 `prevent_destroy`、刪除保護與最後快照，有名字的多個資源用 `for_each`，重構用 `moved`、納管用 `import`、退場用 `removed`，排程跑 `plan -refresh-only -detailed-exitcode` 偵測漂移，團隊統一一套工具
 - **Ansible**：Inventory 分環境、差異放 `group_vars`，雲端主機用動態 Inventory，只用宣告式模組，`command` 與 `shell` 必加 `creates` 或 `changed_when`，設定檔變更透過 Handler reload，機密用 ansible-vault，品質用 ansible-lint 與 Molecule，**第二次執行必須 `changed=0`**
 - **協作流程**：Terraform 建資源、輸出 Inventory、Ansible 設定主機，全部進 Git、走 PR、由 CI 執行，禁止在 Console 或 SSH 手動改正式環境，緊急變更事後必須回寫程式碼
 
-參考：[Terraform 官方文件](https://developer.hashicorp.com/terraform/docs)、[Terraform S3 Backend](https://developer.hashicorp.com/terraform/language/backend/s3)、[Docker Provider](https://registry.terraform.io/providers/kreuzwerker/docker/latest/docs)、[OpenTofu](https://opentofu.org/docs/)、[Ansible 官方文件](https://docs.ansible.com/ansible/latest/)、[ansible-lint](https://ansible.readthedocs.io/projects/lint/)
+參考：[Terraform 官方文件](https://developer.hashicorp.com/terraform/docs)、[Terraform S3 Backend](https://developer.hashicorp.com/terraform/language/backend/s3)、[lifecycle](https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle)、[Docker Provider](https://registry.terraform.io/providers/kreuzwerker/docker/latest/docs)、[OpenTofu](https://opentofu.org/docs/)、[Ansible 官方文件](https://docs.ansible.com/ansible/latest/)、[ansible-lint](https://ansible.readthedocs.io/projects/lint/)
 
 基礎設施能被程式碼建出來之後，應用怎麼被穩定地送上去，[下一篇](/posts/cicd-release-strategy/)談 CI/CD 與發布策略

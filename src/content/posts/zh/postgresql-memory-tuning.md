@@ -5,16 +5,16 @@ pubDate: 2026-11-06
 tags: [postgresql, database, performance]
 series: architect-handbook
 draft: true
-seriesOrder: 6
+seriesOrder: 7
 ---
 
 Henry 的 .NET 服務幾乎都跑在 PostgreSQL 上，最常被叫起來處理的事故不是 SQL 寫錯，而是「資料庫突然變慢」：表膨脹到原本的三倍、某個報表把主機推進 OOM、`pg_wal` 把磁碟塞滿，這些問題的根源都在 PostgreSQL 的三個核心：記憶體、MVCC、WAL
 
-範例以 PostgreSQL 17（Ubuntu 24.04 + PGDG 官方套件庫）為主，和 16、18、19 有差異的地方會另外標註
+範例以 PostgreSQL 17（Ubuntu 24.04 + PGDG 官方套件庫）為主，和 16、18、19 有差異的地方會另外標註，跑在容器或 RDS、Cloud SQL 這類代管服務上，原理相同，但改參數的地方和記憶體怎麼算都不一樣，先看下面的對照表
 
 ## What：一個連線一個行程
 
-PostgreSQL 是 Process-per-connection：主行程 postmaster 監聽 5432，每來一個客戶端就 fork 一個專屬的 backend 行程，所以 PostgreSQL 的連線很貴，高併發一定要搭連線池（PgBouncer 在 [效能調優與連線管理](/posts/postgresql-performance/) 細講），Npgsql 自己也有客戶端連線池，`Max Pool Size` 乘上服務的實例數，就是你可能開到資料庫的連線上限
+PostgreSQL 是 Process-per-connection：主行程 postmaster 監聽 5432，每來一個客戶端就 fork 一個專屬的 backend 行程，所以 PostgreSQL 的連線很貴，高併發一定要搭連線池（PgBouncer 在 [連線池與分區表](/posts/postgresql-connections-partitioning/) 細講），Npgsql 自己也有客戶端連線池，`Max Pool Size` 乘上服務的實例數，就是你可能開到資料庫的連線上限
 
 <figure class="diagram" tabindex="0">
   <img src="/diagrams/postgresql-memory-tuning/process-memory.svg" alt="PostgreSQL 行程與記憶體架構：客戶端連到 postmaster，postmaster 為每個連線 fork 一個 backend 行程，backend 各自有 work_mem 等私有記憶體，共用 shared_buffers 與 WAL buffers，背景行程 checkpointer、background writer、walwriter、autovacuum 負責把資料寫回資料檔與 WAL 檔並清理 Dead Tuple，archiver 把寫滿的 WAL 段檔歸檔" width="600" height="440" loading="lazy" decoding="async">
@@ -144,7 +144,7 @@ PostgreSQL 17 把 VACUUM 記錄 Dead Tuple 的結構改成更省記憶體的 TID
 
 用前面的公式驗算：100 × 4 × 16MB = 6.25GB，加上 shared_buffers 4GB、autovacuum 1.5GB 與一個手動維護作業 1GB，約 12.75GB，放得進 16GB，但雜湊節點多時 work_mem 這塊會翻倍，所以前面仍要用 PgBouncer 把同時執行的連線壓在二、三十條
 
-PGDG 套件預設會載入 `/etc/postgresql/17/main/conf.d/`，調校值寫成獨立檔案，升級和比對都清楚：
+PGDG 套件預設會載入 `/etc/postgresql/17/main/conf.d/`，調校值寫成獨立檔案，比對起來很清楚，但 [大版本升級](/posts/postgresql-ha-dr/) 時要記得自己複製過去：
 
 ```ini
 # /etc/postgresql/17/main/conf.d/10-memory.conf
@@ -167,6 +167,55 @@ SELECT pg_reload_conf();
 ```
 
 `conf.d/` 很適合交給 Ansible 管（見 [Terraform × Ansible](/posts/terraform-ansible-iac/)），另外 `ALTER SYSTEM SET` 會寫進 `postgresql.auto.conf` 並**覆蓋**一般設定檔，團隊要約定只用其中一種，不然排查時會找不到真正生效的來源
+
+**不是專用 VM 的時候**
+
+上面的檔案路徑與比例都假設一台自己管理的專用主機，容器和代管服務要換一套做法，另外兩篇 PostgreSQL（[高可用](/posts/postgresql-ha-dr/)、[效能調優](/posts/postgresql-performance/)）的指令也適用這張表：
+
+| 項目 | 自管 VM | 容器（Docker、K8s） | 代管（RDS、Cloud SQL 等） |
+| --- | --- | --- | --- |
+| 參數在哪改 | `conf.d/*.conf` | `-c` 啟動參數或掛載設定檔 | 參數群組、Database Flags |
+| 記憶體以誰為準 | 主機實體記憶體 | **容器的記憶體上限** | 執行個體規格，已有預設值 |
+| 裝擴充 | `apt install` | 換成含擴充的映像檔 | 只能用供應商清單裡的 |
+| WAL 歸檔與備份 | 自己設 `archive_command` | 自己設，或交給 Operator | 供應商負責，你設保留天數 |
+| 主機指令（`ps`、`tail` 日誌） | 可以 | `docker exec`、`docker logs` | 沒有，改看主控台或 SQL |
+
+判斷順序是先問這台機器的**記憶體上限由誰決定**，再照那個數字套 25% 的公式
+
+**容器：兩個上限都要自己設**
+
+- **記憶體上限**：PostgreSQL 不會看 cgroup，`free` 與 `/proc/meminfo` 顯示的也是主機的量，照主機算就會超過，限制 512MB 的容器設 `shared_buffers=1GB`，**啟動時一切正常**，因為共享記憶體用到才算，等資料頁真的填滿，核心就砍掉行程，整個資料庫跟著重啟，做當機復原時又被砍一次，容器直接退出，所以要用**容器上限**的 25% 當 `shared_buffers`，並留空間給 `work_mem`
+- **`/dev/shm`**：Docker 預設只有 64MB，並行查詢的 Hash Join 靠它共享資料，不夠時查詢會失敗：
+
+```txt
+ERROR:  could not resize shared memory segment "/PostgreSQL.4206013572" to 16777216 bytes: No space left on device
+```
+
+```bash
+docker run --memory=4g --shm-size=1g postgres:17 -c shared_buffers=1GB -c work_mem=16MB
+```
+
+這個錯誤不是磁碟滿了，也常常只在 `work_mem` 調大之後才出現，Kubernetes 沒有 `--shm-size`，要掛一個放在記憶體的 `emptyDir`，用掉的量會[算進容器的記憶體上限](https://kubernetes.io/docs/reference/storage/volume-types/)：
+
+```yaml
+spec:
+  containers:
+    - name: postgres
+      resources:
+        limits: {memory: 4Gi}
+      volumeMounts:
+        - {name: dshm, mountPath: /dev/shm}
+  volumes:
+    - name: dshm
+      emptyDir: {medium: Memory, sizeLimit: 1Gi}
+```
+
+**代管服務：從預設值開始改**
+
+- **先看現在是多少**：供應商已經依規格調過，例如 Cloud SQL 的 [`shared_buffers` 預設是記憶體的三分之一](https://docs.cloud.google.com/sql/docs/postgres/flags)（2026 年 12 月查證），不要直接套 25% 往下改，用 `pg_settings` 查完再決定
+- **RDS 的預設參數群組不能改**：要先建自訂的[參數群組](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Appendix.PostgreSQL.CommonDBATasks.Parameters.html)再套用，`shared_buffers`、`max_connections` 是靜態參數，改完要重啟，設太高執行個體會起不來
+- **還是要你自己做的**：`ALTER ROLE ... SET work_mem`、單表的 Auto-Vacuum 設定、長交易與廢棄 Slot 的監控，都是 SQL 層級，和自管完全一樣
+- **`pg_repack` 要先查清單**：它需要伺服器端擴充，RDS 用 `SHOW rds.extensions;` 看有沒有，[用戶端工具](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Appendix.PostgreSQL.CommonDBATasks.pg_repack.html)在自己的機器上執行，版本要和伺服器端一致，並加 `-k` 跳過超級使用者檢查
 
 ## What：MVCC，讀不擋寫、寫不擋讀
 
@@ -213,6 +262,8 @@ FROM pg_stat_user_tables
 ORDER BY n_tup_upd DESC
 LIMIT 10;
 ```
+
+讀寫互不阻擋，不代表兩個寫入不會互相蓋掉：兩個人先後讀到庫存 10，各自算完再寫回 9，就少扣了一次，這要靠應用程式比對版本才擋得住，完整做法見 [Aggregate 設計的樂觀並行控制](/posts/ddd-aggregate-design/)
 
 EF Core 用 `[ConcurrencyCheck]` 或 RowVersion 時，常見的做法是在 PostgreSQL 上對應 `xmin` 這個系統欄位，Npgsql 的 EF Core Provider 有直接支援，不需要額外加一個會被頻繁更新的版本欄位
 
@@ -329,7 +380,7 @@ WHERE backend_xmin IS NOT NULL OR backend_xid IS NOT NULL
 ORDER BY greatest(age(backend_xmin), age(backend_xid)) DESC
 LIMIT 5;
 
--- 先 cancel，無效再 terminate
+-- 正在跑的查詢先 cancel，idle in transaction 沒有查詢可取消，要用 terminate
 SELECT pg_cancel_backend(12345);
 SELECT pg_terminate_backend(12345);
 ```
@@ -372,7 +423,7 @@ SELECT avg_leaf_density, leaf_fragmentation FROM pgstatindex('orders_pkey');
 5. **交換**：短暫取得排他鎖，交換新舊表的檔案
 6. **清理**：刪除舊表與觸發器
 
-**使用前提**
+**使用前提**（代管服務先確認擴充清單裡有它）
 
 - **要有 Primary Key 或非 NULL 的 Unique Index**
 - **要有額外磁碟空間**：約為表加索引的 2 倍
@@ -625,7 +676,7 @@ sudo rm -rf /var/lib/postgresql/wal_archive
 
 ## 重點整理
 
-- **記憶體**：`shared_buffers` 25% 起跳、`effective_cache_size` 50%–75%，`work_mem` 全域保守、局部放大，用 `log_temp_files` 監控溢出，高併發一定要連線池
+- **記憶體**：`shared_buffers` 25% 起跳、`effective_cache_size` 50%–75%，`work_mem` 全域保守、局部放大，用 `log_temp_files` 監控溢出，高併發一定要連線池，容器要以容器上限計算並加大 `/dev/shm`
 - **MVCC 與 Vacuum**：永遠不關 Auto-Vacuum，大表用 per-table 參數，設 `idle_in_transaction_session_timeout`，監控長交易、廢棄 Slot 和 `age(datfrozenxid)`，線上重整用 `pg_repack` 或 `REINDEX CONCURRENTLY`
 - **WAL 與 Checkpoint**：調大 `max_wal_size` 與 `checkpoint_timeout` 讓 Checkpoint 由時間觸發，`full_page_writes` 保持開啟，歸檔用 pgBackRest 或 WAL-G，監控歸檔失敗和 `pg_wal` 容量
 

@@ -1,11 +1,11 @@
 ---
 title: CI/CD Pipeline 與發布策略：從 GitHub Actions、分支策略到藍綠與金絲雀
-description: "程式碼合併之後，怎麼安全又可重複地送上線：釐清 CI 與 Continuous Delivery 與 Continuous Deployment 的邊界，用 GitHub Actions 與 GitLab CI 寫出 Pipeline，比較 GitFlow 與 GitHub Flow 與 Trunk-based，深入 Rolling、藍綠、金絲雀、資料庫 Expand-and-Contract 與 DORA 指標"
+description: "程式碼合併之後，怎麼安全又可重複地送上線：釐清 CI 與 Continuous Delivery 與 Continuous Deployment 的邊界，用 GitHub Actions 與 GitLab CI 寫出 Pipeline，比較 GitFlow 與 GitHub Flow 與 Trunk-based，附一支可用的 deploy.sh 與 VM、IIS、容器、靜態網站的部署對照，深入 Rolling、藍綠、金絲雀、資料庫 Expand-and-Contract、Feature Flag 在 .NET 怎麼做，以及 DORA 指標"
 pubDate: 2026-11-06
 tags: [cicd, github-actions, devops, deployment]
 series: architect-handbook
 draft: true
-seriesOrder: 11
+seriesOrder: 15
 ---
 
 沒有 CI/CD 的團隊通常長這樣：每個人在自己的分支開發好幾週，合併時衝突一大堆（整合地獄），上線靠某位資深工程師手動 SSH 進機器跑一串指令，而且只敢在週五晚上做（上線恐懼），Henry 在 .NET 專案裡看過太多次，CI/CD 的目標就是把「整合」與「部署」變成頻繁、無聊、可重複的日常
@@ -156,7 +156,7 @@ jobs:
 2. **`permissions`**：預設只給 `contents: read`，只有 `build` Job 拿到 `packages: write`，降低權杖外洩時的爆炸半徑
 3. **`matrix`**：同時在兩個 Node.js 版本測試，`fail-fast: false` 讓一個版本失敗時仍看得到另一個版本的結果
 4. **快取**：`setup-node` 的 `cache: npm` 快取依賴下載，`build-push-action` 的 `type=gha` 快取 Docker 層
-5. **Build Once**：部署 Job 只拿 `build` 輸出的 `image@digest`，不重新建置
+5. **Build Once**：部署 Job 只拿 `build` 輸出的 `image@digest`，不重新建置，`deploy.sh` 的內容見[部署目標與 deploy.sh](#how部署目標與-deploysh)
 6. **Environment**：在 Repo Settings 的 Environments 為 `production` 設 Required reviewers，Job 會停在「等待核准」，有多筆在等時只核准最新的一筆，以免舊版蓋掉新版，Environment 專屬的 Secret 也只有該 Job 拿得到（私有 Repo 的可用功能依 GitHub 方案而定）
 
 換成 .NET 專案，把 `test` Job 從 `setup-node` 到 `npm test` 的步驟換成下面這段，並拿掉 `matrix`（否則同樣的測試會跑兩次），其他 Job 不用動：
@@ -312,6 +312,60 @@ deploy_production:
 | 內建 Registry | GHCR（`ghcr.io`） | GitLab Container Registry（`$CI_REGISTRY`） |
 | 執行環境 | GitHub-hosted、Self-hosted Runner | Shared、Group、Project Runner |
 
+## How：部署目標與 deploy.sh
+
+前面兩份 Pipeline 都只呼叫一支 `deploy.sh <環境> <image@digest>`，好處是換部署目標時 Pipeline 不用改，目標是 Kubernetes 時，最小可用的版本長這樣，目錄沿用 [Kubernetes 叢集管理實戰](/posts/kubernetes-cluster/)的 Kustomize 結構：
+
+```bash
+#!/usr/bin/env bash
+# scripts/deploy.sh <staging|production> <image@sha256:...>
+set -Eeuo pipefail
+
+usage="usage: deploy.sh staging|production image@sha256:<digest>"
+target="${1:?$usage}"
+ref="${2:?$usage}"
+
+case "$target" in
+  staging|production) ;;
+  *) echo "$usage" >&2; exit 2 ;;
+esac
+# 只收 digest，手動重跑時誤傳 tag 會在這裡被擋下
+[[ "$ref" =~ ^[^@]+@sha256:[0-9a-f]{64}$ ]] || { echo "not pinned by digest: $ref" >&2; exit 2; }
+
+ns="shop-$target"
+cd "$(dirname "$0")/../deploy/overlays/$target"
+
+kustomize edit set image "api=$ref"      # 只改 Runner 上的檔案，不會 commit
+kubectl apply -k .
+
+if ! kubectl -n "$ns" rollout status deployment/api --timeout=5m; then
+  echo "rollout failed, rolling back: $ref" >&2
+  kubectl -n "$ns" rollout undo deployment/api
+  kubectl -n "$ns" rollout status deployment/api --timeout=5m
+  exit 1
+fi
+```
+
+三個刻意的設計：只接受 digest，誤傳 `latest` 會直接失敗，`rollout status` 等到新 Pod 全部就緒才算成功，逾時就 `rollout undo` 並以非 0 結束，讓 Pipeline 顯示失敗，GitHub 的 `ubuntu-24.04` Runner 已內建 `kubectl` 與 `kustomize`，GitLab 的部署 Job 則要用 `image:` 指定一個有這兩個工具的映像檔
+
+這是 **push 式部署**：Runner 必須拿得到叢集的寫入憑證，而且叢集裡的狀態之後被人改掉，要等下一次部署才會蓋回來，另一種做法是 Pipeline 只把 digest 寫進 Git，由叢集裡的 Argo CD 或 Flux 自己拉下來套用，兩種做法的憑證、漂移與回滾差異見 [GitOps 部署](/posts/gitops-deployment/)
+
+**目標不是 Kubernetes 時**
+
+目標可以不同，每一種都要答得出三件事：Artifact 是什麼、怎麼切流量、怎麼退回去
+
+| 目標 | Artifact | 切流量 | 回滾 |
+| --- | --- | --- | --- |
+| Linux VM（systemd） | `dotnet publish` 的壓縮檔，檔名帶 commit SHA | 解壓到新目錄、`current` 連結改指過去、重啟服務，兩台以上就逐台移出負載平衡 | 連結指回上一個目錄再重啟 |
+| Windows（IIS） | 同上 | 兩個站台輪流當 Blue 與 Green，由前面的負載平衡切換 | 切回另一個站台 |
+| 單機容器 | 映像檔 digest | Nginx 藍綠切換（見後面的 Lab） | 切回舊容器 |
+| Kubernetes | 映像檔 digest | 滾動更新，或 Argo Rollouts | `rollout undo`，再把 Git 改回舊版 |
+| 靜態網站 | 檔名帶雜湊的建置產物 | 先傳資源檔，最後才換 `index.html`，順序見 [前端快取與 CDN](/posts/frontend-caching-cdn/) | 換回舊的 `index.html`，前提是舊檔案還留著 |
+
+怎麼選：現有服務跑在 VM 或 IIS 上，先把這三件事自動化就能得到 CI/CD 大部分的好處，不必先容器化，新服務才優先選容器，因為執行環境會跟著 Artifact 一起走
+
+> IIS 就地覆蓋檔案有兩個坑：執行中的 DLL 會被鎖住，而改用 Shadow copy 也不保證零停機，[官方文件](https://learn.microsoft.com/aspnet/core/host-and-deploy/iis/advanced)寫明過程中仍可能回 503，要零停機建議用藍綠
+
 ## When：GitFlow、GitHub Flow 與 Trunk-based
 
 | 比較項目 | GitFlow | GitHub Flow | Trunk-based |
@@ -327,7 +381,7 @@ deploy_production:
 - **GitHub Flow**：只有一條長期分支 `main`，所有變更透過 feature 分支加 Pull Request 進入，`main` 永遠可部署，是 GitFlow 與 Trunk-based 之間的實用折衷
 - **Trunk-based**：所有人頻繁（至少每天）把小變更合併進主幹，**尚未完成的功能靠 Feature Flag 隱藏**，而不是靠長命分支隔離，前提是快速且可信的自動化測試、強制 Code Review、主幹壞掉時最優先修復的團隊文化，需要固定版本時可從主幹切 `release/*`，只接受 cherry-pick 的修正
 
-> Feature Flag 本身是技術債，功能全面開放後要排程移除對應的旗標與舊程式路徑，否則程式碼會長滿 if-else，建議每個旗標建立時就記錄負責人與預計移除日期
+> Feature Flag 本身是技術債，功能全面開放後要排程移除對應的旗標與舊程式路徑，否則程式碼會長滿 if-else，建議每個旗標建立時就記錄負責人與預計移除日期，實作方式見後面的 [Feature Flag 的實作與保存](#howfeature-flag-的實作與保存)
 
 ## How：零停機部署
 
@@ -429,7 +483,7 @@ spec:
 | 6. Contract | 階段 5 的版本全數上線後刪除 `name` | 無 | ⚠️ 只能退到階段 5 的版本，更早的版本會報錯 |
 
 - 遷移與程式部署分開進行，遷移一律「先加、後刪」
-- 大表加索引用 `CREATE INDEX CONCURRENTLY`，回填分批進行，避免長時間鎖表（PostgreSQL 細節見 [效能調優與連線管理](/posts/postgresql-performance/)）
+- 大表加索引用 `CREATE INDEX CONCURRENTLY`，回填分批進行，避免長時間鎖表（哪些 `ALTER TABLE` 會鎖很久、每一步的 SQL 怎麼下，見 [鎖與線上變更 Schema](/posts/postgresql-locks-online-ddl/)）
 - 破壞性變更（刪欄位、改型別）永遠延後到至少一個完整發布週期之後
 - EF Core 的 Migration 預設是一次性套用，要做 Expand-and-Contract 就得把一個 Migration 拆成多個、分別跟著不同版本發布，Migration 用獨立的 Pipeline Job 執行，不放在應用啟動或 Init Container，因為每個 Pod 都會各跑一次，時機也不同：Expand 先於程式部署，Contract 要等停用舊欄位的版本全數上線後才跑
 
@@ -472,6 +526,60 @@ spec:
 指標從哪來、怎麼設計 SLO，見 [可觀測性三要素實戰](/posts/observability-otel/)
 
 > 回滾不是萬靈丹：程式碼回滾得了，資料寫壞了卻回不去，外部副作用（已寄出的信、已呼叫的金流 API）也收不回，高風險變更請同時準備 Feature Flag 這道功能層的關閉開關，它通常比整個版本回滾更快、更精準
+
+## How：Feature Flag 的實作與保存
+
+Feature Flag 就是一個在執行期決定走新路徑或舊路徑的 `if`，難的是值存在哪、誰能改、改了多久生效，.NET 可以用微軟的 `Microsoft.FeatureManagement.AspNetCore` 套件，旗標寫在設定裡：
+
+```json
+{
+  "feature_management": {
+    "feature_flags": [
+      { "id": "NewCheckout", "enabled": false }
+    ]
+  }
+}
+```
+
+```cs
+builder.Services.AddFeatureManagement();
+
+app.MapPost("/checkout", async (
+    CheckoutRequest request, IVariantFeatureManagerSnapshot features,
+    NewCheckout newFlow, LegacyCheckout oldFlow, CancellationToken ct) =>
+    await features.IsEnabledAsync("NewCheckout", ct)
+        ? await newFlow.HandleAsync(request, ct)
+        : await oldFlow.HandleAsync(request, ct));
+```
+
+用 `Snapshot` 版本的介面，同一個請求裡不管判斷幾次都拿到相同結果，不會前半段走新流程、後半段走舊流程，判斷也盡量只放在入口這一處，散在十個檔案裡的 `if` 很難移除，要依百分比或特定使用者開放，用內建的 `Microsoft.Targeting` 篩選器（設定寫法見[官方文件](https://learn.microsoft.com/azure/azure-app-configuration/feature-management-dotnet-reference)）
+
+| 保存在哪 | 改了多久生效 | 誰能改 | 適合 |
+| --- | --- | --- | --- |
+| 設定檔、ConfigMap | 跟著部署，或等檔案重新載入 | 能改 Git 的人 | 旗標少、只用來隱藏未完成功能 |
+| 自建資料表加後台頁面 | 快取到期，幾秒到一分鐘 | 後台有權限的人 | 營運人員要能自己開關 |
+| 託管服務（Azure App Configuration、LaunchDarkly） | 依服務的更新機制，不必重新部署 | 服務上有權限的人 | 旗標多、要分群開放與稽核紀錄 |
+
+怎麼選：先用設定檔，等到「半夜出事要關功能，卻得跑完整條 Pipeline」真的成為問題，再換成後兩種，自建資料表時要實作 `IFeatureDefinitionProvider`、加短時間快取，並記錄誰在何時改了什麼，不論存在哪，**讀不到旗標時一律走舊路徑**，不能讓旗標來源故障變成整站故障
+
+設定檔這條路有個 Kubernetes 上的坑：ASP.NET Core 預設會監看 `appsettings.json` 的變更，但 ConfigMap 掛載的更新方式是換掉符號連結，不是改寫檔案，在 .NET 10 的容器裡模擬這個結構，等 10 秒以上仍讀到舊值，設定環境變數 `DOTNET_USE_POLLING_FILE_WATCHER=1` 改成輪詢後，幾秒內就會更新，用環境變數或 `subPath` 帶進去的旗標則一定要重啟 Pod
+
+**新舊兩條路徑都要測**
+
+旗標關著的時候，CI 測到的是舊路徑，打開的那一刻才是新路徑第一次面對整套測試，合併之前就讓兩種狀態各跑一次：
+
+```yaml
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        new_checkout: ["false", "true"]
+    env:
+      # 環境變數會蓋過 appsettings.json，0 是旗標在陣列中的位置
+      feature_management__feature_flags__0__enabled: ${{ matrix.new_checkout }}
+```
+
+有多個旗標時不必測所有組合，測「正式環境目前的狀態」與「準備打開的那一個」就好，功能全開並穩定一個發布週期後，把旗標、舊路徑與這段 matrix 一起刪掉
 
 ## Why：用 DORA 指標衡量交付效能
 
@@ -732,6 +840,8 @@ GitHub 上的 Lab Repo 與 GHCR 套件請在網頁上自行刪除
 - 為什麼部署時應該使用映像檔的 digest 而不是 tag？舉出一個使用 tag 會造成 Staging 與 Production 行為不一致的情境
 - 藍綠部署與金絲雀發布都會讓新舊版本共用同一個資料庫，以「刪除一個欄位」為例，說明 Expand-and-Contract 要拆成哪幾次部署
 
+- Pipeline 直接呼叫 `kubectl` 部署時，Runner 需要什麼憑證？這把憑證外洩的後果是什麼？
+
 **技能**
 
 - 把本文的 Workflow 改為用 OIDC 登入任一雲端（AWS、GCP、Azure），並在雲端端限制只有 `main` 分支的 `production` Environment 能扮演部署角色
@@ -744,9 +854,10 @@ GitHub 上的 Lab Repo 與 GHCR 套件請在網頁上自行刪除
 ## 重點整理
 
 - **Pipeline 設計**：快速回饋放前面（Lint、單元測試），昂貴的檢查並行化，Pipeline 應在 10 分鐘內給出結果，Build Once, Deploy Many，以 digest 推進同一個 Artifact，環境差異只存在於設定，`permissions` 預設唯讀、OIDC 取代長期金鑰、第三方 Action 釘選 SHA
-- **分支策略**：沒有多版本維護需求就優先選 GitHub Flow 或 Trunk-based，分支越短命越好，未完成的功能用 Feature Flag 隱藏並記得移除
+- **分支策略**：沒有多版本維護需求就優先選 GitHub Flow 或 Trunk-based，分支越短命越好，未完成的功能用 Feature Flag 隱藏，新舊路徑都進 CI，全開之後記得移除
+- **部署目標**：不論 VM、IIS、容器、Kubernetes 或靜態網站，都先講清楚 Artifact、切流量與回滾三件事，再寫進 `deploy.sh`
 - **發布策略**：先把 Rolling Update 做對（readiness probe、優雅關閉），再依風險導入藍綠或金絲雀，資料庫變更一律向後相容，以真實使用者指標作為閘門自動回滾，用 DORA 指標追蹤交付效能的趨勢
 
-參考：[GitHub Actions 官方文件](https://docs.github.com/en/actions)、[GitLab CI/CD YAML 語法參考](https://docs.gitlab.com/ci/yaml/)、[Argo Rollouts](https://argoproj.github.io/argo-rollouts/)、[Trunk Based Development](https://trunkbaseddevelopment.com/)、[DORA Research](https://dora.dev/)
+參考：[GitHub Actions 官方文件](https://docs.github.com/en/actions)、[GitLab CI/CD YAML 語法參考](https://docs.gitlab.com/ci/yaml/)、[Argo Rollouts](https://argoproj.github.io/argo-rollouts/)、[Trunk Based Development](https://trunkbaseddevelopment.com/)、[.NET feature management](https://learn.microsoft.com/azure/azure-app-configuration/feature-management-dotnet-reference)、[DORA Research](https://dora.dev/)
 
-上線之後，系統到底健不健康要靠看得見，[下一篇](/posts/observability-otel/)談可觀測性三要素
+Pipeline 拿著叢集憑證直接部署，並不是唯一的做法，[下一篇](/posts/gitops-deployment/)談 GitOps 部署

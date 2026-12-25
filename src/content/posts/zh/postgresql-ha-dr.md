@@ -1,11 +1,11 @@
 ---
 title: PostgreSQL 高可用與災難復原：PITR、Streaming Replication 到 Patroni
-description: "資料庫的可靠性只看兩個數字：掉多少資料、多久恢復，這篇整理 PostgreSQL 的三道防線：pg_dump 與 pg_basebackup 備份加 PITR、Streaming 與 Logical Replication、Patroni + etcd 自動 Failover，最後用 Docker 演練同步陷阱、誤刪救援與手動 Failover"
+description: "資料庫的可靠性只看兩個數字：掉多少資料、多久恢復，這篇整理 PostgreSQL 的三道防線：pg_dump 與 pg_basebackup 備份加 PITR、Streaming 與 Logical Replication、Patroni + etcd 自動 Failover，也比較自架與代管怎麼選、大版本怎麼升級、哪些查詢可以走 Standby，最後用 Docker 演練同步陷阱、誤刪救援與手動 Failover"
 pubDate: 2026-11-06
 tags: [postgresql, database, high-availability, devops]
 series: architect-handbook
 draft: true
-seriesOrder: 7
+seriesOrder: 8
 ---
 
 Henry 遇過最難受的一次事故，不是機器壞掉，而是有人在正式庫跑了一支沒加 `WHERE` 的 `DELETE`，Standby 毫秒內就跟著把資料刪光，那天才真正體會到：**複製不是備份**，HA 解決「機器掛了」，備份加 PITR 解決「人做錯了」，兩者缺一不可
@@ -24,7 +24,27 @@ Henry 遇過最難受的一次事故，不是機器壞掉，而是有人在正�
 | 非同步 Streaming Replication | 數秒 | 數分鐘（人工 Promote） | 中 | 讀寫分離、熱備援 |
 | 同步複製 + Patroni 自動 Failover | 趨近 0 | 約 30 秒到 1 分鐘 | 高 | 金流、訂單等核心交易 |
 
-RPO 與 RTO 的完整評估方法在 [壓測、容量規劃與工程規範](/posts/load-testing-engineering/)
+RPO 與 RTO 怎麼跟業務方談、跨區域怎麼切換，見 [災難復原](/posts/disaster-recovery/)
+
+**先決定誰來維運**
+
+最後一列的「自動 Failover」不一定要自己架，照本篇後半把 Patroni 建起來，是三台 PostgreSQL、三台 etcd 加上 HAProxy，每一個都要有人升級、監控、半夜處理，動手前先比較三條路：
+
+| 比較 | 自架 Patroni | K8s Operator（如 CloudNativePG） | 代管資料庫（RDS、Cloud SQL 等） |
+| --- | --- | --- | --- |
+| 半夜誰處理 | 你，含 etcd 與 HAProxy | 你，含叢集與儲存 | 主機與切換歸供應商，查詢與容量仍歸你 |
+| 能控制的程度 | 全部 | 參數與擴充大多可控 | 只有供應商開放的參數與擴充，沒有主機權限 |
+| 自動切換時間 | 約 30 秒到 1 分鐘 | 自己量 | RDS 一般 60 到 120 秒，Cloud SQL 約 60 秒 |
+| 還原到某個時間點 | 自己用 pgBackRest 做 | 從備份建立一座**新叢集** | 還原成一台**新執行個體** |
+| 需要的人力 | 有人熟 PostgreSQL 與 Linux | 有人熟 Kubernetes 儲存 | 最少 |
+
+切換時間取自 [RDS Multi-AZ](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.MultiAZ.Failover.html) 與 [Cloud SQL 高可用](https://docs.cloud.google.com/sql/docs/postgres/high-availability) 的官方說明（2026 年 12 月查證），RDS 也註明大交易與長時間復原會拉長，所以三種都要用自己的負載量一次
+
+- **兩三個人的團隊，預設選代管**，省下來的是輪值人力，不是機器錢
+- **已經在 Kubernetes 上跑有狀態服務**，而且有人熟儲存，才考慮 Operator，StatefulSet 本身不會幫你做複製與切換，原因見 [Kubernetes 那篇](/posts/kubernetes-cluster/)
+- **法規要求地端、需要特定擴充或主機權限**，再自架 Patroni
+
+代管**不代表不用演練**：誤刪資料一樣會同步到備援，要靠時間點還原，而還原出來的是另一台機器，連線位址不同（[Operator 也一樣](https://cloudnative-pg.io/docs/1.29/recovery)是建一座新的），[RDS](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_PIT.html) 還會套用預設的參數群組，沒指定就等於調校全部消失，把「還原、改參數、搬回資料、切換連線」走過一次，記下實際花的時間，RTO 才算數，參數與擴充在三種環境的差異見 [記憶體調優那篇的對照表](/posts/postgresql-memory-tuning/)
 
 ## How：邏輯備份 pg_dump
 
@@ -57,9 +77,9 @@ pg_restore -l app_2026-11-06.dump | head
 pg_restore -U postgres -d app_restore -t orders app_2026-11-06.dump
 ```
 
-- **適合**：跨大版本遷移、跨平台搬遷、只需要部分資料表、給開發環境的資料快照
+- **適合**：小型資料庫跨大版本、跨平台搬遷、只需要部分資料表、給開發環境的資料快照
 - **不適合**：數百 GB 以上的資料庫，還原要重建所有索引，可能花數小時，也不適合要還原到「事故前一分鐘」的情境，它只能回到備份當下
-- **跨版本升級**：用**新版本**的 pg_dump 去讀舊版本的資料庫，新版能正確處理舊語法，反過來不保證
+- **跨版本升級**：用**新版本**的 pg_dump 去讀舊版本的資料庫，新版能正確處理舊語法，反過來不保證，資料量大時改用 `pg_upgrade`，見後面的大版本升級
 
 ## How：物理備份與 PITR
 
@@ -318,13 +338,55 @@ SELECT srrelid::regclass, srsubstate FROM pg_subscription_rel;
 - **Large Object 不會複製**
 - **邏輯 Slot 一樣會堆積 WAL**：每個 Subscription 都會在來源端建一個
 
-**經典場景：近乎零停機的大版本升級**
+## When：大版本升級選哪一種
 
-建立新版本叢集並匯入 schema、建立 Publication 與 Subscription 做初始資料同步、持續同步直到延遲歸零、停止應用寫入並同步 Sequence、切換連線到新叢集，停機只要數分鐘，PostgreSQL 17 另提供 `pg_createsubscriber`，能把現有的物理 Standby 直接轉成邏輯複製的 Subscriber，省去大型資料庫的初始同步
+小版本（17.11 到 17.12）換掉執行檔重啟就好，大版本（17 到 18）的資料目錄格式不相容，有三種做法：
+
+| 比較 | `pg_dump` + `pg_restore` | `pg_upgrade` | 邏輯複製 |
+| --- | --- | --- | --- |
+| 停機時間 | 匯出加還原的全程 | 分鐘級，`--link` 幾乎與資料量無關 | 只有切換那幾分鐘 |
+| 額外磁碟 | 備份檔加一整份新庫 | 複製模式一整份，`--link` 幾乎不用 | 一整份，加上保留的 WAL |
+| 退回舊版 | 舊庫原封不動 | 複製模式可以，`--link` 啟動新版後不行 | 舊庫還在，但新寫入要另外同步回去 |
+| 適用 | 幾十 GB 以內、要換平台 | **大多數情況** | 停機只能幾分鐘、資料又很大 |
+
+**能接受一次短暫停機就用 `pg_upgrade`**，邏輯複製要處理前面列的每一項限制，只為了省幾分鐘停機通常不划算，用 500 萬列、約 700MB 的資料庫從 17 升 18 實測，`pg_upgrade` 兩種模式都不到 3 秒，同一份資料光是 `pg_restore -j 4` 就要 12 秒，資料越大差距越大
+
+Ubuntu 與 Debian 的設定檔不在資料目錄裡，直接用套件附的 `pg_upgradecluster`，它會呼叫 `pg_upgrade`、搬設定檔、對調埠號，失敗時把舊叢集重新啟動：
+
+```bash
+sudo apt install -y postgresql-18              # 擴充套件也要裝 18 的版本，例如 postgresql-18-repack
+pg_lsclusters                                  # 安裝時若自動建了空的 18/main，先 pg_dropcluster --stop 18 main
+
+sudo pg_upgradecluster -v 18 --method=upgrade --check 17 main   # 只檢查，不動資料
+sudo pg_upgradecluster -v 18 --method=upgrade 17 main           # 複製模式，舊叢集留著可退回
+sudo cp /etc/postgresql/17/main/conf.d/*.conf /etc/postgresql/18/main/conf.d/
+sudo systemctl restart postgresql@18-main
+
+# 確認沒問題、過了觀察期再執行
+sudo pg_dropcluster 17 main
+```
+
+其他環境直接跑 `pg_upgrade`，新舊兩版的執行檔都要在同一台機器上：
+
+```bash
+/usr/lib/postgresql/18/bin/initdb -D /data/18 --no-data-checksums     # 舊叢集沒開 checksum 時才加
+/usr/lib/postgresql/18/bin/pg_upgrade --check \
+  -b /usr/lib/postgresql/17/bin -B /usr/lib/postgresql/18/bin -d /data/17 -D /data/18
+# 停掉舊叢集，拿掉 --check 再跑一次，要用硬連結就加 --link
+/usr/lib/postgresql/18/bin/vacuumdb --all --analyze-in-stages --missing-stats-only
+```
+
+- **`conf.d/` 不會自動搬**：`pg_upgradecluster` 只複製主設定檔，調校值放在 `conf.d/` 的話，升級後會默默回到預設值，要像上面自己複製，再用 `SHOW work_mem;` 確認
+- **checksum 要一致**：18 的 `initdb` 預設開啟資料頁 checksum，舊叢集沒開就會停在 `old cluster does not use data checksums but the new one does`，先照舊的設定升級，之後找停機時間用 `pg_checksums --enable` 打開
+- **`--link` 是單行道**：新舊共用同一份檔案，新版一啟動，舊叢集就不能再用，退回只剩從備份還原，所以升級前一定要有剛驗證過的備份
+- **統計資訊**：18 起會帶過去大部分，更舊的目標版本完全不帶，沒有補跑 `ANALYZE` 就開放流量，規劃器會亂選計劃，`CREATE STATISTICS` 建的則任何版本都要重算
+- **Standby 不會跟著升級**：Primary 升完後重建，或照 [pg_upgrade 官方步驟](https://www.postgresql.org/docs/current/pgupgrade.html) 用 `rsync` 同步，重建完成前沒有備援，要算進維護窗口
+
+**停機只能幾分鐘**才走邏輯複製：建立新版本叢集並匯入 schema、建立 Publication 與 Subscription 做初始資料同步、持續同步直到延遲歸零、停止應用寫入並同步 Sequence、切換連線到新叢集，PostgreSQL 17 另提供 `pg_createsubscriber`，能把現有的物理 Standby 直接轉成邏輯複製的 Subscriber，省去大型資料庫的初始同步
 
 ## How：Patroni + etcd 自動 Failover
 
-PostgreSQL 本身只提供複製與手動 Promote，不會自己判斷 Primary 死了，也不會通知客戶端改連新的 Primary，Patroni 是跑在每個資料庫節點上的管理程式：
+走到這一節，代表前面的比較選了自架，PostgreSQL 本身只提供複製與手動 Promote，不會自己判斷 Primary 死了，也不會通知客戶端改連新的 Primary，Patroni 是跑在每個資料庫節點上的管理程式：
 
 - **Leader 選舉**：透過 etcd 這類分散式設定儲存（DCS）選舉，確保同時間只有一個 Primary
 - **自動化**：自動初始化、建立 Standby、Failover 後用 `pg_rewind` 讓舊 Primary 重新加入
@@ -456,6 +518,46 @@ await using var conn = await primary.OpenConnectionAsync();
 ```
 
 `target_session_attrs` 在 libpq 14 起還支援 `primary`、`standby`、`prefer-standby` 等值，其他語言驅動請先確認支援度，不管用哪個方案，應用程式都要具備斷線重連能力，Polly 的重試策略很適合包在這一層
+
+**哪些查詢可以走 Standby**
+
+有了唯讀入口，很容易想把所有 `SELECT` 都導過去，結果是使用者剛存檔、重新整理卻看到舊資料，非同步複製永遠有延遲，所以規則要看「讀的人能不能接受晚幾秒」，不是看它是不是 `SELECT`：
+
+| 讀取情境 | 走哪裡 | 原因 |
+| --- | --- | --- |
+| 剛寫完、讀自己的資料 | Primary | Standby 可能還沒重放到 |
+| 交易裡的任何讀取，或讀完要據此寫入 | Primary | 用舊值做決定會算錯，Standby 也不能寫 |
+| 列表、搜尋、儀表板 | Standby | 晚幾秒沒有人在意 |
+| 報表、匯出 | Standby | 不和線上交易搶資源 |
+
+**預設走 Primary，明確標示的才走 Standby**，做法是註冊兩個 `DbContext`，要走 Standby 的服務自己注入 `ReportDbContext`，從建構子就看得出來，不要寫攔截器去猜 SQL 是不是 `SELECT`：
+
+```cs
+var multiHost = new NpgsqlDataSourceBuilder(
+    "Host=10.0.0.11,10.0.0.12,10.0.0.13;Database=app;Username=app").BuildMultiHost();
+
+builder.Services.AddDbContext<AppDbContext>(o => o
+    .UseNpgsql(multiHost.WithTargetSession(TargetSessionAttributes.Primary)));
+
+// Standby 全部不可用時，PreferStandby 會退回 Primary，報表不會跟著掛掉
+builder.Services.AddDbContext<ReportDbContext>(o => o
+    .UseNpgsql(multiHost.WithTargetSession(TargetSessionAttributes.PreferStandby))
+    .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking));
+
+// 共用同一份模型設定，AppDbContext 要多一個接受 DbContextOptions 的 protected 建構子
+public class ReportDbContext(DbContextOptions<ReportDbContext> options) : AppDbContext(options);
+```
+
+走 HAProxy 的話不需要多主機，兩個 `DbContext` 各自連 5000 與 5001 埠就好，把 Standby 重放刻意延後 1.5 秒，剛寫入就各讀一次的結果是：
+
+```txt
+primary : new  recovery=False
+standby : old  recovery=True
+```
+
+- **長報表被取消不是程式錯**：錯誤是 `40001: canceling statement due to conflict with recovery`，原因見前面 Streaming Replication 的說明，Npgsql 會把它當成暫時性錯誤，開了 `EnableRetryOnFailure` 就會整支重跑，每次都跑超過 `max_standby_streaming_delay` 的報表會一直重試到失敗，要拆小或另外給一台延遲設得更長的 Standby
+- **不小心寫到 Standby**：會收到 `25006: cannot execute INSERT in a read-only transaction`
+- **`remote_apply` 是例外手段**：寫完必須馬上能從 Standby 讀到、又真的沒辦法改讀 Primary 時，才在那一筆交易用它，每次寫入都要等同步 Standby 重放完，而且只保證列在 `synchronous_standby_names` 的那幾台
 
 **patronictl 日常操作**
 
@@ -694,6 +796,7 @@ cd ~ && sudo rm -rf ~/pg-ha-lab      # archive 內的檔案屬於 UID 999，需�
 
 - 已經有 Streaming Replication 的 Standby，為什麼還需要 Base Backup 加 WAL 歸檔？舉一個 Standby 完全救不了的事故
 - Replication Slot 解決什麼問題、造成什麼風險？`max_slot_wal_keep_size` 設太小與設太大各有什麼後果？
+- 使用者改完個人資料後跳回個人頁，這支查詢該走 Primary 還是 Standby？後台的月營收報表呢？
 - Patroni 的 Primary 被網路隔離但主機正常時會發生什麼事？說明 Leader Key TTL、`retry_timeout` 與自我降級的關係
 
 **技能**
@@ -709,8 +812,9 @@ cd ~ && sudo rm -rf ~/pg-ha-lab      # archive 內的檔案屬於 UID 999，需�
 
 - **備份**：Base Backup 加 WAL 歸檔是生產環境底線，用 pgBackRest 或 Barman 管理，`pg_dump` 作為跨版本和部分資料的補充，遵守 3-2-1，每月演練還原並記錄實際 RTO
 - **複製**：依 RPO 選同步等級，一般業務非同步，核心交易用 `ANY 1 (...)` 並至少 2 台 Standby，用 Slot 一定要設 `max_slot_wal_keep_size`
-- **高可用**：Patroni 加 3 節點 etcd，搭配 Watchdog 與 `synchronous_mode`，客戶端走 HAProxy 或 `target_session_attrs`，維護前先 `pause`，計畫性切換用 switchover
+- **高可用**：Patroni 加 3 節點 etcd，搭配 Watchdog 與 `synchronous_mode`，客戶端走 HAProxy 或 `target_session_attrs`，維護前先 `pause`，計畫性切換用 switchover，沒有專人維運就選代管，但還原一樣要自己演練
+- **升級與讀寫分離**：大版本升級預設用 `pg_upgrade`，停機只能幾分鐘才用邏輯複製，查詢預設走 Primary，列表與報表才明確指定 Standby
 
-參考：[Backup and Restore](https://www.postgresql.org/docs/current/backup.html)、[Continuous Archiving and PITR](https://www.postgresql.org/docs/current/continuous-archiving.html)、[Logical Replication](https://www.postgresql.org/docs/current/logical-replication.html)、[Patroni Documentation](https://patroni.readthedocs.io/en/latest/)、[pgBackRest](https://pgbackrest.org/)、[etcd](https://etcd.io/docs/)
+參考：[Backup and Restore](https://www.postgresql.org/docs/current/backup.html)、[Continuous Archiving and PITR](https://www.postgresql.org/docs/current/continuous-archiving.html)、[Logical Replication](https://www.postgresql.org/docs/current/logical-replication.html)、[pg_upgrade](https://www.postgresql.org/docs/current/pgupgrade.html)、[Patroni Documentation](https://patroni.readthedocs.io/en/latest/)、[pgBackRest](https://pgbackrest.org/)、[etcd](https://etcd.io/docs/)
 
-資料不會丟了，[下一篇](/posts/postgresql-performance/)處理另一個日常問題：查詢太慢、連線太多怎麼辦
+資料不會丟了，[下一篇](/posts/postgresql-performance/)處理另一個日常問題：查詢太慢怎麼辦

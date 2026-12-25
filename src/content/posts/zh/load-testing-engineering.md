@@ -1,14 +1,14 @@
 ---
-title: 壓測、容量規劃與工程規範：k6、Little's Law、RTO / RPO 與 Code Review
-description: "系統撐得住多少流量、機房掛了多久能恢復、團隊怎麼持續交付高品質程式碼：壓測類型與 Open Model、k6 與 Locust、USE 與 RED 定位瓶頸、Little's Law 容量估算，到 RTO / RPO 與四種災難復原策略，以及 Conventional Commits、Code Review、CODEOWNERS 與 Technical Spec，附找出延遲拐點的 Lab"
+title: 壓測與容量規劃：k6、Open Model 與 Little's Law
+description: "活動流量是平常的 10 倍，系統撐得住嗎？要準備幾台、開多少條連線？Auto Scaling 來得及嗎？這篇從壓測類型、Open Model 與 Closed Model 的差別，到用 k6 寫出有登入、有測試資料的腳本，再談 .NET 執行緒池不足等瓶頸怎麼定位，以及怎麼用 Little's Law 估算容量與擴展的提前量，附一個量出延遲曲線拐點的 Lab"
 pubDate: 2026-11-06
-tags: [load-testing, capacity, disaster-recovery, engineering]
+tags: [load-testing, capacity, performance, devops]
 series: architect-handbook
 draft: true
-seriesOrder: 16
+seriesOrder: 25
 ---
 
-「上線後流量是平常的 10 倍，系統會怎樣」，如果答案是「不知道，到時候再看」，那麼行銷活動當天就是你的壓力測試，Henry 待過的團隊都吃過這個虧：活動前一週才想到要壓測，結果發現連線池只有 20 條，這篇是系列最後一篇，處理上線前後最容易被忽略、卻最常在關鍵時刻出事的三件事：系統撐得住多少流量、機房掛了多久能恢復會掉多少資料、團隊怎麼用一致的規範持續交付
+「上線後流量是平常的 10 倍，系統會怎樣」，如果答案是「不知道，到時候再看」，那麼行銷活動當天就是你的壓力測試，Henry 待過的團隊都吃過這個虧：活動前一週才想到要壓測，結果發現連線池只有 20 條，這篇回答兩個問題：系統現在撐得住多少，以及要撐住目標流量得準備多少，撐不住時怎麼保住核心功能，見[服務韌性](/posts/service-resilience/)，整個機房都沒了怎麼辦，留給[災難復原](/posts/disaster-recovery/)
 
 ## What：壓測類型、負載模型與指標
 
@@ -49,11 +49,18 @@ k6 的腳本用 JavaScript 撰寫，但執行引擎是 Go，單機就能產生�
 ```js
 // load.js
 import http from 'k6/http';
-import { check } from 'k6';
+import exec from 'k6/execution';
+import { SharedArray } from 'k6/data';
+import { check, fail } from 'k6';
 
 const BASE_URL = __ENV.BASE_URL || 'http://127.0.0.1:8080';
 
+// 所有 VU 共用同一份，不會每個 VU 各複製一次
+const users = new SharedArray('users', () => JSON.parse(open('./users.json')));   // [{ "username": "...", "password": "..." }]
+const skus = new SharedArray('skus', () => JSON.parse(open('./skus.json')));      // ["A001", "A002"]
+
 export const options = {
+  setupTimeout: '3m',   // 預設 60 秒，要登入的帳號多就得放寬
   scenarios: {
     // 瀏覽商品：Open Model，爬升到每秒 200 個請求並維持 5 分鐘
     browse: {
@@ -82,12 +89,24 @@ export const options = {
   },
   // 把 SLO 寫成通過條件：任何一條不符合，k6 會以非 0 結束碼退出（CI 可直接判定失敗）
   thresholds: {
-    http_req_failed: ['rate<0.01'],
+    'http_req_failed{scenario:browse}': ['rate<0.01'],
+    'http_req_failed{scenario:checkout}': ['rate<0.01'],
     'http_req_duration{scenario:browse}': ['p(95)<300', 'p(99)<800'],
     'http_req_duration{scenario:checkout}': ['p(95)<500'],
     checks: ['rate>0.99'],
   },
 };
+
+// 開跑前登入一次，回傳值會交給每個 scenario
+export function setup() {
+  return users.map((user) => {
+    const res = http.post(`${BASE_URL}/api/login`, JSON.stringify(user), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+    if (res.status !== 200) fail(`${user.username} 登入失敗：${res.status}`);
+    return res.json('accessToken');
+  });
+}
 
 export function browse() {
   const res = http.get(`${BASE_URL}/api/products?page=1`, {
@@ -96,29 +115,37 @@ export function browse() {
   check(res, { 'status is 200': (r) => r.status === 200 });
 }
 
-export function checkout() {
-  const payload = JSON.stringify({ sku: 'A001', qty: 1 });
+export function checkout(tokens) {
+  const n = exec.scenario.iterationInTest;   // 整個 scenario 遞增，每一輪都不同
+  const payload = JSON.stringify({ sku: skus[n % skus.length], qty: 1 });
   const res = http.post(`${BASE_URL}/api/orders`, payload, {
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${tokens[n % tokens.length]}`,
+    },
     tags: { name: 'POST /api/orders' },
   });
   check(res, { 'order created': (r) => r.status === 201 });
 }
 ```
 
-撰寫重點有四條：
+撰寫重點有六條：
 
 1. **Arrival-rate executor 裡不要加 `sleep()`**：節奏由 executor 控制，sleep 只會讓 VU 被佔住、需要更多 VU
 2. **`preAllocatedVUs` 與 `maxVUs` 要夠**：系統變慢時需要更多 VU 才能維持到達率，結果摘要出現 `dropped_iterations`，代表 VU 不夠，**目標流量其實沒有打出去**
 3. 用 `tags: { name: ... }` 把帶參數的 URL 歸成同一組，避免每個 URL 各自一條指標造成高基數
-4. thresholds 可以針對子集合（如 `{scenario:browse}`）分別設定，摘要中也會分開列出
+4. **登入放在 `setup()`**：每一輪都登入的話，量到的是登入 API 與密碼雜湊的速度，Token 效期要比整個測試長，帳號數量抓幾百個就好，因為回傳值會複製給每個 VU
+5. **每一輪換一個帳號與商品**：全部用同一個帳號，會撞到同一筆購物車的鎖，全部買同一個商品，庫存那一列會變成假的瓶頸，或讓快取命中率好看得不真實，商品分佈最好照正式環境的比例，熱門商品本來就比較擠
+6. thresholds 可以針對子集合（如 `{scenario:browse}`）分別設定，這裡連錯誤率也分開，免得 `setup()` 的登入與大量瀏覽請求稀釋了結帳的失敗
+
+測試帳號由種子資料的腳本建立，只存在 Staging，不要從正式環境複製真實會員，結帳會呼叫的金流、簡訊、電子發票，在 Staging 換成自己寫的替身，替身要**照真實的延遲回應**，例如多數 300ms、少數 3 秒，再偶爾回一次錯誤，如果替身 1ms 就回，連線與執行緒被佔住的時間就少了一大截，測出來的容量會比正式環境漂亮很多
 
 ```bash
 # 方式一：已安裝 k6（安裝方式見官方文件）
 k6 run -e BASE_URL=https://staging.example.com load.js
 
 # 方式二：不安裝，直接用官方容器（Linux 上用 host 網路才能打到本機服務）
-docker run --rm -i --network host grafana/k6 run - < load.js
+docker run --rm --network host -v "$PWD:/scripts:ro" grafana/k6 run /scripts/load.js
 
 # 輸出到 Prometheus（Prometheus 需以 --web.enable-remote-write-receiver 啟動）
 K6_PROMETHEUS_RW_SERVER_URL=http://127.0.0.1:9090/api/v1/write \
@@ -197,12 +224,22 @@ locust -f locustfile.py --worker --master-host 10.0.0.10
 | --- | --- | --- |
 | CPU | CPU 接近 100%、延遲隨負載急遽上升 | `top`、`pidstat`、應用層 Profiler |
 | 連線池與 Worker 數 | CPU 不高，但延遲突然跳升、出現「等待取得連線」 | 連線池指標（active、idle、pending） |
+| .NET 執行緒池不足 | CPU 很低、延遲很高，執行緒數每秒慢慢往上加，流量一停就恢復 | `dotnet-counters` 看執行緒數與佇列長度 |
 | 資料庫鎖 | 特定寫入 API 變慢，DB CPU 不高 | `pg_stat_activity` 的 `wait_event`、`pg_locks` |
 | 慢查詢 | DB CPU 或 I/O 高 | `pg_stat_statements`、`EXPLAIN (ANALYZE, BUFFERS)` |
 | GC 停頓 | 延遲呈週期性尖刺 | GC 日誌、runtime 指標（.NET 可用 `dotnet-counters`） |
 | 網路與連線 | 錯誤出現 `connect timeout`、大量 TIME_WAIT | `ss -s`、`ss -tan state time-wait` |
 
-資料庫層的分析見 [PostgreSQL 效能調優與連線管理](/posts/postgresql-performance/)
+執行緒池不足是 .NET 服務最常見、也最容易誤判的一種，因為 CPU 很閒，看起來像是下游變慢，原因幾乎都是在非同步的路徑上用了 `.Result`、`.Wait()` 或同步的資料庫呼叫，執行緒被卡著等 I/O，池子只能一點一點補新的執行緒，追不上進來的請求，壓測時同時開著這個指令：
+
+```bash
+dotnet tool install -g dotnet-counters
+dotnet-counters monitor -n Orders.Api --counters System.Runtime
+```
+
+看 `dotnet.thread_pool.thread.count` 是不是在流量固定的情況下一直增加，`dotnet.thread_pool.queue.length` 是不是長時間大於 0，後者不一定每次都明顯，前者比較可靠，再用 `dotnet-stack report -n Orders.Api` 看大量執行緒停在哪個方法，修法是把那條路徑改成從頭到尾 `await`，調高 `ThreadPool.SetMinThreads` 只能當作修好之前的止血
+
+資料庫層的分析見 [PostgreSQL 效能調優](/posts/postgresql-performance/)，連線數先撐不住則看 [連線池與分區表](/posts/postgresql-connections-partitioning/)
 
 **Little's Law** 是容量估算的萬用公式：`L = λ × W`，系統中的平均併發數（L）等於平均到達率（λ）乘以平均停留時間（W），不依賴任何分佈假設，只要系統處於穩態就成立，它有三種用法：
 
@@ -228,178 +265,26 @@ QPS 通常指每秒請求數，TPS 指每秒完成的「交易」，可能是一
 
 > 為什麼要留 30 到 40% 的 Headroom：根據排隊理論，使用率越接近 100%，排隊時間會非線性暴增（使用率從 70% 到 90%，等待時間可能變成數倍），延遲曲線上開始急遽上升的點稱為「拐點（Knee）」，容量規劃的目標就是讓尖峰流量落在拐點之前，Lab 會帶你親手量出這個拐點
 
-## How：災難復原，RTO、RPO 與 Multi-Region
+## How：Auto Scaling 來不來得及，要算提前量
 
-- **RTO（Recovery Time Objective）**：從災難發生到服務恢復，最多能停多久
-- **RPO（Recovery Point Objective）**：恢復後的資料最多可以回到多久以前，也就是最多能接受遺失多久的資料
+上面算的是固定台數，用 Auto Scaling 時還要多回答一題：從流量開始上升，到新的 Pod 真的能接流量，中間這段時間誰來撐，這段時間由四段加起來，每一段都量得到：
 
-舉例：每天凌晨 2 點做一次全量備份，下午 5 點機房失火，若從備份還原，RPO 是 15 小時（這 15 小時的訂單全部遺失），還原花了 6 小時，RTO 是 6 小時，這兩個數字是否可以接受要問業務，不是問工程師，所以先做業務衝擊分析，把系統分級，不需要每個系統都做到 Active-Active：
-
-| 等級 | 範例系統 | 停機的代價 | RTO 目標 | RPO 目標 |
-| --- | --- | --- | --- | --- |
-| Tier 0 | 金流、交易核心 | 每分鐘直接損失營收、法規風險 | 分鐘級以內 | 接近 0 |
-| Tier 1 | 會員登入、商品瀏覽、下單 | 營收與商譽受損 | 15 到 60 分鐘 | 數分鐘 |
-| Tier 2 | 推薦系統、報表、通知 | 體驗下降，可延後處理 | 數小時 | 1 小時 |
-| Tier 3 | 內部工具、測試環境 | 影響內部效率 | 1 個工作天 | 24 小時 |
-
-表中的數字是常見的參考範圍，實際目標應由業務方依營收損失、合約 SLA 與法規要求共同決定，並寫進服務的 Technical Spec
-
-| 策略 | 做法 | RTO | RPO | 成本 |
-| --- | --- | --- | --- | --- |
-| Backup & Restore | 定期備份到異地，災難時從零建置環境再還原 | 數小時以上 | 數小時（取決於備份頻率） | 💲 |
-| Pilot Light | 異地只維持最核心的資料庫複寫，其他元件災難時才啟動 | 數十分鐘 | 數分鐘 | 💲💲 |
-| Warm Standby | 異地運行縮小規模但完整可用的環境，災難時擴容並切換流量 | 數分鐘 | 數秒到數分鐘 | 💲💲💲 |
-| Multi-site Active-Active | 多個區域同時承接正式流量，任一區域失效時流量自動移轉 | 接近 0 | 接近 0（取決於資料複寫方式） | 💲💲💲💲 |
-
-> 沒有還原過的備份，等於沒有備份，常見災難情境：備份腳本早就默默失敗、備份檔損毀、還原所需時間遠超過 RTO、還原步驟只存在某位已離職同事的腦中，請把「定期自動還原到測試環境並驗證資料」也列為排程任務，PostgreSQL 的備份與 PITR 實作見 [PostgreSQL 高可用與災難復原](/posts/postgresql-ha-dr/)
-
-跨區域架構最難的不是應用程式，而是**資料**，架構上是 GSLB 或 DNS Failover（健康檢查加地理路由）把使用者導向 Region A，Region A 失效時切到 Region B，主資料庫非同步複寫到備援資料庫，物件儲存跨區複寫：
-
-| 複寫方式 | RPO | 代價 | 適用情境 |
-| --- | --- | --- | --- |
-| 非同步複寫 | 大於 0（主庫掛掉時，尚未送達的交易會遺失） | 寫入延遲不受影響 | 大多數 Warm Standby 與 Active-Passive |
-| 同步複寫 | 0 | 每次寫入都要等跨區確認，增加一個跨區 RTT（通常數十毫秒以上） | 同城雙機房、金融核心 |
-| 多主寫入 | 接近 0 | 需處理寫入衝突（Last-Write-Wins、CRDT、依使用者分區寫入） | 全球化 Active-Active |
-
-> 這是 CAP 與 PACELC 取捨的具體展現：發生網路分區時，要選擇「繼續服務但資料可能不一致」還是「停止寫入以確保一致」，即使沒有分區，也要在延遲與一致性之間取捨，Active-Active 的常見務實作法是依使用者或租戶分區：每個使用者的資料只在一個主區域寫入，避免跨區衝突
-
-> Split-Brain（腦裂）風險：自動切換時若舊主庫其實還活著、只是網路斷了，兩邊都可能接受寫入，資料將難以合併，自動 Failover 必須搭配仲裁機制（Quorum）與 Fencing（確保舊主庫被隔離），或對跨區切換採用「人工確認後執行」
-
-流量切換的重點：
-
-- **DNS Failover**：DNS 服務商對各區域做健康檢查，失效時改回應備援區域的 IP，要點是事先把 TTL 設低（如 60 秒），但仍要考慮部分客戶端與中間解析器不遵守 TTL、快取更久，細節見 [DNS 完整技術手冊](/posts/dns-handbook/)
-- **GSLB 與 Anycast**：依地理位置、延遲與健康狀態分配流量，切換速度通常比單純改 DNS 更快、更可控
-- 切換不是只有流量：資料庫升級為主庫、背景任務與排程只能在一個區域執行、第三方服務的 IP 白名單都要一併考慮
-
-**Runbook** 至少要包含五件事：觸發條件（什麼情況下宣告災難、誰有權限決定）、聯絡清單與溝通管道、逐步操作指令（可直接複製貼上，不依賴任何人的記憶）、驗證步驟（怎麼確認切換成功、資料完整）、回切流程，**Game Day** 則是定期在預先公告的時段刻意製造故障（關掉一個 AZ、讓主庫失效、封鎖某個下游服務），由團隊依 Runbook 實際操作並量測真實的 RTO 與 RPO，演練後寫無責檢討，把發現的問題變成改善項目，沒有演練過的 DR 計畫等於沒有計畫
-
-## How：工程團隊規範，Commit、Code Review 與 Technical Spec
-
-**Conventional Commits** 讓 Commit 歷史可讀、可自動化（這個系列每一批文章的 commit 也是這樣寫的）：
-
-```txt
-<type>(<scope>): <subject>
-
-<body>
-
-<footer>
-```
-
-```txt
-feat(order): 新增出貨前取消訂單的 API
-
-使用者可在訂單狀態為「待出貨」時取消訂單，系統自動退回已折抵的點數
-
-Closes #482
-BREAKING CHANGE: GET /v1/orders/{id} 的回應移除 legacy_status 欄位
-```
-
-| type | 用途 | 對版本號的影響 |
+| 階段 | 時間花在哪 | 怎麼縮短 |
 | --- | --- | --- |
-| `feat` | 新功能 | MINOR |
-| `fix` | 修正錯誤 | PATCH |
-| `perf` | 效能改善 | 依團隊設定（常見為 PATCH） |
-| `refactor` | 重構，不改變外部行為 | 無 |
-| `docs`、`test`、`style` | 文件、測試、格式調整 | 無 |
-| `build`、`ci`、`chore` | 建置、CI 設定、雜項維護 | 無 |
-| 任何 type 加上 `!` 或 footer 寫 `BREAKING CHANGE:` | 不相容變更 | MAJOR |
+| 偵測 | 指標收集加上 HPA 每 15 秒評估一次 | 改看每秒請求數或佇列長度，比 CPU 更早反應 |
+| 排程 | 節點不夠時，要等新節點開機加入 | 預留低優先度的佔位 Pod，或維持一台備用節點 |
+| 啟動 | 拉映像檔、程式啟動、通過 readiness | 縮小映像檔，啟動時不要做 Migration |
+| 暖機 | JIT、連線池、快取都是冷的 | readiness 通過前先打幾次自己的核心 API |
 
-Conventional Commits 規格本身只定義了 `feat`、`fix` 與 `BREAKING CHANGE`，其他 type 來自廣泛使用的 `@commitlint/config-conventional`（源自 Angular 慣例），好的 commit 訊息原則：subject 用祈使語氣描述「做了什麼」，body 說明「為什麼」，一個 commit 只做一件事，方便 revert 與 cherry-pick
+需要的提前量是「流量每秒增加多少 × 這段時間」，例如活動開始後 5 分鐘內從 900 QPS 爬到 2,400 QPS，等於每秒多 5 QPS，從偵測到能接流量共 90 秒，擴展追上之前會多出 5 × 90 = **450 QPS**，現有的 Pod 必須先吃得下，所以平常的使用率不能超過 900 ÷ (900 + 450) = **67%**，HPA 的目標就不能設到 80%，反過來看，把 90 秒縮到 45 秒，目標就能放寬到 80%
 
-**SemVer** 是 `MAJOR.MINOR.PATCH`：不相容變更升 MAJOR、向下相容的新功能升 MINOR、向下相容的修正升 PATCH，有了 Conventional Commits，就能由工具自動決定下一個版本號並產生 Changelog，常見工具有 release-please、semantic-release、Changesets，發布流程如何接進 Pipeline 見 [CI/CD Pipeline 與發布策略](/posts/cicd-release-strategy/)
+- **整點開賣、推播這種瞬間暴增**：流量在幾秒內就到頂，任何自動擴展都追不上，只能提前把 `minReplicas` 調高，或用排隊頁把流量攤平
+- **擴了應用，換資料庫倒**：最大副本數乘上每個 Pod 的連線池上限，要小於資料庫能接受的連線數，算法見 [PostgreSQL 連線管理與分區](/posts/postgresql-connections-partitioning/)
+- **縮容也要壓**：Spike 測試的後半段同樣要看錯誤率，縮容時沒有等請求處理完就關掉 Pod，錯誤會出現在流量下降之後
 
-**Code Review 流程**：作者先自我審查並寫 PR 描述（背景、做法、測試方式）、開 PR 觸發 Lint 與測試與安全掃描、CODEOWNERS 自動指派 Reviewer、Reviewer 依 Checklist 審查並把 Blocking 與 Nit 分開標示、作者修正、Approve、Squash Merge（PR 標題即 Conventional Commit）
+HPA 的設定與節點自動擴展見 [Kubernetes 維運](/posts/kubernetes-day-2/)，壓測時把 Pod 數量和 p99 畫在同一張圖，就能直接量出從流量上升到延遲恢復正常花了幾秒，用這個實測值取代上面的 90 秒
 
-PR 盡量控制在數百行以內、只做一件事，大型 PR 的審查品質會急遽下降，Reviewer 傾向「看起來沒問題就過」，大功能請拆成多個可獨立合併的小 PR，搭配 Feature Flag 控制上線時機
-
-| 面向 | 檢查重點 |
-| --- | --- |
-| 正確性 | 是否滿足需求？邊界條件、空值、併發、錯誤處理有沒有考慮？ |
-| 安全性 | 輸入驗證、SQL Injection、權限檢查、機密有沒有寫死在程式碼或日誌中 |
-| 測試 | 新邏輯有對應測試嗎？測試能在邏輯錯誤時真的失敗嗎？ |
-| 可觀測性 | 關鍵路徑有沒有日誌、指標、Trace？錯誤訊息足以排查嗎？ |
-| 效能 | N+1 查詢、迴圈內呼叫外部服務、缺少索引、無上限的查詢 |
-| 可讀性與命名 | 命名表達意圖、函式職責單一、沒有不必要的複雜度 |
-| 相容性 | API 與 Schema 變更是否向下相容？Migration 能否回滾？ |
-
-可讀性與壞味道的辨識見 [用 5W1H 看 Code Smells](/posts/code-smells-5w1h/)，設計層面的審查原則見 [軟體架構與設計模式](/posts/software-architecture-patterns/)，Review 的禮儀與 SLA 有四條：
-
-- **對事不對人**：用提問取代命令，「這裡如果 user 為 null 會發生什麼事」優於「你沒處理 null」
-- **標示嚴重度**：用 `Blocking:`、`Suggestion:`、`Nit:` 前綴，讓作者知道哪些必須改
-- **約定回應時間**：例如工作時間內 4 小時內給第一次回應、1 個工作天內完成審查，避免 PR 卡住造成大量 Merge Conflict
-- **風格交給工具**：格式與排版由 Formatter 與 Linter 在 CI 自動處理，人只專注在邏輯與設計
-
-`.github/CODEOWNERS`（GitLab 也支援類似機制）把檔案路徑對應到審查者：
-
-```txt
-# 預設：所有檔案由後端團隊審查
-*                       @my-org/backend
-
-# 後面出現的規則優先權較高
-/infra/                 @my-org/platform
-/.github/workflows/     @my-org/platform
-/src/payment/           @my-org/payment-team @my-org/security
-*.sql                   @my-org/dba
-```
-
-分支保護（GitHub Branch Protection 或 Rulesets）建議：禁止直接 push 到 `main`、至少 1 位（核心模組 2 位）Approve 並要求 Code Owners 審查、必須通過指定的 CI 檢查、有新 commit 推上來時舊的 Approve 自動失效、禁止 Force Push 與刪除受保護分支
-
-**Technical Spec** 在預估超過一到兩週的工作量、跨團隊、涉及資料結構或對外 API 變更、或有多個可行方案需要取捨時要寫，目的是在寫程式之前，用最便宜的方式（文字）找出錯誤：
-
-```markdown
-# [功能名稱] Technical Spec
-
-- 作者 / 審查者 / 狀態（Draft → In Review → Approved → Implemented）/ 最後更新日期
-
-## 1. 背景（Context）
-為什麼要做？現況的問題是什麼？附上數字或使用者回饋
-
-## 2. 目標與非目標（Goals / Non-Goals）
-- 目標：可量測的結果（例如：匯出 10 萬筆訂單的時間 < 30 秒）
-- 非目標：這次明確不做的事，避免範圍蔓延
-
-## 3. 提案設計（Proposal）
-架構圖、資料流、API 定義、資料表變更、關鍵演算法
-
-## 4. 替代方案（Alternatives Considered）
-至少列出一個替代方案，以及不採用的原因
-
-## 5. 風險與緩解（Risks & Mitigations）
-效能、安全、資料一致性、依賴服務、維運成本
-
-## 6. 上線計畫（Rollout Plan）
-Feature Flag、漸進式發布比例、資料遷移步驟、回滾方式
-
-## 7. 監控與成功指標（Metrics）
-上線後看哪些指標判斷成功？告警條件是什麼？
-
-## 8. 未決問題（Open Questions）
-```
-
-**ADR（Architecture Decision Record）** 記錄「為什麼這樣決定」，Spec 描述要怎麼做，每個關鍵架構決策一份短文件，存放在程式碼庫中（例如 `docs/adr/`），一旦接受就不修改，決策改變則新增一份 ADR 取代舊的：
-
-```markdown
-# ADR-0007：訂單事件改用 Kafka 取代 RabbitMQ
-
-- 狀態：Accepted（取代 ADR-0003）
-- 日期：2026-11-06
-
-## Context
-訂單事件需要被多個下游服務重複消費，並支援事件重播（Replay）……
-
-## Decision
-採用 Kafka，Topic 依訂單 ID 分區以保證同一訂單的事件順序……
-
-## Consequences
-- 正面：可重播事件、下游新增消費者不影響上游
-- 負面：團隊需要學習 Kafka 維運，需新增監控 Consumer Lag
-```
-
-> Spec 的審查重點是「替代方案」與「非目標」：沒有替代方案的 Spec 通常代表作者還沒認真思考取捨，沒有非目標的 Spec 則會在實作過程中不斷膨脹，Spec 審查通過後，把連結放進每個相關 PR 的描述，Reviewer 才能對照設計意圖審查程式碼
-
-## Lab：找出延遲曲線的拐點、commitlint 與 Technical Spec
-
-**Lab 1：量出延遲曲線的拐點**
+## Lab：量出延遲曲線的拐點
 
 先啟動一個容量已知的示範服務，它模擬「同時只能處理 10 個請求（例如連線池上限 10）、每個請求處理 50ms」的後端，依 Little's Law，理論吞吐上限為 10 ÷ 0.05 = **200 RPS**：
 
@@ -512,79 +397,30 @@ docker run --rm -i --network host grafana/k6 run - < knee.js
 kill %1    # 清理
 ```
 
-**Lab 2：用 commitlint 擋下不合規的 commit**，需要 Node.js 22.12 以上（commitlint 21 的最低要求）與 git：
-
-```bash
-mkdir commit-demo && cd commit-demo
-git init
-npm init -y
-echo "node_modules" > .gitignore
-
-npm install --save-dev @commitlint/cli @commitlint/config-conventional husky
-echo "export default { extends: ['@commitlint/config-conventional'] };" > commitlint.config.mjs
-
-# 初始化 husky（會新增 .husky/ 目錄與 package.json 的 prepare script）
-npx husky init
-rm .husky/pre-commit     # husky init 預設產生的 pre-commit 會跑 npm test，本 Lab 不需要
-echo "npx --no -- commitlint --edit \$1" > .husky/commit-msg
-```
-
-```bash
-git add -A
-git commit -m "update stuff"
-```
-
-預期被擋下，輸出類似：
-
-```txt
-⧗   input: update stuff
-✖   subject may not be empty [subject-empty]
-✖   type may not be empty [type-empty]
-
-✖   found 2 problems, 0 warnings
-```
-
-```bash
-git commit -m "chore: initialize project with commitlint"   # 預期成功
-git log --oneline
-```
-
-本機 hook 可以被 `git commit --no-verify` 略過，所以團隊專案還應在 CI 對 PR 標題或 commit 再檢查一次，才是真正的強制，做完後 `cd .. && rm -rf commit-demo` 清理
-
-**Lab 3：為小功能填寫 Technical Spec**，用上面的範本為「後台訂單匯出 CSV」寫一份一頁以內的 Spec，至少要完成：
-
-1. **目標與非目標**：例如「目標：10 萬筆訂單匯出小於 30 秒，非目標：本次不支援 Excel 格式、不做排程匯出」
-2. **提案設計**：同步下載與非同步產生檔案後通知下載，畫出資料流
-3. **替代方案**：至少一個（例如直接查詢主庫與讀取 Replica）以及不採用的理由
-4. **風險**：大量匯出拖垮主庫、個資外洩（需權限控管與稽核日誌）
-5. **上線計畫與指標**：Feature Flag 先開給內部帳號，監控匯出耗時與 DB 負載
-
-自我檢查：把 Spec 交給一位沒參與討論的同事，他能否在 10 分鐘內說出「要做什麼、不做什麼、為什麼選這個做法」
-
 ## 自我檢查
 
 **知識**
 
 - 用固定 200 個 VU 的 Closed Model 壓測，p99 只有 300ms，改用每秒 200 個請求的 Open Model 後，p99 變成 3 秒，哪一個比較接近真實？請用 Coordinated Omission 解釋原因
 - 一個 API 平均延遲 80ms，尖峰預估 2,500 RPS，每個請求會使用 1 條 DB 連線約 20ms，請用 Little's Law 估算應用層需要的併發處理能力，以及 DB 連線池的合理大小
-- Warm Standby 與 Pilot Light 的差異是什麼？為什麼非同步複寫的架構，RPO 不可能是 0？
+- CPU 只有 15%，p99 卻從 200ms 升到 8 秒，執行緒數從 30 緩慢增加到 200，最可能是什麼問題？要看什麼來確認？
 
 **技能**
 
-- 為團隊最核心的一支 API 寫 k6 腳本，把 SLO 寫成 thresholds，並接入 CI 做為每次發布前的 Smoke 加 Load 檢查
-- 為一個現有專案加上 commitlint、CODEOWNERS 與分支保護，並設定以 release-please 或 semantic-release 自動產生 Changelog
+- 為團隊最核心的一支 API 寫 k6 腳本，用 `setup()` 取得 Token、用 `SharedArray` 輪替測試資料，把 SLO 寫成 thresholds，並接入 CI 做為每次發布前的 Smoke 加 Load 檢查
+- 把 Lab 的 `SERVICE_TIME` 改成 0.1，先用 Little's Law 算出新的上限，再跑一次壓測，確認拐點的位置與預測相符
 
 **情境**
 
-- 雙 11 前兩週，行銷部門預估流量是去年的 3 倍，而去年尖峰時資料庫 CPU 已達 85%，提出一份容量評估與準備計畫，必須包含：壓測方式與通過條件、瓶頸假設與驗證方法、擴容與降級方案（哪些功能可以先關）、當天的監控與 On-call 安排，以及若主資料庫失效時的 RTO 與 RPO 承諾
+- 雙 11 前兩週，行銷部門預估流量是去年的 3 倍，而去年尖峰時資料庫 CPU 已達 85%，提出一份容量評估與準備計畫，必須包含：壓測方式與通過條件、瓶頸假設與驗證方法、擴容的提前量、降級方案（哪些功能可以先關），以及當天的監控與 On-call 安排
 
 ## 重點整理
 
-- **壓測**：依問題選擇測試類型，對外服務一律用 Open Model 並盯緊 `dropped_iterations`，以 p95、p99 與錯誤率定義 SLO，寫成 thresholds 讓 CI 自動判定，壓測時同步觀察被測系統的 USE 指標，找出最先飽和的資源
-- **容量**：用 Little's Law 估算併發與連線數，用壓測找出拐點，再預留 30 到 40% Headroom，並考慮單一 AZ 或區域失效後剩下的容量是否足夠
-- **災難復原**：先做業務衝擊分析，依系統等級決定 RTO、RPO 與 DR 策略，避免過度投資或投資不足，備份要定期還原驗證，Runbook 要可直接執行，並以 Game Day 量測真實數字
-- **工程規範**：Conventional Commits 加 commitlint 加自動化版本與 Changelog，小 PR、Checklist、Review SLA、CODEOWNERS 與分支保護把品質要求變成流程，重大設計先寫 Technical Spec，關鍵決策以 ADR 留下脈絡
+- **壓測**：依問題選擇測試類型，對外服務一律用 Open Model 並盯緊 `dropped_iterations`，以 p95、p99 與錯誤率定義 SLO，寫成 thresholds 讓 CI 自動判定
+- **腳本**：登入放在 `setup()`，每一輪換帳號與商品，外部服務的替身要有真實的延遲
+- **瓶頸**：壓測時同步觀察被測系統的 USE 指標，找出最先飽和的資源，CPU 很閒卻很慢時，先查連線池與 .NET 執行緒池
+- **容量**：用 Little's Law 估算併發與連線數，用壓測找出拐點，再預留 30 到 40% Headroom，用 Auto Scaling 時，Headroom 要撐得過擴展完成前的那段時間
 
-參考：[Grafana k6](https://grafana.com/docs/k6/latest/)、[Locust](https://docs.locust.io/)、[The USE Method](https://www.brendangregg.com/usemethod.html)、[Google SRE Books](https://sre.google/books/)、[Disaster Recovery of Workloads on AWS](https://docs.aws.amazon.com/whitepapers/latest/disaster-recovery-workloads-on-aws/disaster-recovery-options-in-the-cloud.html)、[Conventional Commits](https://www.conventionalcommits.org/)、[commitlint](https://commitlint.js.org/)、[Semantic Versioning](https://semver.org/)、[Google Engineering Practices：Code Review](https://google.github.io/eng-practices/review/)、[Architecture Decision Records](https://adr.github.io/)
+參考：[Grafana k6](https://grafana.com/docs/k6/latest/)、[k6 SharedArray](https://grafana.com/docs/k6/latest/javascript-api/k6-data/sharedarray/)、[Locust](https://docs.locust.io/)、[The USE Method](https://www.brendangregg.com/usemethod.html)、[.NET 執行緒池不足的診斷](https://learn.microsoft.com/en-us/dotnet/core/diagnostics/debug-threadpool-starvation)、[Kubernetes HPA](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/)、[Google SRE Books](https://sre.google/books/)
 
-這是架構師修煉手冊的最後一篇，從 Linux 與網路、容器與資料庫，到 Kubernetes、IaC、可觀測性、安全與架構，每一層都是同一個問題的不同切面：怎麼讓系統在變化與故障中仍然站得住，想從頭走一遍的話，起點在 [Linux 系統與 CLI 自動化](/posts/linux-cli-automation/)
+知道系統撐得住多少之後，再往壞處想一步，整個區域都不見了怎麼辦，[下一篇](/posts/disaster-recovery/)把它變成一次真的能做的演練

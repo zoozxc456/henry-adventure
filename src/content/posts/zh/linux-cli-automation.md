@@ -1,6 +1,6 @@
 ---
 title: Linux 系統與 CLI 自動化：權限、systemd 到排錯工具箱
-description: "維運每天只做三件事：搞懂系統怎麼運作、把重複工作自動化、出事時查得出來，這篇從 FHS、權限、行程、systemd 講到生產級 Bash、Cron 與 systemd Timer，最後整理一套分層排錯 SOP 和一個完整 Lab"
+description: "維運每天只做三件事：搞懂系統怎麼運作、把重複工作自動化、出事時查得出來，這篇從 FHS、權限、行程、systemd 講到生產級 Bash、Cron 與 systemd Timer，再整理一套分層排錯 SOP，服務活著卻 CPU 滿載、卡住或記憶體一直漲時怎麼看進 .NET 行程，最後是一個完整 Lab"
 pubDate: 2026-11-06
 tags: [linux, bash, systemd, devops]
 series: architect-handbook
@@ -174,7 +174,7 @@ MiB Swap:   2048.0 total,   2048.0 free,      0.0 used.   3502.6 avail Mem
 - **wa**：iowait，這裡 17.8% 偏高，CPU 在等磁碟，接著用 `iostat -x 1` 或 `iotop` 找元兇
 - **st**：雲端 VM 被宿主機拿走的時間，長期偏高代表鄰居太吵或規格不夠
 - **avail Mem**：真正可用的記憶體，`free` 很低是正常的，Linux 會把閒置記憶體拿去當快取
-- **RES vs VIRT**：RES 是實際佔用的實體記憶體，判斷記憶體洩漏看 RES 的趨勢
+- **RES vs VIRT**：RES 是實際佔用的實體記憶體，判斷記憶體洩漏看 RES 的趨勢，要知道是什麼佔著，得看進行程裡面，做法在後面的排錯工具箱
 
 htop 常用鍵：`F4` 過濾、`F5` 樹狀、`F6` 選排序欄位、`F9` 送訊號
 
@@ -396,6 +396,22 @@ ls /etc/cron.d/            # 系統層級排程，多一個執行身分欄位
 */5 * * * * /usr/bin/flock -n /run/lock/sync.lock /usr/local/bin/sync.sh >> /var/log/sync.log 2>&1
 ```
 
+導向 `/var/log` 的檔案沒有人會自動清，journald 也管不到，一直附加下去就會變成開頭說的磁碟爆滿，用 Ubuntu 內建的 logrotate 輪替：
+
+```txt
+# /etc/logrotate.d/cron-scripts
+/var/log/backup-app.log /var/log/sync.log {
+    weekly
+    maxsize 50M
+    rotate 8
+    compress
+    missingok
+    notifempty
+}
+```
+
+保留 8 份壓縮檔，超過 50 MB 就不等一週，但 logrotate 本身預設一天只跑一次，跑之前還是可能超過，用 `sudo logrotate -d /etc/logrotate.conf` 預演，只印出會做什麼，不會真的動檔案，下面的 systemd Timer 輸出直接進 journald，就不用這一步
+
 **systemd Timer**
 
 一個 Timer 由兩個檔案組成，`.service` 說做什麼，`.timer` 說什麼時候做：
@@ -487,6 +503,15 @@ ss -s                                          # 各狀態總覽
 
 `Local Address` 是 `127.0.0.1:8080` 代表只接受本機，`0.0.0.0:8080` 或 `*:8080` 才是所有網卡，**服務只綁 127.0.0.1** 是「本機 curl 正常、外部連不上」最常見的原因，Kestrel 預設只聽 localhost，部署時記得設 `ASPNETCORE_URLS`
 
+綁定位址沒問題、外部還是不通，就輪到防火牆：
+
+```bash
+sudo ufw status verbose             # 主機防火牆放行了哪些 Port
+nc -vz -w 3 203.0.113.10 443        # 從另一台機器測 Port 通不通
+```
+
+雲端主機還有一層供應商的防火牆規則，`ufw` 看不到，要到主控台或 CLI 查，容器的 Port 則會繞過 `ufw`，原因見[網路基石與通訊協定](/posts/network-protocols-http/)
+
 `netstat` 屬於已停止維護的 net-tools，新版發行版預設不裝，`ss` 直接問核心、比較快，常用參數幾乎相容
 
 **dig：DNS 驗證**
@@ -501,6 +526,43 @@ resolvectl status                   # Ubuntu 本機實際用哪台 DNS
 ```
 
 DNS 的完整原理請看下一篇 [DNS 完整技術手冊](/posts/dns-handbook/)
+
+**五關都正常還是慢：看進 .NET 行程**
+
+服務是 active、Port 有在聽、DNS 也對，但 CPU 滿載、請求卡住或記憶體一直漲，問題就在行程裡面，這時**先不要重啟，重啟會把現場一起清掉**，微軟的診斷工具可以直接附加到執行中的行程：
+
+| 症狀 | 先用 dotnet-counters 看 | 再抓 | 要找的東西 |
+| --- | --- | --- | --- |
+| CPU 滿載 | `cpu.time`、`gc.collections` 的增加速度 | `dotnet-trace` | 停留最久的方法，或 GC 太頻繁 |
+| 請求卡住、CPU 很低 | `thread_pool.queue.length`、`thread_pool.thread.count` 一直漲 | `dotnet-stack` | 一堆執行緒停在同一行，常見是 `.Result`、`.Wait()` 或等鎖 |
+| 記憶體一直漲 | `gc.last_collection.heap.size` 有沒有跟著漲 | `dotnet-dump` | 哪個型別越來越多、誰還抓著它 |
+
+先花幾秒跑 `dotnet-counters` 分辨是哪一種，再決定抓什麼，`heap.size` 平穩但 RES 一直漲，代表漲的是 GC 管不到的原生記憶體，看 heap 找不到答案（指標名稱以 .NET 9 以上為準，更早的版本顯示的是 `CPU Usage`、`ThreadPool Queue Length` 這類名稱）
+
+```bash
+# 伺服器不用裝 SDK，下載單一執行檔就好，ARM 主機換成 linux-arm64
+for t in counters trace stack dump; do
+  sudo curl -fsSL -o "/usr/local/bin/dotnet-$t" "https://aka.ms/dotnet-$t/linux-x64"
+  sudo chmod 755 "/usr/local/bin/dotnet-$t"
+done
+
+PID=$(systemctl show -p MainPID --value app)
+diag() { sudo env TMPDIR="/proc/$PID/root/tmp" "$@"; }
+
+diag dotnet-counters monitor -p "$PID"                                   # 即時指標
+diag dotnet-stack report -p "$PID" > stacks.txt                          # 所有執行緒停在哪
+diag dotnet-trace collect -p "$PID" --duration 00:00:00:30 -o "$PWD/app.nettrace"
+dotnet-trace report app.nettrace topN -n 10                              # 停留最久的 10 個方法
+diag dotnet-dump collect -p "$PID" --type Heap -o /srv/app/storage/app.dmp
+```
+
+- **`TMPDIR` 不能省**：工具靠 `/tmp` 裡的 Socket 找到行程，前面的 unit 開了 `PrivateTmp=true`，服務的 `/tmp` 和你看到的不是同一個，不指過去就會逾時
+- **dump 的路徑要服務寫得到**：檔案是目標行程自己寫的，`ProtectSystem=strict` 之下只能放 `ReadWritePaths` 列出的目錄
+- **抓 dump 會讓行程停住**：寫完才繼續，行程越大停越久，檔案也很大，實測一個只有兩個端點的 API，完整 dump 就有 355 MB，先用 `df -h` 確認空間，多台就先把這台從負載平衡拿掉
+- **小心撞到 `MemoryMax`**：抓 dump 會讓記憶體用量上升，已經接近上限就先放寬：`sudo systemctl set-property --runtime app MemoryMax=2G`
+- **dump 裡有密碼和個資**：它是整份記憶體，當成正式資料庫的備份看待，分析完就刪
+
+記憶體問題隔一段時間抓兩份，複製到另一台 Linux 用 `dotnet-dump analyze app.dmp` 打開，`dumpheap -stat` 比較哪個型別變多，再用 `gcroot <位址>` 看誰還參考著它，`clrstack -all` 和 `syncblk` 則用來查鎖，證據都留好了再重啟，詳細步驟見官方的[記憶體洩漏](https://learn.microsoft.com/dotnet/core/diagnostics/debug-memory-leak)和[高 CPU](https://learn.microsoft.com/dotnet/core/diagnostics/debug-highcpu) 教學
 
 **awk：日誌統計**
 
@@ -715,6 +777,7 @@ sudo userdel demo
 
 - 寫一支腳本，找出 `/var/log` 底下超過 100MB 的檔案並依大小排序，要通過 ShellCheck 且沒有任何警告
 - 把一個現有的 Cron 任務改寫成 systemd Timer，加上 `Persistent=true`，並用 `OnFailure=` 在失敗時觸發告警 unit
+- 在測試機寫一個會呼叫 `.Result` 的 API，壓測到它卡住，用 `dotnet-counters` 和 `dotnet-stack` 找出是哪一行
 
 **情境**
 
@@ -723,7 +786,9 @@ sudo userdel demo
 ## 重點整理
 
 - **系統操作**：服務專屬帳號、目錄 `750` 檔案 `640` 起跳，服務一律 systemd 化並用 `systemd-analyze security` 檢查
-- **自動化**：腳本起手式 `set -Eeuo pipefail`，上線前過 ShellCheck，生產排程優先用 systemd Timer，用 Cron 就寫絕對路徑、導向日誌、加 `flock`
-- **排錯**：服務、Port、本機 HTTP、網路與防火牆、DNS，由內而外，常用的 `curl -w`、`ss`、`awk` 整理成團隊 Runbook，下一次半夜 on-call 的你會感謝現在的自己
+- **自動化**：腳本起手式 `set -Eeuo pipefail`，上線前過 ShellCheck，生產排程優先用 systemd Timer，用 Cron 就寫絕對路徑、導向日誌並設 logrotate、加 `flock`
+- **排錯**：服務、Port、本機 HTTP、網路與防火牆、DNS，由內而外，都正常就看進行程，先留 stack 和 dump 再重啟，常用的 `curl -w`、`ss`、`awk` 整理成團隊 Runbook，下一次半夜 on-call 的你會感謝現在的自己
 
 延伸閱讀：[Filesystem Hierarchy Standard 3.0](https://refspecs.linuxfoundation.org/FHS_3.0/fhs/index.html)、[systemd.service](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html)、[systemd.exec](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html)、[ShellCheck](https://www.shellcheck.net/)
+
+主機會操作了，[下一篇](/posts/dns-handbook/)看主機怎麼被找到：DNS 的查詢流程、狀態碼與自架

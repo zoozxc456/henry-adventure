@@ -1,11 +1,11 @@
 ---
 title: Apache Kafka 事件驅動架構：KRaft、Partition 到流量削峰
-description: "微服務之間需要一條事件高速公路，這篇拆解 Kafka 的 KRaft 架構、Partition 與 Offset、Producer 的 acks 與冪等、Consumer 的投遞語意、ISR 副本與 Rebalance，再落到 Outbox、流量削峰，用 Confluent.Kafka 寫 .NET 範例，最後架一個三節點 KRaft 叢集做故障演練"
+description: "微服務之間需要一條事件高速公路，這篇拆解 Kafka 的 KRaft 架構、Partition 與 Offset、Producer 的 acks 與冪等、Consumer 的投遞語意、ISR 副本與 Rebalance，也回答什麼時候不需要 Kafka、.NET 的 Consumer 怎麼掛進 BackgroundService、死信怎麼重送、重複與亂序怎麼測、正式環境要開哪些安全設定，最後架一個三節點 KRaft 叢集做故障演練"
 pubDate: 2026-11-06
 tags: [kafka, event-driven, dotnet, architecture]
 series: architect-handbook
 draft: true
-seriesOrder: 5
+seriesOrder: 6
 ---
 
 訂單服務下單成功後，要通知庫存、物流、點數、通知、資料分析五個服務，用同步 HTTP 一個一個呼叫，任何一個變慢或掛掉，下單就跟著卡住，每多一個下游，訂單服務就要改一次程式，Henry 經手過這樣的系統，服務越多，呼叫關係越像一碗義大利麵
@@ -17,7 +17,7 @@ Kafka 把問題翻過來：訂單服務只負責發布「訂單已建立」這�
 | 比較 | 傳統 MQ（RabbitMQ 的典型用法） | Kafka |
 | --- | --- | --- |
 | 資料模型 | 佇列，消費後就移除 | Commit Log，依保留策略留在磁碟 |
-| 重播 | 原則上不支援 | 任何 Consumer 都能把 Offset 調回去重讀 |
+| 重播 | 一般佇列不支援（RabbitMQ 要改用 Streams） | 任何 Consumer 都能把 Offset 調回去重讀 |
 | 多方訂閱 | 每個訂閱者一個佇列並複製訊息 | 多個 Consumer Group 各自讀同一份資料 |
 | 順序 | 單一佇列有序 | 單一 Partition 有序 |
 | 吞吐量 | 中高 | 極高 |
@@ -29,6 +29,26 @@ Kafka 本質是一個**分散式、可重播的 Commit Log**，寫磁碟還這�
 - **依賴 OS Page Cache**：Kafka 不自己快取，剛寫入的資料通常直接從記憶體被讀走
 - **Zero-copy**：沒開 TLS 時，Broker 用 `sendfile()` 直接把 Page Cache 的資料送到網卡
 - **批次與壓縮**：Producer 把多筆打包成 batch 再壓縮，網路和磁碟都以 batch 為單位
+
+## When：什麼時候不需要 Kafka
+
+自架 Kafka 最少要顧三台 Broker，加上磁碟、升級、憑證、監控，只有幾個下游、每天幾萬筆事件時，平均一秒不到一筆，這些成本遠超過問題本身，由簡到繁有五種選擇：
+
+| 做法 | 適合 | 重播 | 要維運什麼 |
+| --- | --- | --- | --- |
+| 資料庫 Outbox 加輪詢 | 單體或兩三個下游、量小 | 表裡還在就能重跑 | 沒有新東西 |
+| RabbitMQ | 任務分派、依規則路由、要延遲重試 | 一般佇列不行 | 一套 Broker |
+| 雲端訊息服務（Pub/Sub、SNS 加 SQS） | 已經在雲上、沒有專人維運 | 看服務，Pub/Sub 最多保留 31 天 | 幾乎沒有 |
+| 代管 Kafka | 需要 Kafka 的重播、Connect、Streams 生態 | 可以 | 容量、Topic、權限、升級時機 |
+| 自架 Kafka | 量大到代管太貴，或不能放雲端，而且有人專職 | 可以 | 全部 |
+
+依序問三個問題，答到「否」就停在那一層：
+
+1. **下游會超過三個、或是分屬不同團隊嗎？** 不會的話，[Outbox](/posts/ddd-domain-event-outbox/) 加輪詢就夠了，事件不會掉，也不用多一套系統
+2. **需要重播歷史事件，或讓新下游從頭讀嗎？** 不需要的話，在雲上用代管的訊息服務，自己的機房用 RabbitMQ
+3. **代管 Kafka 滿足不了成本或法規嗎？** 滿足得了就用代管，自架是最後的選項
+
+先用 Outbox 起步不會浪費，之後要換成 Kafka，只要把 Relay 的目的地換掉，業務程式不用改（Pub/Sub 的保留上限為 2026 年 12 月查證，各家規格以[官方配額頁](https://docs.cloud.google.com/pubsub/quotas)為準）
 
 ## What：Broker、Controller 與 KRaft
 
@@ -44,25 +64,16 @@ Kafka 本質是一個**分散式、可重播的 Commit Log**，寫磁碟還這�
 
 Consumer 是 Pull 模型，依自己的處理能力主動拉資料，這正是 Kafka 能當流量緩衝的根本原因，後端不會被瞬間流量灌爆
 
-**ZooKeeper 的退場**
+**KRaft：中繼資料也放進 Kafka**
 
-Kafka 2.8 以前，中繼資料存在外部的 ZooKeeper 叢集，痛點有三個：要同時維運兩套分散式系統、Controller 故障切換時新 Controller 要從 ZooKeeper 重載全部中繼資料（Partition 越多越慢）、中繼資料同時存在兩個地方偶爾不同步
-
-KRaft（KIP-500）把中繼資料也變成 Kafka 內部的一份 Log（`__cluster_metadata`），由 3 或 5 台 Controller 用 Raft 共識選出 Active Controller 並複製這份 Log，Broker 再向 Active Controller 拉增量
+舊版把中繼資料存在外部的 ZooKeeper 叢集，要維運兩套分散式系統，故障切換也慢，KRaft（KIP-500）把中繼資料也變成 Kafka 內部的一份 Log（`__cluster_metadata`），由 3 或 5 台 Controller 用 Raft 共識選出 Active Controller 並複製這份 Log，Broker 再向 Active Controller 拉增量
 
 - **切換更快**：Follower Controller 手上已經有完整的 Metadata Log，選出新 Leader 就能接手
 - **只剩一套系統**：部署、安全、監控都統一
 - **部署模式**：生產環境建議 Controller 和 Broker 分開（`process.roles=controller` 與 `process.roles=broker`），開發或小型環境可用 Combined 模式（`process.roles=broker,controller`）
 - **Quorum 大小**：Raft 需要過半存活，3 台容忍 1 台故障、5 台容忍 2 台
 
-| 版本 | 里程碑 |
-| --- | --- |
-| 2.8 | KRaft Early Access |
-| 3.3 | KRaft 可用於新叢集的生產環境 |
-| 3.x 後期 | 提供 ZooKeeper 到 KRaft 的線上遷移工具 |
-| 4.0（2025） | **完全移除 ZooKeeper**，KIP-848 新 Consumer Group 協定 GA |
-
-> 還在跑 ZooKeeper 的舊叢集不能直接升到 4.x，要先升到支援遷移的 3.x（官方建議 3.9 這個橋接版本），完成遷移、確認純 KRaft 穩定之後才能升 4.x，動手前以官方 Upgrade 文件為準，並在測試環境完整演練一次
+> Kafka 4.0（2025）完全移除 ZooKeeper，還在跑 ZooKeeper 的舊叢集不能直接升到 4.x，要先升到支援遷移的 3.x（官方建議 3.9 這個橋接版本），完成遷移、確認純 KRaft 穩定之後才能升 4.x，動手前以官方 Upgrade 文件為準，並在測試環境完整演練一次
 
 ## What：Topic、Partition 與 Offset
 
@@ -154,7 +165,7 @@ Java Client 從 Kafka 3.0 起預設就是 `acks=all` 加 `enable.idempotence=tru
 在 .NET 用 Confluent.Kafka，以不遺失為優先的 Producer 長這樣：
 
 ```cs
-var config = new ProducerConfig
+var producerConfig = new ProducerConfig
 {
     BootstrapServers = "localhost:29092,localhost:39092,localhost:49092",   // Lab 叢集開給主機的位址
     Acks = Acks.All,
@@ -165,7 +176,7 @@ var config = new ProducerConfig
     MessageTimeoutMs = 120000,   // librdkafka 對應 delivery.timeout.ms 的設定
 };
 
-using var producer = new ProducerBuilder<string, string>(config).Build();
+using var producer = new ProducerBuilder<string, string>(producerConfig).Build();
 
 // 用 orderId 當 Key，同一筆訂單的事件永遠進同一個 Partition
 var result = await producer.ProduceAsync("orders", new Message<string, string>
@@ -210,50 +221,129 @@ Consumer 的核心是不斷 `poll()` 的迴圈：拉一批、處理、提交 Off
 | At-least-once | 處理成功才提交 | 處理完、提交前當掉，訊息**重複** | **最常見**，搭配冪等消費 |
 | Exactly-once | 把輸出和提交 Offset 綁進同一個 Transaction | 不漏不重，但只限 Kafka 讀寫 Kafka | 金額統計、Kafka Streams |
 
-At-least-once 加冪等消費是預設組合，Confluent.Kafka 的寫法：
+At-least-once 加冪等消費是預設組合，在 .NET 用 `BackgroundService` 包住消費迴圈，先在 `Program.cs` 註冊：
 
 ```cs
-var config = new ConsumerConfig
+var consumerConfig = new ConsumerConfig
 {
     BootstrapServers = "localhost:29092",
     GroupId = "inventory-service",
     EnableAutoCommit = false,                       // 處理成功才手動提交
     AutoOffsetReset = AutoOffsetReset.Earliest,
     PartitionAssignmentStrategy = PartitionAssignmentStrategy.CooperativeSticky,
-    GroupInstanceId = Environment.MachineName,      // Static Membership，名稱要固定且不重複
 };
 
-using var consumer = new ConsumerBuilder<string, string>(config).Build();
-consumer.Subscribe("orders");
+builder.Services.AddSingleton(_ => new ConsumerBuilder<string, string>(consumerConfig).Build());
+builder.Services.AddSingleton(_ => new ProducerBuilder<string, string>(producerConfig).Build());   // 設定同前一節
+builder.Services.AddSingleton<IOrderEventHandler, OrderEventHandler>();
+builder.Services.AddHostedService<OrderEventsWorker>();
+```
 
-try
+```cs
+public interface IOrderEventHandler
 {
-    while (true)
+    Task HandleAsync(string json, CancellationToken ct);   // 內部以 eventId 去重，並做有限次重試
+}
+
+public sealed class OrderEventsWorker(
+    IConsumer<string, string> consumer,
+    IProducer<string, string> producer,
+    IOrderEventHandler handler,
+    ILogger<OrderEventsWorker> logger) : BackgroundService
+{
+    // Consume 是同步阻塞的呼叫，丟到背景執行緒才不會擋住主機啟動
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
+        Task.Run(() => ConsumeLoopAsync(stoppingToken), CancellationToken.None);
+
+    private async Task ConsumeLoopAsync(CancellationToken stoppingToken)
     {
-        var cr = consumer.Consume(stoppingToken);
+        consumer.Subscribe("orders");
         try
         {
-            await handler.HandleAsync(cr.Message.Value, stoppingToken);   // 內部以 eventId 去重，並做有限次重試
+            while (true)
+            {
+                var cr = consumer.Consume(stoppingToken);
+                try
+                {
+                    await handler.HandleAsync(cr.Message.Value, stoppingToken);
+                }
+                catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+                {
+                    // 重試後仍失敗：寫進死信 Topic，寫成功才往下提交
+                    logger.LogError(ex, "處理失敗，轉入死信 {Source}", cr.TopicPartitionOffset);
+                    await producer.ProduceAsync("orders.inventory.dlt", ToDeadLetter(cr, ex), stoppingToken);
+                }
+                consumer.Commit(cr);
+            }
         }
-        catch (Exception) when (!stoppingToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
-            // 重試後仍失敗：寫進死信 Topic，寫成功才往下提交，producer 同前一段
-            await producer.ProduceAsync("orders.dlt", cr.Message, stoppingToken);
+            // 正常停機
         }
-        consumer.Commit(cr);
+        finally
+        {
+            consumer.Close();   // 離開 Group，不要只靠 Dispose
+        }
     }
-}
-catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-{
-    // 正常停機
-}
-finally
-{
-    consumer.Close();   // 正常離開 Group，不要只靠 Dispose
+
+    private static Message<string, string> ToDeadLetter(ConsumeResult<string, string> cr, Exception ex)
+    {
+        var headers = new Headers();
+        foreach (var h in cr.Message.Headers.Where(h => !h.Key.StartsWith("dlt-")))
+            headers.Add(h.Key, h.GetValueBytes());
+
+        void Add(string key, string value) => headers.Add(key, Encoding.UTF8.GetBytes(value));
+        Add("dlt-source", $"{cr.Topic}/{cr.Partition.Value}/{cr.Offset.Value}");
+        Add("dlt-error", ex.GetType().Name);   // 只記型別，例外訊息可能帶個資
+        Add("dlt-failed-at", DateTimeOffset.UtcNow.ToString("O"));
+
+        return new() { Key = cr.Message.Key, Value = cr.Message.Value, Headers = headers };
+    }
 }
 ```
 
+- **`Task.Run` 給 .NET 9 以前用**：舊版在第一個 `await` 之前都跑在啟動流程裡，`Consume` 等不到訊息就會卡住整個主機，.NET 10 起整個 `ExecuteAsync` 都在背景跑（[官方說明](https://learn.microsoft.com/dotnet/core/compatibility/extensions/10.0/backgroundservice-executeasync-task)），留著也沒有壞處
+- **停機的順序**：收到 SIGTERM，`stoppingToken` 取消，還在等訊息就直接跳出，正在處理的那筆由 handler 決定跑完或回復交易，沒提交的 Offset 下次重新收到，最後 `Close` 離開 Group
+- **等待時間要夠**：主機最多等 `HostOptions.ShutdownTimeout`（預設 30 秒），容器和 systemd 給的時間要更長，單筆處理時間也要比它短，不然會被強制中斷
+- **沒接住的例外會停掉主機**：連死信都寫不進去時，例外一路往外丟，`BackgroundService` 預設讓整個應用停止，由 systemd 或 K8s 重啟，這比默默停止消費好
+- **固定副本名稱才設 `GroupInstanceId`**：設了 Static Membership，`Close` 之後 Broker 仍會替它保留 Partition，同名的副本回來馬上接手，換了名字就要等 Session Timeout（librdkafka 預設 45 秒），本機實測等了 44 秒，沒設的話 1 秒就由別人接手
+
 > Commit 記的是「讀到哪裡」，不是「哪幾筆成功」，把例外吞掉繼續跑，下一次提交就會蓋過失敗的那筆，訊息等於遺失，反過來完全不處理例外，一筆壞訊息就會讓整個 Partition 一直卡在原地，死信 Topic 是折衷，代價是那筆訊息脫離原本的順序
+
+**死信要有人收**
+
+寫進死信只是把問題移走，沒人處理就等於遺失，只是晚一點，建立這個 Topic 時要一起決定四件事：
+
+- **名稱帶 Group**：同一筆訊息可能只有庫存服務處理失敗，用 `orders.inventory.dlt` 分開，才知道是誰的問題
+- **保留久一點**：預設 7 天就刪，放個連假就沒了，用 `--config retention.ms=2592000000` 設 30 天
+- **有新訊息就告警**：正常應該是零筆，告警送給擁有這個 Consumer 的團隊，從 `dlt-source` 找回原始位置，用 `dlt-error` 分類
+- **修好才重送**：格式錯、程式有 bug 要先修再送，下游暫時故障才能直接重送
+
+重送工具就是另一個 Consumer，做成手動執行的一次性工作，不要常駐，不然壞訊息會在兩個 Topic 之間無限循環：
+
+```cs
+var config = new ConsumerConfig
+{
+    BootstrapServers = "localhost:29092",
+    GroupId = "orders.inventory.dlt-replay",
+    EnableAutoCommit = false,
+    AutoOffsetReset = AutoOffsetReset.Earliest,
+};
+using var consumer = new ConsumerBuilder<string, string>(config).Build();
+consumer.Subscribe("orders.inventory.dlt");
+
+var count = 0;
+while (consumer.Consume(TimeSpan.FromSeconds(15)) is { } cr)   // 15 秒沒有新的就當作讀完
+{
+    await producer.ProduceAsync("orders", cr.Message);         // Key 不變，回到同一個 Partition
+    consumer.Commit(cr);
+    count++;
+}
+consumer.Close();
+Console.WriteLine($"重送 {count} 筆");
+```
+
+送回 `orders` 代表**所有** Group 都會再收到一次，而且它會排在同一筆訂單比較新的事件後面，所以每個下游都要能處理重複和亂序，做不到就讓重送工具直接呼叫庫存服務自己的 handler，不要送回原本的 Topic
 
 **Exactly-once 的真相**
 
@@ -278,6 +368,17 @@ INSERT INTO processed_events (event_id) VALUES ('3f6c...')
 UPDATE inventory SET reserved = reserved + 2 WHERE sku = 'A001';
 COMMIT;
 ```
+
+`eventId` 只擋重複，擋不了亂序，死信重送或上游補送時，`created` 可能排在 `paid` 後面才到，「目前狀態」這種覆寫型的資料，讓事件帶上該訂單遞增的 `version`，只接受比較新的：
+
+```sql
+INSERT INTO order_status (order_id, status, version) VALUES ($1, $2, $3)
+ON CONFLICT (order_id) DO UPDATE
+    SET status = excluded.status, version = excluded.version
+    WHERE order_status.version < excluded.version;   -- 舊事件晚到，影響 0 筆
+```
+
+加總型的資料（扣庫存、累積點數）順序不影響結果，用 `eventId` 去重就夠了，不要拿時間戳判斷新舊，各台機器的時鐘有誤差
 
 ## Where：Replication、ISR 與故障切換
 
@@ -340,7 +441,7 @@ group.protocol=consumer
 
 - **事件是已經發生的事實**：用過去式命名，`OrderCreated`、`PaymentCompleted`，不是 `CreateOrder` 這種命令
 - **Schema 要版本管理**：Schema Registry 搭配 Avro、Protobuf 或 JSON Schema，遵守向後相容，只新增選填欄位、不刪欄位、不改型別
-- **必帶欄位**：`eventId` 給消費端去重，`occurredAt` 記錄時間，`aggregateId` 當 Key 保證順序
+- **必帶欄位**：`eventId` 給消費端去重，`version` 判斷新舊，`occurredAt` 記錄時間，`aggregateId` 當 Key 保證順序
 
 **Outbox Pattern：解決雙寫問題**
 
@@ -349,6 +450,56 @@ group.protocol=consumer
 解法是把業務資料和事件寫在**同一個資料庫交易**裡（`orders` 和 `outbox` 兩張表同生共死），再由 Relay 把 outbox 的事件送進 Kafka，常見做法是 Debezium 透過 CDC 讀 PostgreSQL 的 WAL，Relay 可能重送，所以**消費端仍然必須冪等**
 
 Outbox 在 .NET 和 EF Core 裡怎麼實作，DDD 系列的 [Domain Event 與 Outbox](/posts/ddd-domain-event-outbox/) 有完整的程式碼，這裡不重複
+
+**測試：重複、亂序、舊格式**
+
+冪等寫錯，單元測試看不出來，用 Testcontainers 開真的 Kafka 和 PostgreSQL，故意送錯的順序，容器怎麼啟動和回收可以參考 [Repository 與 EF Core](/posts/ddd-repository-ef-core/)那篇：
+
+```cs
+private readonly KafkaContainer _kafka = new KafkaBuilder("apache/kafka:4.4.0").Build();
+private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("postgres:18").Build();
+
+[Test]
+public async Task Worker_DuplicatedAndOutOfOrder_ShouldKeepLatestStatus()
+{
+    var orderId = Guid.NewGuid();
+    var created = new OrderEvent(Guid.NewGuid(), orderId, Version: 1, "created");
+    var paid = new OrderEvent(Guid.NewGuid(), orderId, Version: 2, "paid");
+    var last = new OrderEvent(Guid.NewGuid(), Guid.NewGuid(), Version: 1, "created");
+
+    // paid 先到、created 晚到、paid 又重複一次，最後放一筆標記
+    foreach (var e in new[] { paid, created, paid, last })
+        await ProduceAsync(key: orderId, e);
+    await _worker.StartAsync(CancellationToken.None);
+
+    // 同一個 Partition 有序，標記處理完就代表前面都處理完了，不用猜要 Sleep 幾秒
+    await WaitUntilAsync(async () => await FindStatusAsync(last.OrderId) is not null);
+    Assert.That(await FindStatusAsync(orderId), Is.EqualTo(("paid", 2)));
+}
+
+// 每發行一版事件格式，就把真實的 JSON 存一份進來，舊的不刪
+[TestCase("""{"eventId":"3f6c0000-0000-0000-0000-000000000001","orderId":"3f6c0000-0000-0000-0000-000000000002","version":1,"status":"created"}""")]
+[TestCase("""{"eventId":"3f6c0000-0000-0000-0000-000000000001","orderId":"3f6c0000-0000-0000-0000-000000000002","version":1,"status":"created","channel":"app"}""")]
+public void OrderEvent_EveryPublishedFormat_ShouldDeserialize(string json)
+{
+    var e = JsonSerializer.Deserialize<OrderEvent>(json, OrderEventHandler.JsonOptions)!;
+    Assert.That(e, Is.EqualTo(new OrderEvent(
+        Guid.Parse("3f6c0000-0000-0000-0000-000000000001"),
+        Guid.Parse("3f6c0000-0000-0000-0000-000000000002"), 1, "created")));
+}
+```
+
+格式測試要搭配嚴格的反序列化設定才有用，`System.Text.Json` 預設不會抱怨缺欄位，上游把 `orderId` 改名成 `id`，舊程式會拿到全是 0 的 GUID 繼續往下寫，打開檢查才會丟 `JsonException`，進死信讓人看到：
+
+```cs
+public static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+{
+    RespectRequiredConstructorParameters = true,   // 缺欄位就丟例外，新增的選填欄位要給預設值
+    RespectNullableAnnotations = true,
+};
+```
+
+多了不認識的欄位則會忽略，這正是「只新增選填欄位」安全的原因，測完可以把 `version` 的條件拿掉再跑一次，確認測試真的會失敗
 
 **日誌收集管線**
 
@@ -366,11 +517,65 @@ Fluent Bit、Vector、Filebeat 這類收集器把日誌送進 Kafka，下游再�
 - **收集方式**：Kafka Exporter 或 JMX Exporter 加 Prometheus，在 Grafana 設告警，細節在 [可觀測性三要素](/posts/observability-otel/)
 - **建議告警**：Consumer Lag、Under-Replicated Partitions、Offline Partitions、Active Controller 數（應恆為 1）、請求延遲
 
+## Where：正式環境的安全設定
+
+Kafka 預設什麼都不擋，下面 Lab 用的 `PLAINTEXT` 沒有加密也沒有身分，任何連得到 Port 的程式都能讀寫、刪除所有 Topic，上正式環境前三件事都要做：
+
+| 機制 | 擋什麼 | 只少了它會怎樣 |
+| --- | --- | --- |
+| TLS | 竊聽、竄改、連到假的 Broker | 事件內容和 SCRAM 交握在網路上看得到 |
+| SASL | 確認連進來的是誰 | 沒有身分，權限無從設起 |
+| ACL | 這個身分能碰哪些 Topic 和 Group | 任何一個帳號外洩就能刪掉全部 |
+
+Broker 端替用戶端開一個 `SASL_SSL` 的 Listener，帳密用 SCRAM，授權交給 KRaft 內建的 `StandardAuthorizer`：
+
+```properties
+# 只列用戶端這一段，INTERNAL 與 CONTROLLER 也要各自設定驗證方式與憑證
+listener.security.protocol.map=CLIENT:SASL_SSL,INTERNAL:SASL_SSL,CONTROLLER:SASL_SSL
+listener.name.client.sasl.enabled.mechanisms=SCRAM-SHA-512
+listener.name.client.scram-sha-512.sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required;
+listener.name.client.ssl.keystore.type=PEM
+listener.name.client.ssl.keystore.location=/etc/kafka/tls/server.pem
+
+authorizer.class.name=org.apache.kafka.metadata.authorizer.StandardAuthorizer
+super.users=User:kafka-admin
+```
+
+```bash
+# admin.properties 放管理者的連線設定，庫存服務只給它需要的權限
+A="--bootstrap-server kafka.internal:9094 --command-config admin.properties"
+kafka-configs.sh $A --alter --entity-type users --entity-name inventory \
+  --add-config 'SCRAM-SHA-512=[password=<從密碼管理工具產生>]'
+kafka-acls.sh $A --add --allow-principal User:inventory --consumer --topic orders --group inventory-service
+kafka-acls.sh $A --add --allow-principal User:inventory --producer --topic orders.inventory.dlt
+```
+
+.NET 端 Consumer 和 Producer 都加上同一組欄位：
+
+```cs
+var client = new ClientConfig
+{
+    BootstrapServers = "kafka.internal:9094",
+    SecurityProtocol = SecurityProtocol.SaslSsl,
+    SslCaLocation = "/etc/ssl/certs/kafka-ca.crt",      // 公開 CA 簽的憑證可以不設
+    SaslMechanism = SaslMechanism.ScramSha512,
+    SaslUsername = "inventory",
+    SaslPassword = builder.Configuration["Kafka:Password"],   // 不要寫進 appsettings.json
+};
+var consumerConfig = new ConsumerConfig(client) { GroupId = "inventory-service" };
+```
+
+設了 `authorizer.class.name` 之後，沒有 ACL 的資源預設一律拒絕，所以要先建好 ACL 再切換用戶端，實測時密碼錯會在 `SetErrorHandler` 收到 `Local_Authentication`，但送訊息的程式只會等到逾時，所以一定要接這個 handler 寫日誌，密碼對而沒有 ACL 則是 `TopicAuthorizationFailed` 或 `GroupAuthorizationFailed`，看錯誤碼就知道缺哪一層
+
+> Broker 之間和 Controller 的 Listener 也要一起換掉，並把 Broker 的身分放進 `super.users`，只留一個 `PLAINTEXT` 就等於留了後門，完整步驟見官方的 [SASL](https://kafka.apache.org/44/security/authentication-using-sasl/) 與 [ACL](https://kafka.apache.org/43/security/authorization-and-acls/) 文件，代管服務支援的驗證方式不一定有 SCRAM，以各家文件為準，密碼放哪裡見[機密管理](/posts/secrets-management/)
+
 ## Lab：三節點 KRaft 叢集與故障演練
 
 在裝好 Docker 與 Compose 的 Ubuntu 24.04 上，用官方 `apache/kafka` 映像檔建 Combined 模式的三節點叢集，觀察 Partition 分配、Rebalance、Lag 與節點故障時的 ISR 變化，Docker 基礎見 [Docker 容器化實戰](/posts/docker-containerization/)
 
 **Step 1：compose.yaml**
+
+> 這份設定全部是 `PLAINTEXT`，只能用在本機 Lab，Port 也刻意只綁 `127.0.0.1`，不要搬到正式環境
 
 ```yaml
 x-kafka-env: &kafka-env
@@ -543,12 +748,14 @@ docker compose down -v
 
 - 6 個 Partition 的 Topic，同一 Group 起了 8 個 Consumer，實際有幾個在工作？要提升並行度該怎麼做？有什麼副作用？
 - RF=3、`min.insync.replicas=2`、`acks=all`，同時壞兩台 Broker 會怎樣？為什麼這是刻意的設計？
+- 三個下游、每天兩萬筆事件、不需要重播，你會選哪一種做法？什麼條件改變時才換成 Kafka？
 - Kafka 支援 Exactly-once，為什麼 Consumer 處理完呼叫外部支付 API 仍可能重複扣款？該怎麼設計？
 
 **技能**
 
 - 在 Lab 叢集把某個 Consumer 的處理時間拉長，觀察 `max.poll.interval.ms` 逾時造成的 Rebalance，再用調小 `max.poll.records` 或把重度處理移出 poll 迴圈消除它
 - 做一個 Outbox 原型：同一個交易寫業務表和 outbox 表，Relay 把事件送進 Kafka，消費端用 `eventId` 去重
+- 送一筆格式錯誤的事件進 `orders`，確認它進了死信、後面的訊息照常處理，修好程式後用重送工具補回來
 
 **情境**
 
@@ -556,9 +763,10 @@ docker compose down -v
 
 ## 重點整理
 
+- **選型**：先問需不需要重播和多方訂閱，不需要就用 Outbox 加輪詢或雲端訊息服務，要 Kafka 先看代管
 - **架構**：新叢集一律 KRaft，生產環境 Controller 與 Broker 分開，Controller 3 或 5 台分散故障域，舊 ZooKeeper 叢集先在 3.x 遷移再升 4.x
-- **可靠性**：RF=3、`min.insync.replicas=2`、`acks=all`、冪等 Producer，unclean leader election 保持關閉，預設 At-least-once 加冪等消費，跨系統一致性用 Outbox
-- **擴展與維運**：依 Key 分區保序，Partition 數建立時預留，用 Cooperative 或 KIP-848 協定減少 Rebalance 衝擊，Consumer Lag 和 Under-Replicated Partitions 納入告警
+- **可靠性**：RF=3、`min.insync.replicas=2`、`acks=all`、冪等 Producer，unclean leader election 保持關閉，預設 At-least-once 加冪等消費，跨系統一致性用 Outbox，死信要有告警和重送流程，重複與亂序寫成測試
+- **擴展與維運**：依 Key 分區保序，Partition 數建立時預留，用 Cooperative 或 KIP-848 協定減少 Rebalance 衝擊，Consumer Lag 和 Under-Replicated Partitions 納入告警，正式環境一定要開 TLS、SASL 與 ACL
 
 參考：[Apache Kafka 官方文件](https://kafka.apache.org/documentation/)、[KIP-500](https://cwiki.apache.org/confluence/display/KAFKA/KIP-500%3A+Replace+ZooKeeper+with+a+Self-Managed+Metadata+Quorum)、[KIP-848](https://cwiki.apache.org/confluence/display/KAFKA/KIP-848%3A+The+Next+Generation+of+the+Consumer+Rebalance+Protocol)、[confluent-kafka-dotnet](https://github.com/confluentinc/confluent-kafka-dotnet)
 

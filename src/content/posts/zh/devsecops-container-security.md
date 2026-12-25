@@ -1,14 +1,14 @@
 ---
-title: DevSecOps 應用與容器安全：SAST、DAST、Non-root 容器與 Trivy
-description: "把安全檢查搬到每天用的流程裡：SAST、DAST、SCA、Secret 與 IaC 掃描各抓什麼、怎麼設計不會什麼都擋的 Quality Gate，容器的 Non-root、Capabilities、唯讀檔案系統與 Kubernetes securityContext，最後用 Trivy、SBOM 與 cosign 收尾，附 .NET 映像檔寫法與一個把錯誤示範映像檔強化到可上線的 Lab"
+title: DevSecOps 應用與容器安全：SAST、越權測試、容器強化與簽章驗證
+description: "掃描工具抓不到「A 會員看到 B 會員的訂單」，要怎麼用測試守住？映像檔簽了章，叢集怎麼真的拒絕沒簽的？這篇把安全檢查搬進每天的流程：SAST、DAST、SCA、Secret 與 IaC 掃描的分工、不會什麼都擋的 Quality Gate、ASP.NET Core 的越權整合測試、Non-root 容器與 securityContext，到 Trivy、SBOM、cosign 與 Kyverno 部署時驗簽，附把錯誤示範映像檔強化到可上線的 Lab"
 pubDate: 2026-11-06
 tags: [devsecops, container, trivy, security]
 series: architect-handbook
 draft: true
-seriesOrder: 14
+seriesOrder: 21
 ---
 
-傳統做法是上線前找資安團隊做一次滲透測試，結果往往是問題發現得太晚、修改成本極高、報告一次丟出上百項，最後變成「先上線再說」，Henry 看過最慘的一次是上線前一天才發現基底映像檔是 root 執行加上舊版 OpenSSL，DevSecOps 的核心就是把檢查拆小、自動化，放進開發者已經在用的流程，**越早發現，修復成本越低**，上一篇 [系統與網路安全](/posts/security-oauth-vault/) 談身分、憑證與機密，這篇談應用程式與容器這兩道防線
+傳統做法是上線前找資安團隊做一次滲透測試，結果往往是問題發現得太晚、修改成本極高、報告一次丟出上百項，最後變成「先上線再說」，Henry 看過最慘的一次是上線前一天才發現基底映像檔是 root 執行加上舊版 OpenSSL，DevSecOps 的核心就是把檢查拆小、自動化，放進開發者已經在用的流程，**越早發現，修復成本越低**，前面三篇處理了[身分與授權](/posts/security-oauth-vault/)、[憑證](/posts/cert-automation/)與[機密](/posts/secrets-management/)，這篇談應用程式與容器這兩道防線
 
 ## What：Shift-Left，每一關放什麼檢查
 
@@ -52,17 +52,6 @@ pipx run semgrep scan --config p/default --error .
 
 # 在 CI 中只掃 PR 變更的部分（需登入 Semgrep 平台時使用 semgrep ci）
 semgrep ci
-```
-
-自訂規則同樣簡單，以下規則禁止 `subprocess` 使用 `shell=True`：
-
-```yaml
-rules:
-  - id: python-subprocess-shell-true
-    languages: [python]
-    severity: ERROR
-    message: 避免 subprocess 使用 shell=True，可能導致命令注入
-    pattern: subprocess.$FUNC(..., shell=True, ...)
 ```
 
 SAST 有三個極限：
@@ -115,6 +104,101 @@ DAST 的極限也三條：覆蓋率取決於爬蟲（需要登入的頁面、SPA
 | 誤報率 | 較高 | 較低（看到的通常是真的可利用） |
 | 受程式語言限制 | 是 | 否 |
 
+## How：用測試守住越權存取
+
+前面兩種掃描都不知道訂單 2 屬於誰，能守住這件事的只有你自己寫的測試，做法是準備兩個使用者、各自一筆資料，用 A 的身分去拿 B 的，用 `Microsoft.AspNetCore.Mvc.Testing` 寫成整合測試之後，每個 PR 都會跑（以下省略 `using`）：
+
+```cs
+// OrderAccessTests.cs（xUnit）
+public class OrderAccessTests(OrdersApiFactory api) : IClassFixture<OrdersApiFactory>
+{
+    // 訂單 1 屬於 alice，訂單 2 屬於 bob
+    [Theory]
+    [InlineData("alice", 1, HttpStatusCode.OK)]
+    [InlineData("alice", 2, HttpStatusCode.NotFound)]
+    [InlineData("alice", 999, HttpStatusCode.NotFound)]
+    public async Task 只能讀到自己的訂單(string user, int orderId, HttpStatusCode expected)
+    {
+        var response = await api.ClientFor(user).GetAsync($"/orders/{orderId}");
+
+        Assert.Equal(expected, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task 沒帶Token回401() =>
+        Assert.Equal(HttpStatusCode.Unauthorized, (await api.CreateClient().GetAsync("/orders/1")).StatusCode);
+
+    [Fact]
+    public async Task 給別的服務的Token回401() =>
+        Assert.Equal(HttpStatusCode.Unauthorized, (await api.ClientFor("alice", "billing-api").GetAsync("/orders/1")).StatusCode);
+
+    // 清單：新增帶 ID 的端點卻沒有補越權測試時，這個測試會失敗
+    [Fact]
+    public void 帶ID的端點都列入越權測試()
+    {
+        string[] covered = ["GET /orders/{id:int}"];
+
+        var actual = api.Services.GetRequiredService<EndpointDataSource>().Endpoints
+            .OfType<RouteEndpoint>()
+            .Where(e => e.RoutePattern.Parameters.Any(p => p.Name.EndsWith("id", StringComparison.OrdinalIgnoreCase)))
+            .Select(e => $"{e.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods[0]} {e.RoutePattern.RawText}");
+
+        Assert.Equal(covered.Order(), actual.Order());
+    }
+}
+```
+
+最後一個測試最值得抄，它把所有路由參數名稱以 `id` 結尾的端點列出來，和清單比對，有人加了 `DELETE /orders/{id}` 卻沒有補越權測試，CI 就會失敗，不必靠 Code Review 的人記得問，把資料層的擁有者條件拿掉再跑一次，會看到這樣的結果：
+
+```text
+Failed OrderAccessTests.只能讀到自己的訂單(user: "alice", orderId: 2, expected: NotFound)
+  Expected: NotFound
+  Actual:   OK
+```
+
+測試用的 Token 由測試自己簽發，不必啟動身分服務，只換掉公鑰的來源，`aud`、`iss`、演算法與權限檢查走的都是正式程式碼，不要為了方便把整個驗證換成假的，那樣就測不到「別的服務的 Token 也能用」：
+
+```cs
+// OrdersApiFactory.cs
+public class OrdersApiFactory : WebApplicationFactory<Program>
+{
+    private static readonly RsaSecurityKey Key = new(RSA.Create(2048));
+
+    // 只換掉公鑰來源，aud、iss、演算法與權限檢查都走正式的程式碼
+    protected override void ConfigureWebHost(IWebHostBuilder builder) =>
+        builder.ConfigureServices(services => services.PostConfigure<JwtBearerOptions>(
+            JwtBearerDefaults.AuthenticationScheme, o =>
+            {
+                var config = new OpenIdConnectConfiguration { Issuer = "https://test-idp" };
+                config.SigningKeys.Add(Key);
+                o.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(config);
+            }));
+
+    public HttpClient ClientFor(string userId, string audience = "orders-api")
+    {
+        var token = new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = "https://test-idp",
+            Audience = audience,
+            Claims = new Dictionary<string, object> { ["sub"] = userId },
+            Expires = DateTime.UtcNow.AddMinutes(5),
+            SigningCredentials = new SigningCredentials(Key, SecurityAlgorithms.RsaSha256),
+        });
+        var client = CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return client;
+    }
+}
+```
+
+被測的端點把擁有者放進查詢條件，寫法見[登入與授權](/posts/security-oauth-vault/)，要補哪些端點，照這個順序排：
+
+1. **網址或本文帶 ID 的讀取與修改**：訂單、發票、檔案下載，修改與刪除常常比讀取更少人檢查
+2. **列表與匯出**：確認回傳的每一筆都屬於自己，查詢參數帶別人的 `customerId` 也一樣
+3. **巢狀資源**：`/customers/1/orders/2` 要確認訂單 2 真的屬於客戶 1，兩個 ID 分開檢查是不夠的
+
+回 404 而不是 403，是因為 403 等於告訴對方「這筆存在，只是你不能看」，如果是同公司的內部系統，告訴使用者該找誰申請權限反而有用，回 403 也合理，重點是全站一致
+
 ## How：SCA、Secret、IaC 掃描與 Quality Gate
 
 **SCA**：現代應用大部分程式碼來自開源套件，SCA 比對 lockfile 與漏洞資料庫，找出有已知 CVE 的套件版本，.NET 專案內建就有一條路可以走：
@@ -126,7 +210,7 @@ trivy fs --scanners vuln --severity HIGH,CRITICAL .     # 掃描專案中的 loc
 
 .NET 專案預設不會產生 lockfile，而 Trivy 不讀 `.csproj`，要先在專案設定 `RestorePackagesWithLockFile` 為 `true` 並提交 `packages.lock.json`，否則掃出來是空的，不代表沒有漏洞
 
-搭配 Dependabot 或 Renovate 自動發 PR 升級套件，讓修補變成日常小事，優先處理「有修補版本」且「程式真的有呼叫到」的漏洞（部分商業工具提供可達性分析）
+搭配 Dependabot 或 Renovate 自動發 PR 升級套件，讓修補變成日常小事，優先處理「有修補版本」且「程式真的有呼叫到」的漏洞（部分商業工具提供可達性分析），npm 這一側的 lockfile、安裝腳本與升級節奏，見[套件管理器](/posts/package-manager/)的供應鏈安全一節
 
 **Secret 掃描**：金鑰外洩是最便宜的攻擊入口，以下用 gitleaks 示範，它已宣布功能凍結、之後只發安全修補，作者轉向開發 Betterleaks，新導入時可以一併評估
 
@@ -158,7 +242,7 @@ checkov -d ./infra          # 另一個常用的 IaC 政策掃描工具
 
 常見發現：Security Group 對 `0.0.0.0/0` 開放 22 Port、物件儲存桶公開、資料庫未加密、Dockerfile 以 root 執行
 
-OWASP Top 10 是業界最常引用的 Web 應用風險分類，2025 版新增「軟體供應鏈失效」類別，涵蓋並擴大了過去的「易受攻擊與過時的元件」，下表節選與本文工具有關的六類，其餘四類（Insecure Design、Software or Data Integrity Failures、Security Logging and Alerting Failures、Mishandling of Exceptional Conditions）多半要靠設計與維運，掃描工具幫不上太多忙：
+OWASP Top 10 是業界最常引用的 Web 應用風險分類，2025 版新增「軟體供應鏈失效」類別，涵蓋並擴大了過去的「易受攻擊與過時的元件」，下表節選與本文工具有關的六類，其餘四類（Insecure Design、Software or Data Integrity Failures、Security Logging and Alerting Failures、Mishandling of Exceptional Conditions）多半要靠設計與維運，掃描工具幫不上太多忙，其中 XSS 在前端怎麼擋，見 [XSS 與內容安全政策](/posts/xss-csp/)：
 
 | 風險類別 | 典型例子 | 主要防線 |
 | --- | --- | --- |
@@ -450,7 +534,59 @@ cosign verify registry.example.com/api@sha256:<digest> \
 
 > 簽 digest，不要簽 tag，Tag 是可以被重新指向的標籤，`api:1.4.2` 今天和明天可能是不同的映像檔，`@sha256:...` 才是內容的指紋，部署清單也應該固定使用 digest
 
-部署端可用 Kyverno 的 `ImageValidatingPolicy`（舊教學裡 `ClusterPolicy` 的 `verifyImages` 規則自 1.17 起淘汰，1.20 已移除）、Sigstore policy-controller 或 OPA Gatekeeper 驗證簽章，確保叢集只執行「掃過、簽過、由可信 Pipeline 產出」的映像檔
+## How：部署時驗簽，沒簽的就進不來
+
+CI 簽了章卻沒有人驗，等於沒簽，任何拿得到部署權限的人還是能手動跑一個來路不明的映像檔，驗證要放在 Kubernetes 的准入控制，以 Kyverno 的 `ImageValidatingPolicy` 為例，條件和上面的 `cosign verify` 完全對應：
+
+```yaml
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
+metadata:
+  name: require-signed-images
+spec:
+  validationActions: [Audit]        # 觀察一段時間後改成 Deny
+  failurePolicy: Ignore             # 改成 Deny 時一併改成 Fail
+  webhookConfiguration:
+    timeoutSeconds: 15              # 驗簽要連 Registry，預設的逾時偏短
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ['']
+        apiVersions: ['v1']
+        operations: ['CREATE', 'UPDATE']
+        resources: ['pods']
+  matchImageReferences:
+    - glob: 'registry.example.com/*'   # 只管自家的映像檔
+  attestors:
+    - name: cosign
+      cosign:
+        keyless:
+          identities:
+            - subject: https://github.com/acme/api/.github/workflows/release.yml@refs/heads/main
+              issuer: https://token.actions.githubusercontent.com
+        ctlog:
+          url: https://rekor.sigstore.dev
+  validations:
+    - expression: >-
+        images.containers.map(image, verifyImageSignatures(image, [attestors.cosign])).all(e, e > 0)
+      message: 映像檔沒有由 release.yml 在 main 分支簽章
+```
+
+這種資源在 Kyverno 1.20 已是 `v1` 穩定版，舊教學裡 `ClusterPolicy` 的 `verifyImages` 規則自 1.17 起淘汰，1.20 已移除，不要照抄，另外兩個選擇是 Sigstore policy-controller（只做驗簽，元件最少）與 OPA Gatekeeper（驗簽要另外接外部服務），已經用 Kyverno 管 `latest` 標籤或 resources 的團隊，直接加這一條最省事
+
+**導入順序**，一開始就設成拒絕，會連自己都部署不了：
+
+1. 先用 `Audit`，跑一到兩週，`kubectl get policyreport -A` 列出所有不合格的工作負載
+2. 把清單裡自家的映像檔補上簽章，第三方的映像檔先不要放進 `matchImageReferences`，它們不是你的 CI 簽的
+3. 改成 `Deny`，`failurePolicy` 一起改成 `Fail`，並把 Kyverno 的 Admission Controller 開到多個副本，它停擺時整個叢集就沒辦法建立 Pod
+4. 拿一個沒簽過的映像檔手動部署一次，確認真的被拒絕，再把這個動作排進定期檢查
+
+幾個會踩到的地方：
+
+- **別家 Registry 會直接放行**：不符合 `matchImageReferences` 的映像檔根本不會被檢查，要再加一條「只准從這幾個 Registry 拉映像檔」的政策，這條驗簽才有意義
+- **私有 Registry**：Kyverno 不會讀 Pod 的 `imagePullSecrets`，要把憑證放在它自己的 Namespace，再寫進 `spec.credentials.secrets`
+- **init container**：`images.containers` 只包含一般容器，init container 在 `images.initContainers`，要另外寫一條驗證
+- **緊急放行**：事先決定誰可以開例外、多久自動到期，否則第一次半夜出事時，有人會直接把整條政策刪掉
+- **簽章不代表安全**：它只證明「這是我們的 CI 產出的」，有漏洞的映像檔一樣簽得過，掃描的關卡還是要在簽章之前
 
 ## Lab：把錯誤示範的映像檔強化到可上線
 
@@ -672,9 +808,11 @@ cd ~ && rm -rf ~/devsecops-lab
 - SAST 與 DAST 各自「看不到」哪些類型的問題？為什麼越權存取（Broken Access Control）對兩者都很困難？
 - 一個映像檔在 Dockerfile 中寫了 `USER app`，部署到設定 `runAsNonRoot: true` 的 Kubernetes 時啟動失敗，原因是什麼？如何修正？
 - 為什麼掛載 `/var/run/docker.sock` 等同於給容器主機的 root 權限？請描述攻擊者可能的利用步驟
+- `cosign verify` 只比對 Repo、不指定 workflow 與分支，會放行哪些你不想要的映像檔？
 
 **技能**
 
+- 列出你手上一個 API 所有帶 ID 的端點，替其中一個補上「用別人的帳號去讀」的整合測試，再故意拿掉擁有者條件，確認測試真的會失敗
 - 為你團隊的一個服務撰寫 Dockerfile，要求通過 `trivy config` 無 HIGH 以上的發現，並能以 `--read-only --cap-drop ALL --security-opt no-new-privileges:true` 正常運作
 - 在測試叢集建立一個 Namespace，先以 `warn` 模式套用 Restricted 標準，記錄既有 Deployment 的違規項目，逐一修正後切換到 `enforce`
 
@@ -685,9 +823,10 @@ cd ~ && rm -rf ~/devsecops-lab
 ## 重點整理
 
 - **掃描**：SAST、DAST、SCA、Secret、IaC 各有盲點，依 Pipeline 階段分層部署，越早發現越便宜，Quality Gate 只擋「新增、可修補的 HIGH 與 CRITICAL」與所有 Secret，其餘以時限追蹤，每一筆例外都要有理由、批准者與到期日
+- **越權**：掃描工具看不懂資料屬於誰，用兩個使用者的整合測試守住每個帶 ID 的端點，再用清單測試防止漏補
 - **容器**：映像檔用最小化基底、數字 UID 的非 root 使用者，`.dockerignore` 排除 Secret，Build 期憑證用 `--mount=type=secret`，執行期 `--cap-drop ALL`、`no-new-privileges`、唯讀根目錄加 tmpfs，保留預設 seccomp 與 AppArmor，絕不 `--privileged`、絕不掛載 `docker.sock`，Kubernetes 用 `securityContext` 套用相同原則，Namespace 以 Pod Security Admission 強制 Restricted
-- **供應鏈**：Trivy 掃描加 SBOM 加 cosign 簽章 digest，部署時以政策引擎驗證，只讓可信 Pipeline 產出的映像檔上線，CI 中的第三方 Action 與工具映像檔一律固定版本
+- **供應鏈**：Trivy 掃描加 SBOM 加 cosign 簽章 digest，部署時以 Kyverno 這類政策引擎驗證，先 `Audit` 再 `Deny`，CI 中的第三方 Action 與工具映像檔一律固定版本
 
-參考：[OWASP Top 10](https://owasp.org/www-project-top-ten/)、[OWASP Docker Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html)、[OWASP ZAP Baseline Scan](https://www.zaproxy.org/docs/docker/baseline-scan/)、[Semgrep](https://semgrep.dev/docs/)、[gitleaks](https://github.com/gitleaks/gitleaks)、[Trivy](https://trivy.dev/)、[Docker Engine Security](https://docs.docker.com/engine/security/)、[Kubernetes Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/)、[Sigstore](https://docs.sigstore.dev/)
+參考：[OWASP Top 10](https://owasp.org/www-project-top-ten/)、[OWASP Docker Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html)、[OWASP ZAP Baseline Scan](https://www.zaproxy.org/docs/docker/baseline-scan/)、[ASP.NET Core 整合測試](https://learn.microsoft.com/en-us/aspnet/core/test/integration-tests)、[Semgrep](https://semgrep.dev/docs/)、[gitleaks](https://github.com/gitleaks/gitleaks)、[Trivy](https://trivy.dev/)、[Docker Engine Security](https://docs.docker.com/engine/security/)、[Kubernetes Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/)、[Sigstore](https://docs.sigstore.dev/)、[Kyverno ImageValidatingPolicy](https://kyverno.io/docs/policy-types/image-validating-policy/)
 
-安全與維運都補齊之後，最後兩篇回到程式與架構本身，[下一篇](/posts/software-architecture-patterns/)談軟體架構與設計模式
+安全這一段到這裡告一段落，接下來三篇回到程式與架構本身，[下一篇](/posts/software-architecture-patterns/)談應用程式內部怎麼分層，再往後是服務韌性與單體拆分

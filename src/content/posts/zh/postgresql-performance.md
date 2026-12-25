@@ -1,30 +1,43 @@
 ---
-title: PostgreSQL 效能調優與連線管理：EXPLAIN、索引、PgBouncer 與分區表
-description: "查詢為什麼慢、連線為什麼爆、表為什麼大到難維護，這篇用量測、解讀、修正、驗證的循環，拆解 EXPLAIN (ANALYZE, BUFFERS) 的讀法、B-Tree 與 GIN 與 GiST 與 BRIN 的選擇、pg_stat_statements、PgBouncer 的 Transaction 模式陷阱，以及分區表的裁剪與歸檔"
+title: PostgreSQL 效能調優：EXPLAIN、索引與 EF Core 慢查詢
+description: "查詢為什麼慢、該加索引還是改寫 SQL、慢 SQL 是哪段 C# 產生的，這篇用量測、解讀、修正、驗證的循環，拆解 EXPLAIN (ANALYZE, BUFFERS) 的讀法、B-Tree 與 GIN 與 GiST 與 BRIN 的選擇、pg_stat_statements，再用三個前後對照處理 EF Core 的查詢標籤、N+1 與深頁分頁"
 pubDate: 2026-11-06
 tags: [postgresql, database, performance, devops]
 series: architect-handbook
 draft: true
-seriesOrder: 8
+seriesOrder: 9
 ---
 
-「資料庫好慢」是最模糊的抱怨，慢在 CPU、磁碟、鎖等待，還是連線池滿了在排隊，Henry 看過太多人沒量測就先去調參數，最後只是把問題換個地方出現，這篇走一條固定的路：**量測、解讀、修正、驗證**
+「資料庫好慢」是最模糊的抱怨，慢在 CPU、磁碟、鎖等待，還是連線池滿了在排隊，Henry 看過太多人沒量測就先去調參數，最後只是把問題換個地方出現，這篇走一條固定的路：**量測、解讀、修正、驗證**，處理的是「執行起來就慢」的查詢，連線和表太大的問題在 [連線池與分區表](/posts/postgresql-connections-partitioning/)，等鎖的問題在 [鎖與線上變更 Schema](/posts/postgresql-locks-online-ddl/)
 
-文中範例以 PostgreSQL 17（Ubuntu 24.04 + PGDG 官方套件庫）為主，和 16、18 有差異的地方會另外標註
+文中範例以 PostgreSQL 17（Ubuntu 24.04 + PGDG 官方套件庫）為主，和 16、18 有差異的地方會另外標註，跑在容器或代管服務上，設定檔路徑與裝擴充的方式不同，見 [環境對照表](/posts/postgresql-memory-tuning/)
 
 ## What：調優的思考框架
 
-先量測（`pg_stat_statements` 找出最耗時的 SQL），再解讀（`EXPLAIN (ANALYZE, BUFFERS)`），再修正（索引、改寫 SQL、更新統計、調整參數），最後用同一份 SQL 再跑一次 EXPLAIN 比對，然後回到第一步
+先確認不是在等鎖（下面第一段 SQL），再量測（`pg_stat_statements` 找出最耗時的 SQL），再解讀（`EXPLAIN (ANALYZE, BUFFERS)`），再修正（索引、改寫 SQL、更新統計、調整參數），最後用同一份 SQL 再跑一次 EXPLAIN 比對，然後回到第一步
 
 | 優先順序 | 手段 | 說明 |
 | --- | --- | --- |
 | 1 | 改寫 SQL、補上正確索引 | 投資報酬率最高，常有數十到數百倍的改善 |
 | 2 | 更新統計資訊 | 讓規劃器做出正確選擇（`ANALYZE`、`CREATE STATISTICS`） |
-| 3 | 連線池 | 解決連線風暴與大量短連線的開銷 |
+| 3 | 連線池 | 解決連線風暴與大量短連線的開銷，見 [連線池與分區表](/posts/postgresql-connections-partitioning/) |
 | 4 | 參數調整 | `work_mem`、`random_page_cost` 等，細節見 [記憶體調優](/posts/postgresql-memory-tuning/) |
-| 5 | 架構調整 | 分區表、讀寫分離（見 [高可用與災難復原](/posts/postgresql-ha-dr/)）、快取 |
+| 5 | 架構調整 | [分區表](/posts/postgresql-connections-partitioning/)、[讀寫分離](/posts/postgresql-ha-dr/)、快取 |
 
 > 優化的對象是「總耗時」最高的 SQL，不是「單次最慢」的 SQL，一支每次 2ms、每天被呼叫一千萬次的查詢，比一支每次 10 秒、每天跑一次的報表更值得優化
+
+**先排除等鎖**
+
+EXPLAIN 很快、線上卻很慢，多半不是執行慢，是在等別人放鎖，事故當下先跑這支，有結果就不要往下加索引：
+
+```sql
+SELECT pid, pg_blocking_pids(pid) AS blocked_by, state,
+       now() - xact_start AS xact_age, left(query, 60) AS query
+FROM pg_stat_activity
+WHERE cardinality(pg_blocking_pids(pid)) > 0;
+```
+
+`blocked_by` 是擋住它的行程，怎麼往上找到源頭、怎麼解除，見 [鎖與線上變更 Schema](/posts/postgresql-locks-online-ddl/)
 
 ## How：讀懂 EXPLAIN (ANALYZE, BUFFERS)
 
@@ -256,7 +269,7 @@ CREATE INDEX idx_logs_created_brin ON access_logs USING brin (created_at);
 -- 線上建立索引，不鎖住寫入（不能放在交易區塊中）
 CREATE INDEX CONCURRENTLY idx_orders_status ON orders (status);
 
--- 建立失敗會留下 INVALID 索引，必須刪掉重建
+-- 建立失敗會留下 INVALID 索引，必須刪掉重建，IF NOT EXISTS 會把它當成已存在而跳過
 SELECT indexrelid::regclass FROM pg_index WHERE NOT indisvalid;
 
 -- 線上重建膨脹的索引（12+）
@@ -331,172 +344,119 @@ sudo tail -f /var/log/postgresql/postgresql-17-main.log
 
 .NET 端如果已經接了 OpenTelemetry，Npgsql 的追蹤能把「哪個 API 呼叫了哪支 SQL」對起來，和 `pg_stat_statements` 互補，見 [可觀測性三要素](/posts/observability-otel/)
 
-## How：連線管理與 PgBouncer
+## How：從慢 SQL 找回 EF Core
 
-PostgreSQL 是 **Process-per-Connection**：每條連線都由 postmaster `fork()` 出一個獨立的 backend 行程，每個行程有自己的記憶體（包含 `work_mem` 等執行期配置），連線越多，記憶體與 Context Switch 成本越高，建立連線本身又要 fork、SCRAM 認證，可能還有 TLS 握手，短連線應用會把大量時間花在連線而不是查詢，連線數遠超過 CPU 核心數時，吞吐量不升反降
+找到總耗時最高的 SQL 之後，下一個問題是它是哪段 C# 產生的，而且很多時候該改的是 LINQ，不是再加一個索引，下面三個對照用 EF Core 10 與 Npgsql 對 Lab 的 200 萬筆 `orders` 實跑，並先建好 `(status, created_at DESC, id DESC)` 的索引，也就是說，**改寫前就已經有對的索引了**
 
-PgBouncer 擋在中間：應用層數百到數千條客戶端連線進來，後面實際只維持 `default_pool_size` 條伺服器連線
-
-| 模式 | 伺服器連線何時歸還連線池 | 重用率 | 相容性 |
-| --- | --- | --- | --- |
-| **session** | 客戶端斷線時 | 低（只省建立連線的成本） | 完全相容 |
-| **transaction** | 每個交易結束時 | 高，生產環境最常用 | Session 層級的狀態會失效 |
-| **statement** | 每個 SQL 結束時 | 最高 | 不允許多語句交易，僅適合極特殊場景 |
-
-Transaction 模式下，同一個客戶端的兩個交易**可能落在不同的後端連線**，任何「跨交易的 Session 狀態」都不可靠：
-
-| 功能 | Transaction 模式下的行為 | 替代方案 |
-| --- | --- | --- |
-| `SET search_path` / `SET timezone`（Session 層級） | 殘留給下一個使用該連線的客戶端，或在下個交易消失 | 交易內用 `SET LOCAL`，或 `ALTER ROLE ... SET` 設成角色預設值 |
-| `LISTEN` / `NOTIFY` 的接收端 | 無法可靠接收 | LISTEN 端改直連 PostgreSQL 或另開 Session 模式的連線池 |
-| Session 層級 Advisory Lock | 鎖綁在不確定的後端連線上 | 改用 `pg_advisory_xact_lock` |
-| `WITH HOLD` 游標 | 不支援 | 交易內用一般游標 |
-| 暫存表 | 跨交易時可能找不到 | 同一個交易內建立、使用並刪除 |
-| SQL 層級 `PREPARE` / `EXECUTE` | 不支援 | 用驅動程式的協定層級 Prepared Statement |
-
-> PgBouncer 1.21 起 Transaction 模式支援「協定層級」的 Prepared Statement（多數驅動使用的方式），需要把 `max_prepared_statements` 設成大於 0（1.21 到 1.23 預設 0，1.24 起預設 200），SQL 指令層級的 `PREPARE` 仍不支援
-
-.NET 的坑在這裡：Npgsql 預設就有自己的連線池，前面再接 PgBouncer 的 Transaction 模式時，必須加上 `No Reset On Close=true`，關掉 Npgsql 重用連線時送出的 `DISCARD ALL`，應用端的池子也可以設小一點，避免兩層都在排隊卻找不到瓶頸，自動 Prepare 則預設關閉（`Max Auto Prepare` 為 0），要啟用得先確認 PgBouncer 的 `max_prepared_statements` 大於 0
+**對照一：看不出來源的 SQL，改成帶標籤的 SQL**
 
 ```cs
-// 應用端連線池設小，真正的上限交給 PgBouncer
-var cs = "Host=pgbouncer;Port=6432;Database=appdb;Username=app;Password=...;"
-       + "Maximum Pool Size=20;Minimum Pool Size=0;No Reset On Close=true";
+// 前：日誌裡只有一段 SELECT ... FROM orders，十個地方都可能產生它
+var rows = await db.Orders
+    .Where(o => o.Status == "paid" && o.CreatedAt >= since)
+    .OrderByDescending(o => o.CreatedAt).Take(50).ToListAsync();
+
+// 後：標上來源，並且只取畫面要的欄位
+var rows = await db.Orders
+    .TagWith("OrderList.GetRecentPaid")
+    .Where(o => o.Status == "paid" && o.CreatedAt >= since)
+    .OrderByDescending(o => o.CreatedAt).Take(50)
+    .Select(o => new { o.Id, o.Amount, o.CreatedAt })
+    .ToListAsync();
 ```
 
-`pgbouncer.ini` 的生產級範例：
+```sql
+-- OrderList.GetRecentPaid
+
+SELECT o.id AS "Id", o.amount AS "Amount", o.created_at AS "CreatedAt"
+FROM orders AS o
+WHERE o.status = 'paid' AND o.created_at >= @since
+ORDER BY o.created_at DESC
+LIMIT @p
+```
+
+想省事可以改用 `TagWithCallSite()`，它會自動寫上檔名與行號，標籤在 `pg_stat_activity`、慢查詢日誌和 `auto_explain` 都看得到，**但不要指望 `pg_stat_statements`**：同一份程式在 PostgreSQL 17 會留下開頭的註解，在 18 就只剩去掉註解的 SQL，而且結構相同、標籤不同的查詢會併成一筆，要靠 `queryid` 把兩邊接起來：
 
 ```ini
-[databases]
-; 客戶端連到 PgBouncer 的 appdb，實際轉給本機 PostgreSQL 的 appdb
-appdb = host=127.0.0.1 port=5432 dbname=appdb
-
-[pgbouncer]
-listen_addr = 0.0.0.0
-listen_port = 6432
-auth_type = scram-sha-256
-auth_file = /etc/pgbouncer/userlist.txt
-
-pool_mode = transaction
-; 註解要自成一行，PgBouncer 不支援行尾註解，會把它當成設定值而啟動失敗
-; 最多接受多少條客戶端連線
-max_client_conn = 1000
-; 每個「資料庫加使用者」組合的伺服器連線數
-default_pool_size = 20
-; 尖峰時可額外借用的連線
-reserve_pool_size = 5
-; 客戶端等待超過 3 秒才啟用 reserve pool
-reserve_pool_timeout = 3
-; 協定層級 Prepared Statement（1.21+）
-max_prepared_statements = 200
-
-server_idle_timeout = 600
-; 客戶端排隊等連線的上限，避免無止盡堆積
-query_wait_timeout = 30
-
-admin_users = pgbouncer_admin
-stats_users = monitoring
+log_min_duration_statement = '500ms'
+log_line_prefix = '%m [%p] qid=%Q '      # %Q 是 queryid（14+）
 ```
 
-```bash
-sudo systemctl restart pgbouncer
-psql -h 127.0.0.1 -p 6432 -U monitoring pgbouncer -c 'SHOW POOLS;'
-psql -h 127.0.0.1 -p 6432 -U monitoring pgbouncer -c 'SHOW STATS;'
+```txt
+qid=-2663794521495313326 LOG:  duration: 1007.839 ms  execute <unnamed>: -- OrderList.Slow
 ```
 
-`SHOW POOLS` 的判讀：`cl_waiting`（排隊的客戶端）持續大於 0，代表連線池不夠用或有慢查詢佔住連線，`sv_active` 長期等於 `default_pool_size` 則代表伺服器連線已滿載
+在 `pg_stat_statements` 找到最耗時的 `queryid`，拿去日誌搜尋，就能看到標籤
 
-**Pool Size 怎麼抓**
+**對照二：迴圈裡查詢（N+1），改成一次投影**
 
-- 起點可以用常見經驗公式：**伺服器連線數約等於 CPU 核心數 × 2 加有效磁碟數**，再依實測調整，關鍵是同時在執行的查詢數，不是應用開了多少連線
-- 所有 PgBouncer 實例的連線總和（加上維運與複寫用連線），必須小於 PostgreSQL 的 `max_connections`
-- PgBouncer 是**單執行緒**，單一實例只用到一顆 CPU 核心，高流量時可用 `so_reuseport` 在同一台主機啟動多個實例，或在每個應用節點旁部署 Sidecar
+```cs
+// 前：1 次查訂單，再為每一筆各查一次客戶，總共 101 次
+var orders = await db.Orders.AsNoTracking().Where(o => o.Status == "paid")
+    .OrderByDescending(o => o.CreatedAt).Take(100).ToListAsync();
+foreach (var o in orders)
+{
+    var city = await db.Customers.Where(c => c.Id == o.CustomerId).Select(c => c.City).SingleAsync();
+    list.Add(new OrderRow(o.Id, o.Amount, city));
+}
 
-## How：分區表
+// 後：1 次，由資料庫 JOIN
+var list = await db.Orders.Where(o => o.Status == "paid")
+    .OrderByDescending(o => o.CreatedAt).Take(100)
+    .Select(o => new OrderRow(o.Id, o.Amount, o.Customer.City))
+    .ToListAsync();
+```
 
-表長到數億列、數百 GB 時，問題往往不是單一查詢慢，而是**維護變困難**：VACUUM 跑不完、索引重建要好幾小時、刪一年前的資料要 `DELETE` 好幾天還產生大量 WAL，分區表讓你可以整個分區直接丟掉
-
-| 分區方式 | 依據 | 典型場景 |
+| 寫法 | 查詢次數 | 本機耗時 |
 | --- | --- | --- |
-| **RANGE** | 範圍（通常是時間） | 訂單、日誌、事件、IoT 時間序列 |
-| **LIST** | 明確的值清單 | 依地區、租戶等級、狀態分區 |
-| **HASH** | 雜湊取餘數 | 沒有自然分區鍵，只想把資料均勻打散 |
+| 迴圈查詢 | 101 | 37–51 ms |
+| 投影 | 1 | 1.6 ms |
 
-```sql
--- RANGE：依月份分區
-CREATE TABLE events (
-  id          bigint NOT NULL,
-  created_at  timestamptz NOT NULL,
-  event_type  text NOT NULL,
-  payload     jsonb,
-  PRIMARY KEY (id, created_at)          -- 主鍵與唯一約束必須包含分區鍵
-) PARTITION BY RANGE (created_at);
+這還是資料庫就在同一台機器的結果，應用和資料庫之間每多 1 毫秒網路延遲，N+1 就多 100 毫秒，它在 `pg_stat_statements` 的特徵是 **`calls` 極高、`mean_exec_time` 極低**，單看每一次都很快，所以慢查詢日誌抓不到，要依 `calls` 排序才會浮出來
 
-CREATE TABLE events_2026_10 PARTITION OF events
-  FOR VALUES FROM ('2026-10-01') TO ('2026-11-01');   -- 下界包含、上界不包含
-CREATE TABLE events_2026_11 PARTITION OF events
-  FOR VALUES FROM ('2026-11-01') TO ('2026-12-01');
-CREATE TABLE events_default PARTITION OF events DEFAULT;
+投影直接產生 DTO，EF Core 不會追蹤實體，也只取需要的欄位，要修改實體才用 `Include`，一次 `Include` 兩個以上的集合時加 `AsSplitQuery()`，避免列數相乘
 
--- 在父表建索引，會自動建到每個分區（11+）
-CREATE INDEX idx_events_type_created ON events (event_type, created_at);
+**對照三：`Skip` 翻到很後面，改成以上一頁最後一筆為條件**
 
--- LIST：依地區
-CREATE TABLE customers_by_region (
-  id bigint NOT NULL, region text NOT NULL, name text
-) PARTITION BY LIST (region);
-CREATE TABLE customers_tw PARTITION OF customers_by_region FOR VALUES IN ('TW');
-CREATE TABLE customers_jp PARTITION OF customers_by_region FOR VALUES IN ('JP');
+```cs
+// 前：第 10,000 頁，資料庫要先讀過前面 199,980 筆再丟掉
+var page = await db.Orders.Where(o => o.Status == "paid")
+    .OrderByDescending(o => o.CreatedAt).ThenByDescending(o => o.Id)
+    .Skip((pageNo - 1) * 20).Take(20)
+    .Select(o => new { o.Id, o.CreatedAt, o.Amount }).ToListAsync();
 
--- HASH：均勻打散成 4 份
-CREATE TABLE sessions (id uuid NOT NULL, data jsonb) PARTITION BY HASH (id);
-CREATE TABLE sessions_p0 PARTITION OF sessions FOR VALUES WITH (MODULUS 4, REMAINDER 0);
-CREATE TABLE sessions_p1 PARTITION OF sessions FOR VALUES WITH (MODULUS 4, REMAINDER 1);
-CREATE TABLE sessions_p2 PARTITION OF sessions FOR VALUES WITH (MODULUS 4, REMAINDER 2);
-CREATE TABLE sessions_p3 PARTITION OF sessions FOR VALUES WITH (MODULUS 4, REMAINDER 3);
+// 後：keyset 分頁，last 是上一頁的最後一筆
+var page = await db.Orders.Where(o => o.Status == "paid")
+    .Where(o => EF.Functions.LessThan(
+        ValueTuple.Create(o.CreatedAt, o.Id),
+        ValueTuple.Create(last.CreatedAt, last.Id)))
+    .OrderByDescending(o => o.CreatedAt).ThenByDescending(o => o.Id)
+    .Take(20)
+    .Select(o => new { o.Id, o.CreatedAt, o.Amount }).ToListAsync();
 ```
 
-**分區裁剪（Partition Pruning）**
+第二種會翻成 `WHERE o.status = 'paid' AND (o.created_at, o.id) < (@last_CreatedAt, @last_Id)`，兩者回傳的 20 筆完全相同：
 
-- **規劃期裁剪**：規劃時就知道條件的值（常數，或 custom plan 帶入的參數值），被略過的分區根本不會出現在 EXPLAIN 裡
-- **執行期裁剪**：規劃時還不知道值（子查詢，或 Prepared Statement 換成 generic plan 後的 `$1`），執行時才排除分區，EXPLAIN 會顯示 `Subplans Removed: N` 或 `(never executed)`
-- **前提是查詢條件必須包含分區鍵**，沒帶 `created_at` 的查詢會掃描全部分區，反而比單一大表更慢
+| 寫法（第 10,000 頁） | 讀取頁數 | EF Core 耗時 |
+| --- | --- | --- |
+| `Skip` / `OFFSET` | 200,983 | 193–254 ms |
+| keyset，列比較 | 23 | 1 ms |
+| keyset，寫成 `a < x \|\| (a == x && b < y)` | 200,983 | 177–244 ms |
 
-EF Core 的 `Where(e => e.CreatedAt >= from && e.CreatedAt < to)` 帶的是參數，一般仍會用實際值在規劃期裁剪，只有 Prepared Statement 換成 generic plan 後才走執行期裁剪，兩種都有效，記得別在分區鍵上套函式
+- **第三列是最常見的寫法，結果等於沒改**：`OR` 條件不能當成索引的起點，只能從頭掃再過濾，要用上面的 `EF.Functions.LessThan`，這是 Npgsql 專有的，換資料庫就改成在 `OR` 前面多加一個 `o.CreatedAt <= last.CreatedAt`，效果相同
+- **排序一定要有唯一的欄位收尾**：只用 `created_at`，同一時間的多筆會在換頁時漏掉或重複，所以要加上 `id`，同樣的理由，游標要當成字串原樣傳回，不要在前端轉成 JavaScript 的 `Date`，它只有毫秒，PostgreSQL 存到微秒
+- **代價是不能跳頁**：keyset 只能往下一頁，適合無限捲動、匯出、API 游標，後台真的需要頁碼時保留 `Skip`，但限制最大頁數，要使用者改用篩選條件縮小範圍
 
-**歸檔與生命週期**
+## Lab：索引、慢查詢與深頁分頁
 
-```sql
--- 把舊分區從父表分離，變成一張獨立的普通表（可備份、搬到便宜儲存後再刪除）
-ALTER TABLE events DETACH PARTITION events_2026_10;
-
--- 14+ 可改用不阻塞查詢的寫法，但不能在交易區塊中執行，父表也不能有 DEFAULT 分區
--- 上面的 events 有 events_default，直接執行會報錯，沒有 DEFAULT 分區的表才能用：
--- ALTER TABLE events DETACH PARTITION events_2026_10 CONCURRENTLY;
-
--- 直接刪除：瞬間完成，不產生大量 WAL，也沒有需要 VACUUM 的死元組
-DROP TABLE events_2026_10;
-```
-
-分區表的四個常見陷阱：
-
-- **主鍵與唯一約束必須包含分區鍵**：無法對「只有 id」做全域唯一
-- **`DETACH ... CONCURRENTLY` 不能用在有 DEFAULT 分區的父表**
-- **DEFAULT 分區要保持接近空**：新增分區時，若 DEFAULT 裡已有落在新範圍的資料，建立會失敗，而且要掃描 DEFAULT 分區檢查，要設告警監控
-- **分區數量過多（上千個）**：會拉長規劃時間與鎖的負擔，粒度依資料量與保留期限設計（日、週或月）
-
-手動建未來的分區很容易忘，資料寫入時沒有對應分區就會掉進 DEFAULT（沒有 DEFAULT 則直接寫入失敗），`pg_partman` 擴充可以預先建立未來 N 個分區、依保留策略自動 DETACH 或 DROP 舊分區，並搭配排程定期維護，分區與備份的關係（DETACH 後的歸檔與 PITR）見 [高可用與災難復原](/posts/postgresql-ha-dr/)
-
-## Lab：索引、慢查詢、連線池與分區裁剪
-
-在 Ubuntu 24.04 VM 上用 PGDG 套件庫的 PostgreSQL 17，完成四件事：產生 200 萬筆測試資料並比較索引前後的計劃、用 `pg_stat_statements` 找最耗時的 SQL、架 PgBouncer 用 pgbench 比較短連線 TPS、建立時間分區表驗證裁剪
+在 Ubuntu 24.04 VM 上用 PGDG 套件庫的 PostgreSQL 17，完成三件事：產生 200 萬筆測試資料並比較索引前後的計劃、用 `pg_stat_statements` 找最耗時的 SQL、比較深頁分頁的三種寫法
 
 **Step 1：安裝與建立測試資料庫**
 
 ```bash
 sudo apt install -y postgresql-common
 sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh    # 加入 PGDG 套件庫
-sudo apt install -y postgresql-17 pgbouncer
+sudo apt install -y postgresql-17
 
 sudo -u postgres psql -c "CREATE ROLE app LOGIN PASSWORD 'app_pass';"
 sudo -u postgres createdb -O app labdb
@@ -607,101 +567,36 @@ LIMIT 5;
 
 預期兩支 `status = 'pending' AND amount > ...` 的查詢會被正規化成同一筆 `status = $1 AND amount > $2`，`calls = 2`
 
-**Step 5：架設 PgBouncer 並用 pgbench 比較**
-
-```bash
-sudo cp /etc/pgbouncer/pgbouncer.ini /etc/pgbouncer/pgbouncer.ini.orig
-
-sudo tee /etc/pgbouncer/pgbouncer.ini > /dev/null <<'EOF'
-[databases]
-labdb = host=127.0.0.1 port=5432 dbname=labdb
-
-[pgbouncer]
-listen_addr = 127.0.0.1
-listen_port = 6432
-auth_type = scram-sha-256
-auth_file = /etc/pgbouncer/userlist.txt
-pool_mode = transaction
-max_client_conn = 500
-default_pool_size = 20
-stats_users = app
-logfile = /var/log/postgresql/pgbouncer.log
-pidfile = /var/run/postgresql/pgbouncer.pid
-EOF
-
-# Lab 用明文密碼，生產環境改存 SCRAM 雜湊或使用 auth_query
-echo '"app" "app_pass"' | sudo tee /etc/pgbouncer/userlist.txt > /dev/null
-sudo chown postgres:postgres /etc/pgbouncer/userlist.txt
-sudo chmod 640 /etc/pgbouncer/userlist.txt
-
-sudo systemctl restart pgbouncer
-sudo ss -tlnp | grep 6432
-```
-
-`-C` 代表每個交易都重新建立連線，模擬沒有連線池的短連線應用：
-
-```bash
-export PGPASSWORD=app_pass
-PGBENCH=/usr/lib/postgresql/17/bin/pgbench
-
-$PGBENCH -i -s 20 -h 127.0.0.1 -p 5432 -U app labdb
-
-# A. 直連 PostgreSQL，每個交易都新建連線
-$PGBENCH -h 127.0.0.1 -p 5432 -U app -c 50 -j 4 -T 30 -S -C labdb
-
-# B. 經過 PgBouncer，每個交易都新建「客戶端」連線
-$PGBENCH -h 127.0.0.1 -p 6432 -U app -c 50 -j 4 -T 30 -S -C labdb
-
-psql -h 127.0.0.1 -p 6432 -U app pgbouncer -c 'SHOW POOLS;'
-```
-
-預期 B 的 TPS 通常明顯高於 A，`average connection time` 也大幅下降，因為 PgBouncer 與客戶端之間的連線很便宜，背後只維持少量長駐的伺服器連線，`SHOW POOLS` 的 `sv_active` 加 `sv_idle` 不會超過 `default_pool_size`
-
-再額外試一次不加 `-C` 的長連線測試：A 與 B 的差距會縮小甚至反轉，因為多經過一層代理本身也有成本，這說明了**連線池解決的是連線建立成本與連線數量的問題，不是讓每個查詢變快**
-
-**Step 6：分區表與分區裁剪**
+**Step 5：深頁分頁的三種寫法**
 
 ```sql
-CREATE TABLE events (
-  id          bigint NOT NULL,
-  created_at  timestamptz NOT NULL,
-  event_type  text NOT NULL,
-  PRIMARY KEY (id, created_at)
-) PARTITION BY RANGE (created_at);
+CREATE INDEX CONCURRENTLY idx_orders_status_created ON orders (status, created_at DESC, id DESC);
 
-CREATE TABLE events_2026_08 PARTITION OF events FOR VALUES FROM ('2026-08-01') TO ('2026-09-01');
-CREATE TABLE events_2026_09 PARTITION OF events FOR VALUES FROM ('2026-09-01') TO ('2026-10-01');
-CREATE TABLE events_2026_10 PARTITION OF events FOR VALUES FROM ('2026-10-01') TO ('2026-11-01');
-CREATE TABLE events_2026_11 PARTITION OF events FOR VALUES FROM ('2026-11-01') TO ('2026-12-01');
-
--- 122 * 24 小時涵蓋 8 月 1 日到 11 月 30 日，資料均勻落在四個分區
-INSERT INTO events (id, created_at, event_type)
-SELECT g,
-       timestamptz '2026-08-01' + (g % (122 * 24)) * interval '1 hour',
-       (ARRAY['login','view','purchase'])[1 + g % 3]
-FROM generate_series(1, 1000000) AS g;
-ANALYZE events;
-
--- 預期：計劃中只出現 events_2026_10，其他分區被裁剪
+-- 5-1 OFFSET：看 Buffers，讀了二十萬頁只為了丟掉
 EXPLAIN (ANALYZE, BUFFERS)
-SELECT count(*) FROM events
-WHERE created_at >= '2026-10-01' AND created_at < '2026-11-01';
+SELECT id, created_at, amount FROM orders WHERE status = 'paid'
+ORDER BY created_at DESC, id DESC LIMIT 20 OFFSET 199980;
 
--- 對照組：沒有帶分區鍵，掃描全部 4 個分區
-EXPLAIN SELECT count(*) FROM events WHERE event_type = 'purchase';
+-- 5-2 取得上一頁最後一筆，存進 psql 變數
+SELECT created_at AS c, id AS i FROM orders WHERE status = 'paid'
+ORDER BY created_at DESC, id DESC LIMIT 1 OFFSET 199979 \gset
 
--- 歸檔最舊的分區（本例沒有 DEFAULT 分區，可以用 CONCURRENTLY）
-ALTER TABLE events DETACH PARTITION events_2026_08 CONCURRENTLY;
-SELECT count(*) FROM events_2026_08;   -- 資料仍在，已是獨立表
+-- 5-3 列比較：整個條件都在 Index Cond，只讀二十幾頁
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT id, created_at, amount FROM orders
+WHERE status = 'paid' AND (created_at, id) < (:'c', :i)
+ORDER BY created_at DESC, id DESC LIMIT 20;
+
+-- 5-4 OR 寫法：條件掉到 Filter，Rows Removed by Filter 又回到 199,980
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT id, created_at, amount FROM orders
+WHERE status = 'paid' AND (created_at < :'c' OR (created_at = :'c' AND id < :i))
+ORDER BY created_at DESC, id DESC LIMIT 20;
 ```
 
 **清理**
 
 ```bash
-sudo cp /etc/pgbouncer/pgbouncer.ini.orig /etc/pgbouncer/pgbouncer.ini
-sudo rm -f /etc/pgbouncer/userlist.txt
-sudo systemctl restart pgbouncer
-
 sudo -u postgres dropdb labdb
 sudo -u postgres psql -c "DROP ROLE app;"
 sudo rm -f /etc/postgresql/17/main/conf.d/pg_stat_statements.conf
@@ -714,12 +609,12 @@ sudo systemctl restart postgresql
 
 - 一個 Nested Loop 節點的內層顯示 `actual time=0.050..0.052 rows=3 loops=80000`，實際花了多少時間、回傳多少列？規劃器當初為什麼選 Nested Loop？
 - 查詢 `WHERE status = 'paid'`（佔全表 60%）時，即使 `status` 有 B-Tree 索引，規劃器仍選 Seq Scan，這是錯誤嗎？
-- PgBouncer 在 Transaction 模式下，應用執行 `SET search_path = tenant_a;` 之後，下一個交易可能發生什麼事？該怎麼改寫？
+- keyset 分頁寫成 `created_at < x OR (created_at = x AND id < y)`，為什麼明明有索引卻還是慢？
 
 **技能**
 
 - 從 `pg_stat_statements` 找出總耗時前 3 名的 SQL，為每一支寫出索引前後的 EXPLAIN 比較，並說明是否會增加寫入成本
-- 把一張既有的單一大表（例如 `access_logs`）遷移成按月分區的分區表，寫出不停機或最小停機的遷移步驟與回滾計畫
+- 挑一支你手上的 API，依 `calls` 排序找出它有沒有 N+1，改成投影後比較查詢次數與回應時間
 
 **情境**
 
@@ -729,8 +624,8 @@ sudo systemctl restart postgresql
 
 - **執行計劃**：先用 `pg_stat_statements` 依總耗時找目標，再用 `EXPLAIN (ANALYZE, BUFFERS)` 找最耗時的節點，預估與實際差距大時優先處理統計資訊，不是關掉規劃器的演算法
 - **索引**：複合索引等值在前、範圍與排序在後，善用部分索引、表達式索引與 INCLUDE，JSONB 與全文用 GIN、範圍與排他約束用 GiST、追加寫入的大表用 BRIN，線上環境一律 `CREATE INDEX CONCURRENTLY` 並定期清理沒在用的索引
-- **連線與擴展**：生產環境以 PgBouncer Transaction 模式為預設，事先盤點應用是否依賴 Session 狀態，池大小以同時執行的查詢數與 CPU 核心數為基準，分區表用於生命週期管理與裁剪，查詢務必帶分區鍵並用 pg_partman 自動化維護
+- **EF Core**：用 `TagWith` 標來源、用 `queryid` 把統計和日誌接起來，迴圈查詢改成投影，深頁分頁改成列比較的 keyset
 
-參考：[Using EXPLAIN](https://www.postgresql.org/docs/current/using-explain.html)、[Index Types](https://www.postgresql.org/docs/current/indexes-types.html)、[pg_stat_statements](https://www.postgresql.org/docs/current/pgstatstatements.html)、[Table Partitioning](https://www.postgresql.org/docs/current/ddl-partitioning.html)、[PgBouncer Configuration](https://www.pgbouncer.org/config.html)、[pg_partman](https://github.com/pgpartman/pg_partman)
+參考：[Using EXPLAIN](https://www.postgresql.org/docs/current/using-explain.html)、[Index Types](https://www.postgresql.org/docs/current/indexes-types.html)、[pg_stat_statements](https://www.postgresql.org/docs/current/pgstatstatements.html)、[Npgsql EF Core Translations](https://www.npgsql.org/efcore/mapping/translations.html)、[EF Core Efficient Querying](https://learn.microsoft.com/ef/core/performance/efficient-querying)
 
-資料庫這一層到這裡告一段落，[下一篇](/posts/kubernetes-cluster/)往上走到 Kubernetes，看這些服務怎麼被編排起來
+單一查詢調好了，還有兩種慢和 SQL 無關：連線多到排隊、表大到維護不動，[下一篇](/posts/postgresql-connections-partitioning/)處理連線池與分區表

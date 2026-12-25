@@ -1,14 +1,14 @@
 ---
 title: Docker 容器化實戰：Namespace、Cgroups、Dockerfile 到 Compose
-description: "容器不是輕量級 VM，而是被隔離的 Linux 行程，這篇從 Namespace 與 Cgroups 講起，拆解映像檔分層與 BuildKit，整理多階段建置、映像檔瘦身、Volume 與 Compose 編排的生產級寫法，最後用一個 Lab 全部串起來"
+description: "容器不是輕量級 VM，而是被隔離的 Linux 行程，這篇從 Namespace 與 Cgroups 講起，拆解映像檔分層與 BuildKit，整理多階段建置、映像檔瘦身、Volume 與 Compose 編排的生產級寫法，也回答容器裡連 localhost 為什麼連不到資料庫、Mac 建的映像檔為什麼到伺服器跑不起來、日常開發怎麼用 Compose，最後用一個 Lab 全部串起來"
 pubDate: 2026-11-06
 tags: [docker, containers, dotnet, devops]
 series: architect-handbook
 draft: true
-seriesOrder: 4
+seriesOrder: 5
 ---
 
-「在我電腦上明明可以跑」是軟體交付最古老的難題，程式碼一樣，但 OS 版本、函式庫、環境變數各不相同，容器把程式和所有執行期依賴打包成一個不可變的映像檔，讓開發、測試、正式環境跑的是同一份東西
+「在我電腦上明明可以跑」是軟體交付最古老的難題，程式碼一樣，但 OS 版本、函式庫、環境變數各不相同，容器把程式和所有執行期依賴打包成一個不可變的映像檔，讓開發、測試、正式環境跑的是同一份東西，前提是 CPU 架構也要對得上，用 Apple 晶片的 Mac 建置前先看下面的「CPU 架構」
 
 Henry 剛開始用 Docker 時，把它當成「比較快的 VM」，直到遇到容器記憶體吃光整台主機、`docker stop` 每次都要等 10 秒、映像檔肥到 1GB，才回頭把原理補齊，範例以 Ubuntu 24.04 加官方 apt 套件庫的 Docker Engine 為準，主機使用 cgroup v2
 
@@ -266,6 +266,38 @@ docker build --secret id=npmrc,src=$HOME/.npmrc -t myapp .
 
 > 不要用 `ARG` 或 `ENV` 傳 Token，它們會留在映像檔的 metadata 和 `docker history` 裡，拿到映像檔的人都看得到，私有 NuGet feed 的帳密也是一樣，用 Secret Mount 掛 `nuget.config`
 
+**CPU 架構：Mac 建的映像檔，伺服器跑不起來**
+
+映像檔裡是編譯好的執行檔，有架構之分，Docker 預設替建置的這台機器建，Apple 晶片的 Mac 建出來是 `linux/arm64`，推到 x86 伺服器會出現 `exec format error` 或 `no matching manifest for linux/amd64`，先確認手上的是哪一種：
+
+```bash
+docker image inspect myapp --format '{{.Os}}/{{.Architecture}}'   # linux/arm64
+docker buildx imagetools inspect nginx:stable                      # 遠端映像檔支援哪些平台
+```
+
+建置時用 `--platform linux/amd64` 指定目標，但不要整個 Dockerfile 都用模擬跑，QEMU 編譯很慢，而且 .NET 官方不支援在 QEMU 底下執行，正確做法是**編譯 Stage 用本機架構，由編譯器輸出目標架構**，前面的 .NET Dockerfile 改三行：
+
+```dockerfile
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+ARG TARGETARCH
+WORKDIR /src
+
+COPY Api/Api.csproj Api/
+RUN --mount=type=cache,target=/root/.nuget/packages \
+    dotnet restore Api/Api.csproj -a $TARGETARCH
+
+COPY . .
+RUN --mount=type=cache,target=/root/.nuget/packages \
+    dotnet publish Api/Api.csproj -c Release -a $TARGETARCH -o /out --no-restore
+# 最後的執行 Stage 不寫 --platform，會自動用目標架構
+```
+
+```bash
+docker build --platform linux/amd64 -t myapp .
+```
+
+Go 的寫法一樣，在編譯指令前加 `GOARCH=$TARGETARCH`，最後一個 Stage 要跑 `RUN` 的話仍然需要模擬，所以盡量只放 `COPY`，最省事的是**正式映像檔一律由 CI 建**，在和伺服器同架構的 Runner 上跑，本機建的只拿來開發，流程見 [CI/CD Pipeline 與發布策略](/posts/cicd-release-strategy/)
+
 **基礎映像檔怎麼選**
 
 | 基礎映像檔 | 大小（約） | Shell / 套件管理器 | 適用 | 注意 |
@@ -287,6 +319,23 @@ docker build --secret id=npmrc,src=$HOME/.npmrc -t myapp .
 4. **善用 `.dockerignore`**
 5. **找出最肥的層**：`docker history <映像檔>`，開源工具 `dive` 能逐層看檔案
 6. **固定版本標籤**：`node:24-slim` 而不是 `latest`，要完全可重現就鎖 digest（`@sha256:…`）
+
+**不一定要手寫 Dockerfile**
+
+| 做法 | 適合 | 限制 |
+| --- | --- | --- |
+| 手寫 Dockerfile | 要裝系統套件、多語言、前後端一起建 | 每個服務一份，要自己跟上最佳實踐 |
+| .NET SDK 直接發布 | 很多結構相同的 .NET 服務 | 不能在映像檔裡執行指令裝套件 |
+| Podman 等相容工具 | 不想在主機上跑 root 的 daemon | Compose 與周邊工具的相容性要自己測 |
+
+只有 .NET 程式、沒有額外系統套件，就用 SDK 發布，建置時不需要 Docker，需要 `apt-get install` 再回到 Dockerfile，Podman 換的是執行工具，吃的是同一份 Dockerfile，和前兩者不衝突：
+
+```bash
+dotnet publish Api -c Release --os linux --arch x64 /t:PublishContainer \
+  -p ContainerRegistry=registry.example.com -p ContainerRepository=team/api
+```
+
+基礎映像檔、標籤、使用者都寫在 csproj 的屬性，多個服務共用時放進 `Directory.Build.props` 就好，見[官方說明](https://learn.microsoft.com/dotnet/core/containers/sdk-publish)
 
 ## How：資料持久化
 
@@ -340,6 +389,40 @@ docker run --rm \
 資料庫請優先用原生工具，直接打包執行中的資料目錄可能拿到不一致的檔案，PostgreSQL 用 `pg_dump` 或 `pg_basebackup`（細節在 [PostgreSQL 高可用與災難復原](/posts/postgresql-ha-dr/)），或者備份前先停容器
 
 > `docker volume prune` 的行為在 Docker 23.0 改了：預設只刪匿名 Volume，加 `-a` 才會刪所有沒被使用的 Named Volume，在正式主機跑任何 `prune -a` 之前，先 `docker volume ls` 看清楚
+
+## How：容器之間怎麼連線
+
+程式放進容器後最常見的第一個錯誤，是連線字串還寫 `Host=localhost`，每個容器有自己的 NET Namespace，**容器裡的 localhost 是容器自己**，不是主機，也不是隔壁的資料庫，結果就是 Connection refused
+
+| 從哪裡連到哪裡 | 位址寫什麼 |
+| --- | --- |
+| 容器到容器 | 容器或服務名稱，加容器內的 Port：`db:5432` |
+| 主機或外部到容器 | `ports` 對外的那個 Port：`127.0.0.1:15432` |
+| 容器到主機上的程式 | `host.docker.internal:<主機 Port>` |
+
+先問「連線從哪裡發起」就選得出來，`ports` 只給容器外面用，容器之間互連不需要它，資料庫沒有外部要連就不要寫
+
+**名稱只在自訂網路裡解析得到**，`docker run` 沒指定網路時用的是預設 bridge，只能用 IP 互連，而 IP 重建容器後就可能換掉，所以要自己建一個：
+
+```bash
+docker network create backend
+docker run -d --name db --network backend -e POSTGRES_PASSWORD=secret postgres:17
+docker run --rm --network backend postgres:17 pg_isready -h db   # 用名稱就連得到
+```
+
+Compose 會自動替每個專案建一個自訂網路，服務名稱直接就能用：
+
+```yaml
+services:
+  api:
+    environment:
+      # db 是服務名稱，5432 是容器內的 Port
+      ConnectionStrings__Default: Host=db;Port=5432;Database=app;Username=app;Password=${DB_PASSWORD}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # Linux 要加，Docker Desktop 內建
+```
+
+從容器連回主機時，主機上的程式不能只聽 `127.0.0.1`，在 Linux 上封包是從 bridge 網卡進來的，連不到就先用 `ss -tlnp` 看它綁在哪，`ports` 對外開放和 ufw 擋不住的問題，見[網路協定與 HTTP](/posts/network-protocols-http/)
 
 ## How：Docker Compose 編排
 
@@ -408,6 +491,47 @@ docker compose up -d --build api   # 只重建並重啟 api
 docker compose down                # 刪容器和網路，保留 Volume
 docker compose down -v             # 連 Volume 一起刪，資料會消失
 ```
+
+**日常開發：不要每改一行就重建映像檔**
+
+最省事的做法是**只把資料庫、Redis 這類依賴放進容器，應用在本機跑**，除錯器、熱重載都照舊，`docker compose up -d db` 之後 `dotnet watch`，連線字串用 `Host=localhost`，因為這次連線是從主機發起的
+
+應用也要在容器裡跑時（例如依賴 Linux 才有的套件），把開發設定放進 `compose.override.yaml`，`docker compose up` 會自動合併它，正式的 `compose.yaml` 不用動：
+
+```yaml
+# compose.override.yaml：只給開發用
+services:
+  db:
+    ports:
+      - "127.0.0.1:5432:5432"      # 讓本機的程式和資料庫工具連進來
+  api:
+    build:
+      target: build                # 停在有 SDK 的 Stage
+    command: dotnet watch run --project Api --no-launch-profile
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_HTTP_PORTS: 8080
+    volumes:
+      - nuget:/root/.nuget/packages
+    develop:
+      watch:
+        - action: sync             # 改程式碼：同步進容器，由 dotnet watch 熱重載
+          path: ./Api
+          target: /src/Api
+          ignore: [bin/, obj/]
+        - action: rebuild          # 改套件：重建映像檔
+          path: ./Api/Api.csproj
+
+volumes:
+  nuget:
+```
+
+```bash
+docker compose up --watch                       # 開發：自動合併 override
+docker compose -f compose.yaml up -d --wait     # 正式：明確指定檔案，不會讀到 override
+```
+
+`compose watch` 負責把檔案送進容器，`dotnet watch` 負責重新編譯，兩個搭配才有熱重載，實測改一行約 3 秒後生效，伺服器上部署一定要加 `-f compose.yaml`，或根本不要把 override 檔放上去
 
 Compose 適合單機部署、開發和測試，需要跨主機排程、自動擴縮、滾動更新時，就輪到 [Kubernetes](/posts/kubernetes-cluster/) 了
 
@@ -700,6 +824,8 @@ docker compose ps                       # app 和 db 都是 (healthy)
 curl -s http://127.0.0.1:8080/
 ```
 
+這個 Go 服務沒有真的連資料庫，換成你的服務時，連線位址就寫 `db:5432`，`db` 沒有 `ports`，從主機是連不到的，要看資料就用 `docker compose exec` 或 adminer，登入頁的伺服器欄位一樣填 `db`
+
 驗證 Volume 持久化：
 
 ```bash
@@ -741,6 +867,7 @@ cd ~ && rm -rf ~/docker-lab
 - 容器內 `ps` 看到主程式是 PID 1，在主機上卻是 PID 23817，是哪個 Namespace 造成的？兩個數字是什麼關係？
 - 在第二個 `RUN` 刪掉第一個 `RUN` 下載的 500MB 檔案，為什麼映像檔沒變小？提出兩種解法
 - `depends_on: [db]` 和 `condition: service_healthy` 差在哪？為什麼前者常讓應用啟動失敗？
+- API 和資料庫都在 Compose 裡，連線字串寫 `Host=localhost;Port=15432` 會連到哪裡？應該怎麼寫？
 
 **技能**
 
@@ -749,12 +876,14 @@ cd ~ && rm -rf ~/docker-lab
 
 **情境**
 
+- 同事用 Mac 建好映像檔推上去，伺服器出現 `exec format error`，說明原因，並提出一個立刻能用的解法和一個長期做法
 - 凌晨告警，一台 Docker 主機磁碟突破 95%，`du` 顯示 `/var/lib/docker` 最大，列出 15 分鐘內的排查與止血 SOP，涵蓋 `docker system df`、容器日誌、懸空映像檔、建置快取、Volume，並標出哪些操作不可逆、執行前要誰確認
 
 ## 重點整理
 
 - **核心原理**：容器是被 Namespace 隔離、被 Cgroups 限制的行程，懂這點就能用 `nsenter`、`/proc`、`/sys/fs/cgroup` 除錯，每個正式容器都要設記憶體上限，把 exit code 137 加 `OOMKilled=true` 納入告警
-- **Dockerfile**：多階段建置、Distroless 或 slim、非 root 使用者三件套，指令依變動頻率排列，搭配 `.dockerignore` 和 Cache Mount，機密只走 Secret Mount
+- **Dockerfile**：多階段建置、Distroless 或 slim、非 root 使用者三件套，指令依變動頻率排列，搭配 `.dockerignore` 和 Cache Mount，機密只走 Secret Mount，正式映像檔由 CI 依伺服器架構建置
+- **網路**：容器裡的 localhost 是自己，互連用服務名稱加容器內 Port，`ports` 只給外部用
 - **資料與編排**：狀態放 Named Volume，資料庫備份用原生工具，Compose 用 `healthcheck` 加 `service_healthy` 管啟動順序，`daemon.json` 設日誌輪替，定期看 `docker system df`
 
 參考：[Building best practices](https://docs.docker.com/build/building/best-practices/)、[Multi-stage builds](https://docs.docker.com/build/building/multi-stage/)、[Compose file reference](https://docs.docker.com/reference/compose-file/)、[Control Group v2](https://docs.kernel.org/admin-guide/cgroup-v2.html)、[distroless](https://github.com/GoogleContainerTools/distroless)

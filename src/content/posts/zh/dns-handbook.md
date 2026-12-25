@@ -1,6 +1,6 @@
 ---
 title: DNS 完整技術手冊：從查詢流程、報文到 CoreDNS 實戰
-description: "「是不是 DNS 的問題？」幾乎每次事故都會被問一次，這篇從遞迴與迭代查詢、記錄類型講到報文結構、EDNS0、DNSSEC、K8s 的 ndots 陷阱，最後用 CoreDNS 架一套有快取、DoT 轉發和監控的內部 DNS"
+description: "「是不是 DNS 的問題？」幾乎每次事故都會被問一次，這篇從遞迴與迭代查詢、記錄類型講到報文結構、DNSSEC、K8s 的 ndots 陷阱，回答 NXDOMAIN 和 SERVFAIL 差在哪、記錄建好了為什麼還查不到、DNS 該自架還是代管、換服務商怎麼搬，最後用 CoreDNS 架一套內部 DNS"
 pubDate: 2026-11-06
 tags: [dns, network, kubernetes, devops]
 series: architect-handbook
@@ -39,6 +39,8 @@ DNS 不是一台巨大的伺服器，而是分散式的樹狀階層：
 
 TTL 是雙面刃：設長了快取命中率高，但換 IP 時舊記錄會留很久，做法是搬機器前一兩天先把 TTL 調到 300 秒，切換完再調回來
 
+TTL 到期也不代表應用程式馬上改連新 IP，已經建立的連線不會重新查 DNS，長時間重用連線的 .NET 服務要設 `PooledConnectionLifetime` 定期換新連線，設定見[網路基石與通訊協定](/posts/network-protocols-http/)
+
 ## What：常見記錄類型
 
 | 記錄 | 名稱 | 功能 | 範例 |
@@ -49,6 +51,11 @@ TTL 是雙面刃：設長了快取命中率高，但換 IP 時舊記錄會留很
 | MX | Mail Exchange | 處理郵件的伺服器 | `example.com -> mail.example.com`（優先級 10） |
 | TXT | Text | 驗證與防垃圾信（SPF、DKIM、DMARC） | `v=spf1 include:_spf.google.com ~all` |
 | NS | Name Server | 這個網域由哪些權威伺服器負責 | `example.com -> ns1.cloudflare.com` |
+| CAA | Certification Authority Authorization | 只准哪些憑證機構簽發憑證 | `0 issue "letsencrypt.org"` |
+| SRV | Service | 服務的主機、Port、優先順序與權重 | `_sip._tcp.example.com -> 10 5 5060 sip.example.com` |
+
+- **CAA 在換憑證機構時會擋人**：沒有 CAA 記錄，任何公開的憑證機構都能簽，有的話只有列出的能簽，子網域沒設就往上找到父網域的那筆，所以簽發失敗時除了憑證工具，也要用 `dig example.com CAA` 看有沒有放行新的機構
+- **SRV 給會查它的協定用**：例如 SIP、Kubernetes 的 Headless Service，瀏覽器不會看，網站換 Port 不能靠它
 
 > 同一個名稱設了 CNAME 就不能再有其他記錄，所以網域頂點（`example.com` 本身，一定有 SOA 和 NS）不能用 CNAME，要用 A / AAAA，或 DNS 服務商提供的 ALIAS、CNAME Flattening，另外 MX 和 NS 的目標也不能是 CNAME
 
@@ -66,10 +73,6 @@ TTL 是雙面刃：設長了快取命中率高，但換 IP 時舊記錄會留很
 
 - **512 Bytes 限制**：傳統 DNS over UDP 的訊息上限是 512 Bytes，超過時伺服器把 Header 的 TC（Truncated）設為 1，客戶端只好改走 TCP 53 重問一次，多付一次三向交握的延遲
 - **EDNS0（RFC 6891）**：在 Additional 區段加一筆 `OPT` 偽記錄，宣告自己能收更大的 UDP 封包，大幅減少退回 TCP 的次數，建議值是 1232 Bytes（DNS Flag Day 2020），早年常見的 4096 容易被 IP 分片而掉包
-
-**ECS 的效能與隱私衝突**
-
-ECS（EDNS Client Subnet，RFC 7871）讓遞迴解析器把使用者的子網（例如 /24）夾帶給權威伺服器，CDN 才能把人導到最近的機房，代價是洩漏部分隱私，而且遞迴解析器的快取會依子網切碎，命中率跟著下降
 
 ## Where：安全、雲原生與高可用
 
@@ -91,7 +94,45 @@ ECS（EDNS Client Subnet，RFC 7871）讓遞迴解析器把使用者的子網（
 - **BGP Anycast**：多個機房宣告同一個 IP，使用者自動走到最近的節點，但機房網路抖動會造成路由頻繁切換（Flapping），查詢跟著逾時，要靠健康檢查主動撤回路由（Withdraw），並設定連續失敗才撤、穩定一段時間才重新宣告，不要指望上游的路由懲罰（Dampening），它可能把你的前綴一起壓掉，拉長中斷
 - **Split-Brain DNS**：內網和外網用不同的權威解析，內網回私有 IP，外網回負載平衡器的公網 IP
 
-## How：內外網解析不一致怎麼查
+## How：查不到的時候，先看狀態碼
+
+`+short` 會把狀態碼藏起來，「沒有輸出」可能是四種完全不同的原因，排錯時先跑不加 `+short` 的 `dig`，看 `status` 和 `ANSWER` 的數量：
+
+| 結果 | 意思 | 常見原因 | 下一個指令 |
+| --- | --- | --- | --- |
+| `NXDOMAIN` | 這個名稱不存在 | 沒建、打錯字、剛建好但還被快取 | `dig @<權威伺服器> 名稱` |
+| `NOERROR`、`ANSWER: 0` | 名稱在，沒有這個類型的記錄 | 只設了 A 卻查 AAAA 或 MX | `dig 名稱 A`，再直接問權威 |
+| `SERVFAIL` | 解析器拿不到可信的答案 | DNSSEC 驗證失敗、權威連不上 | `dig 名稱 +cd` |
+| `REFUSED` | 這台不肯回答你 | 權威不負責這個網域、解析器限制來源 | `dig 網域 NS` 確認該問誰 |
+| `timed out` | 沒收到任何回應 | 防火牆擋 53、伺服器 IP 錯或沒開 | `dig +tcp`，再查防火牆 |
+
+權威伺服器的名稱用 `dig example.com NS +short` 查，**權威有答案、解析器沒有，就是快取，權威也沒有，才是記錄設錯**
+
+> 不要把 `NOERROR` 當成「名稱一定存在」，Cloudflare、Route 53 這類服務商在 DNSSEC 上用了 RFC 9824 的精簡做法，不存在的名稱也可能回 `NOERROR` 加零筆答案，看 `ANSWER` 的數量比較準
+
+**SERVFAIL：用 `+cd` 分出是不是 DNSSEC**
+
+`+cd` 請解析器跳過 DNSSEC 驗證，`dnssec-failed.org` 是故意簽錯的測試網域，拿來對照剛好：
+
+```bash
+dig @1.1.1.1 dnssec-failed.org        # status: SERVFAIL
+dig @1.1.1.1 dnssec-failed.org +cd    # status: NOERROR，拿得到 IP
+```
+
+加了 `+cd` 就有答案，去查簽章過期或註冊商那邊的 DS 記錄對不上，還是 SERVFAIL 就用 `dig +trace` 看斷在哪一層授權
+
+**記錄建好了還查不到：否定快取**
+
+「查無此名稱」這個答案也會被快取，記錄還沒建就先 `dig` 一次，之後補上記錄，那台解析器在快取到期前仍然回答不存在，設定沒有錯，反覆修改也沒用，能快取多久寫在回應的 SOA 裡：
+
+```txt
+;; ->>HEADER<<- opcode: QUERY, status: NXDOMAIN
+python.org.   900   IN   SOA   ns-2046.awsdns-63.co.uk. awsdns-hostmaster.amazon.com. 1 7200 900 1209600 86400
+```
+
+取 SOA 自己的 TTL（900）和最後一個數字（86400）之中較小的，所以這裡最多 900 秒，做法是**先建記錄再查，而且第一次直接問權威伺服器**，已經中了就等它過期，自己的機器用 `resolvectl flush-caches`，[Cloudflare](https://one.one.one.one/purge-cache/) 和 [Google](https://developers.google.com/speed/public-dns/cache) 的公用解析器有網頁可以手動清
+
+**內外網解析不一致**
 
 Split-Brain 用起來方便，出事時最容易混淆，排查順序：
 
@@ -104,6 +145,31 @@ dig +trace app.example.com           # 從根一路追蹤，確認權威伺服�
 ```
 
 三個結果一對照，就知道是內網 Zone 沒更新、公網記錄錯了，還是這台機器根本問錯 DNS
+
+## When：自架還是代管
+
+DNS 其實是三個不同的角色，要分開決定：
+
+| 角色 | 誰來查 | 建議 |
+| --- | --- | --- |
+| 公開網域的權威 DNS | 全世界 | 代管：Cloudflare、Route 53、Cloud DNS |
+| 公司或機房的內部解析 | 內網的機器 | 在雲端用服務商的私有 Zone，在機房才自架 |
+| Kubernetes 內的服務名稱 | Pod | 用叢集自帶的 CoreDNS，調設定就好 |
+
+公開網域不要自架，它一停，網站、郵件、憑證續期會一起停，要做到代管服務的水準，得有多個機房的 Anycast 節點還要擋得住 DDoS，多數團隊沒有理由自己扛，後面的 Lab 是第二種角色，不要拿去當公司網域的權威伺服器
+
+**換 DNS 服務商的順序**
+
+搬家最怕的是整個網域解析失敗，原因多半是漏抄記錄，或 DNSSEC 沒先處理：
+
+1. **複製記錄**：從舊服務商匯出 Zone 檔，匯入新的，特別檢查 MX、TXT、CAA 和子網域的 NS，匯入時不要帶舊的 SOA 和頂點 NS
+2. **比對兩邊**：直接問兩邊的權威伺服器，`dig @<舊> 名稱` 和 `dig @<新> 名稱` 逐筆對過，這時還沒有任何使用者受影響
+3. **先拆 DNSSEC**：有啟用的話，到註冊商移除 DS 記錄，等 DS 的 TTL 過完再往下走，舊服務商的簽章先不要關，跳過這步，驗證 DNSSEC 的解析器會全部回 SERVFAIL
+4. **換 NS**：到註冊商把 NS 改成新服務商的
+5. **兩邊並存**：舊的 Zone 留著，等舊 NS 的 TTL 過完，這段時間要改記錄就兩邊都改
+6. **收尾**：確認 `dig +trace` 都走到新的權威，再啟用新服務商的 DNSSEC、加上新的 DS，最後才刪舊的 Zone
+
+第 3 和第 5 步要等多久，看的是上一層（TLD）給的 TTL，自己改不了，2026 年 12 月查 `.com`，DS 是 86400 秒（一天），NS 是 172800 秒（兩天），所以整個流程抓一週，不要排在活動前，不能接受中間沒有 DNSSEC 的話，兩家都要支援[多重簽署](https://developers.cloudflare.com/dns/dnssec/dnssec-active-migration/)，步驟比較多
 
 ## Lab：雙節點 CoreDNS
 
@@ -161,7 +227,7 @@ api IN  CNAME app.internal.lab.
 }
 ```
 
-- **`cache`**：兩個數字依序是容量（筆數）和 TTL 上限（秒），成功回應最多快取 3600 秒，否定回應（查無此網域）300 秒，記錄本身的 TTL 更短時以它為準
+- **`cache`**：兩個數字依序是容量（筆數）和 TTL 上限（秒），成功回應最多快取 3600 秒，否定快取（查無此網域）300 秒，記錄本身的 TTL 更短時以它為準
 - **`file`**：`internal.lab` 這個 Zone 由本機的檔案回答
 - **`forward`**：其他網域一律以 DoT 轉發給 Cloudflare，每 5 秒健康檢查
 - **`reload`**：每 30 秒檢查 Corefile 有沒有變，不用重啟，Zone 檔不歸它管，看的是 Serial
@@ -219,6 +285,7 @@ sudo tcpdump -nnvvv -i any port 53                # 看封包
 
 **技能**
 
+- 查一個不存在的名稱，從 SOA 算出它會被否定快取多久，再各找一個例子讓 `dig` 回 `SERVFAIL` 和 `REFUSED`
 - 用 `tcpdump` 抓一個帶 CNAME 鏈的查詢，指出客戶端和遞迴解析器之間互動了幾次
 - 用 `dnsperf` 對 CoreDNS 打 50,000 QPS，觀察 `dmesg` 有沒有 `nf_conntrack: table full`，再透過核心參數和快取策略把錯誤率壓到 0
 

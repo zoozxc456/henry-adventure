@@ -1,14 +1,14 @@
 ---
 title: Kubernetes 叢集管理實戰：Control Plane、核心資源、網路路由與儲存
-description: "從 Control Plane 與 Worker Node 的分工、一次 kubectl apply 的完整旅程，到 Pod 的 Probe 與優雅終止、Deployment 與 StatefulSet、Service 與 Ingress 與 Gateway API、NetworkPolicy、ConfigMap 與 Secret 與 PVC，最後用 k3s 做一輪串起所有概念的 Lab"
+description: "從 Control Plane 與 Worker Node 的分工、一次 kubectl apply 的完整旅程，到 Pod 的 Probe 與優雅終止、Deployment 與 StatefulSet、Service 與 Ingress 與 Gateway API、NetworkPolicy、ConfigMap 與 Secret 與 PVC，需不需要自己架叢集、多環境的 YAML 用純 YAML 或 Kustomize 或 Helm 管，最後用 k3s 做一輪串起所有概念的 Lab"
 pubDate: 2026-11-06
 tags: [kubernetes, devops, container, infrastructure]
 series: architect-handbook
 draft: true
-seriesOrder: 9
+seriesOrder: 12
 ---
 
-當服務從 3 台主機長到 300 台，人工決定「哪個容器跑在哪台機器」、「機器掛了容器搬去哪」、「流量導到哪些副本」已經不可能，Kubernetes 把這些決策自動化：你宣告「我要 5 個副本、每個 0.5 核 CPU」，剩下的由叢集持續維持，Henry 是從 .NET 服務被丟進 K8s 開始碰它的，所以這篇會多留意 ASP.NET Core 那一側要配合的地方
+主機一多，「哪個容器跑在哪台機器」、「機器掛了容器搬去哪」、「流量導到哪些副本」就不能再靠人工決定，Kubernetes 把這些決策自動化：你宣告「我要 5 個副本、每個 0.5 核 CPU」，剩下的由叢集持續維持，代價是叢集本身也要有人維運，三五台主機不一定划算（怎麼判斷見下方[需不需要自己架 K8s](#when需不需要自己架-k8s)），Henry 是從 .NET 服務被丟進 K8s 開始碰它的，所以這篇會多留意 ASP.NET Core 那一側要配合的地方
 
 ## What：叢集架構
 
@@ -58,6 +58,21 @@ sudo etcdutl snapshot status /var/backups/etcd-$(date +%F).db -w table
 ```
 
 > etcd 快照備份的是「叢集狀態」，不是「應用資料」，PVC 裡的資料庫內容要另外備份（Volume Snapshot、Velero 或應用層備份，PostgreSQL 的做法見 [高可用與災難復原](/posts/postgresql-ha-dr/)），另外 etcd 內含所有 Secret，備份檔本身必須加密並嚴格控管存取
+
+## When：需不需要自己架 K8s
+
+上面那兩張元件表，選自建就全部是你的工作，選託管則只剩一部分，先看清楚哪些責任會落在自己身上：
+
+| 選項 | 自己要負責 | 適合 |
+| --- | --- | --- |
+| 單機 Docker Compose | 主機更新、備份，主機故障就是停機 | 一兩台主機、可以接受短暫停機的內部系統 |
+| 託管容器服務（Cloud Run、ECS 搭配 Fargate、Azure Container Apps） | 映像檔、資源與擴縮設定、對外依賴 | 無狀態的 HTTP API 與背景工作，團隊沒有人專職維運平台 |
+| 託管 K8s（GKE、EKS、AKS） | 工作負載、RBAC、NetworkPolicy、升級時程，節點歸誰管看模式 | 服務多、需要 Operator 或 DaemonSet、想保留跨雲的 YAML |
+| 自建 K8s（k3s、RKE2、kubeadm） | 全部：etcd 備份與還原、憑證、升級、儲存、負載平衡 | 資料必須留在自己的機房，而且有人能處理控制平面故障 |
+
+從上往下，選第一個能滿足需求的，說不出「Compose 或託管容器服務少了哪個功能」時，多半還不需要 K8s，需要 K8s 時先選託管，GKE 這類服務會接手 API Server 與 etcd 的可用性與修補（見 [GKE 的責任分工](https://cloud.google.com/kubernetes-engine/docs/concepts/shared-responsibility)），自建要另外確認兩件事：etcd 半夜壞掉時誰會還原，以及誰負責[每年至少一次的版本升級](/posts/kubernetes-day-2/)
+
+> 從 Compose 起步不會白做：映像檔、健康檢查、環境變數注入這些功夫都能直接沿用（見 [Docker 容器化實戰](/posts/docker-containerization/)），之後要換的是描述部署的那份 YAML
 
 ## How：一次 kubectl apply 的旅程
 
@@ -192,7 +207,7 @@ resources:
     memory: "512Mi"    # 記憶體一定要設上限
 ```
 
-**記憶體一定要設 limits**，避免單一 Pod 吃光整台 Node，CPU limits 則依團隊策略取捨，過低的 CPU limits 常造成延遲尖峰卻難以察覺，可以用 LimitRange 為 Namespace 設預設值、ResourceQuota 限制總量，.NET 執行階段會讀 cgroup 的記憶體上限來決定 GC heap 大小，所以 limits 設太低時除了 OOMKilled，還會讓 GC 變得更頻繁
+**記憶體一定要設 limits**，避免單一 Pod 吃光整台 Node，CPU limits 則依團隊策略取捨，過低的 CPU limits 常造成延遲尖峰卻難以察覺，可以用 LimitRange 為 Namespace 設預設值、ResourceQuota 限制總量，requests 也是自動擴縮的計算基準，設得太高或太低都會讓 HPA 判斷錯誤，算法見 [Kubernetes 維運](/posts/kubernetes-day-2/)，.NET 執行階段會讀 cgroup 的記憶體上限來決定 GC heap 大小，所以 limits 設太低時除了 OOMKilled，還會讓 GC 變得更頻繁
 
 ## How：選對工作負載控制器
 
@@ -234,7 +249,7 @@ spec:
 ```
 
 ```bash
-kubectl set image deployment/api api=myapi:1.4.3   # 觸發滾動更新
+kubectl set image deployment/api api=myapi:1.4.3   # 觸發滾動更新，只適合 Lab，原因見下方
 kubectl rollout status deployment/api              # 等待完成
 kubectl rollout history deployment/api             # 版本歷史
 kubectl rollout undo deployment/api                # 回到上一版
@@ -242,7 +257,9 @@ kubectl rollout undo deployment/api --to-revision=3
 kubectl rollout restart deployment/api             # 不改設定、逐一重建 Pod
 ```
 
-`maxUnavailable: 0` 加 `maxSurge: 1` 是最保守的零停機設定：永遠先起一個新 Pod、等它 Ready 才砍一個舊 Pod，前提是 readinessProbe 必須正確，否則「新 Pod 還沒準備好就接流量」依然會出錯，藍綠與金絲雀等進階發布策略見 [CI/CD Pipeline 與發布策略](/posts/cicd-release-strategy/)
+`maxUnavailable: 0` 加 `maxSurge: 1` 是最保守的零停機**發布**設定：永遠先起一個新 Pod、等它 Ready 才砍一個舊 Pod，前提是 readinessProbe 必須正確，否則「新 Pod 還沒準備好就接流量」依然會出錯，這兩個值只管發布，節點維護時的驅逐不看它們，要另外設 [PodDisruptionBudget](/posts/kubernetes-day-2/)，藍綠與金絲雀等進階發布策略見 [CI/CD Pipeline 與發布策略](/posts/cicd-release-strategy/)
+
+> `kubectl set image` 只改叢集裡的物件，Git 裡的 YAML 還是舊版，下一次有人 `kubectl apply` 就會把映像檔改回去，正式環境應該改 YAML，再由 Pipeline 套用，`rollout undo` 同理，救急之後要把 Git 補成一致
 
 **StatefulSet：有狀態服務的穩定身分**
 
@@ -523,7 +540,7 @@ spec:
 
 .NET 這邊有個小對應：環境變數用雙底線表示巢狀，`ConnectionStrings__Default` 會被 `IConfiguration` 讀成 `ConnectionStrings:Default`，所以 Secret 與 ConfigMap 不必改程式就能蓋掉 `appsettings.json` 的值
 
-> Secret 只是 Base64 編碼，不是加密，任何能讀取該 Secret 的人（或能在 Namespace 建立 Pod 的人）都能取得明文，最少要做到：用 RBAC 嚴格限制 `get` 與 `list` secrets 的權限、在 API Server 啟用 etcd 靜態加密（EncryptionConfiguration）、不要把 Secret YAML 提交到 Git，進階做法是整合 Vault 或 External Secrets Operator，見 [系統與網路安全](/posts/security-oauth-vault/)
+> Secret 只是 Base64 編碼，不是加密，任何能讀取該 Secret 的人（或能在 Namespace 建立 Pod 的人）都能取得明文，最少要做到：用 RBAC 嚴格限制 `get` 與 `list` secrets 的權限、在 API Server 啟用 etcd 靜態加密（EncryptionConfiguration）、不要把 Secret YAML 提交到 Git，進階做法是整合 Vault 或 External Secrets Operator，見[機密管理](/posts/secrets-management/)
 
 不會變動的設定可以加 `immutable: true`，防止誤改，也降低 API Server 的 Watch 負擔
 
@@ -559,6 +576,62 @@ allowVolumeExpansion: true
 | | `WaitForFirstConsumer` | 等 Pod 排程後才佈建，確保磁碟建在 Pod 所在的可用區 |
 
 > 多可用區叢集的經典陷阱：使用 `Immediate` 時，磁碟可能先建在 Zone A，而 Pod 因為資源或 Affinity 被排到 Zone B，結果 Pod 永遠卡在 Pending（雲端區塊磁碟無法跨 Zone 掛載），多 Zone 環境一律用 `WaitForFirstConsumer`
+
+## How：多環境的 YAML 管理
+
+測試與正式環境的 YAML 九成相同，差在副本數、網域、資源與映像檔，複製兩份各自改，幾個月後就沒人說得出兩邊差在哪，三種管法：
+
+| 做法 | 差異怎麼表達 | 優點 | 代價 |
+| --- | --- | --- | --- |
+| 純 YAML | 每個環境一份 | 沒有額外工具，看到的就是套用的 | 重複，改一處要記得改每一份 |
+| Kustomize | 共用 base，overlay 只寫差異 | 內建在 `kubectl apply -k`，檔案仍是合法 YAML | 沒有迴圈與條件判斷 |
+| Helm | 範本加上每個環境的 values | 可參數化、能打包版本給別人安裝，有 release 紀錄 | 範本是文字拼接，縮排與引號容易出錯 |
+
+怎麼選：只有一個環境就用純 YAML，自家服務要部署到兩個以上的環境用 Kustomize，安裝別人的軟體（Ingress Controller、Prometheus）或要把服務包給其他團隊裝才用 Helm，兩者可以並存
+
+Kustomize 的目錄與正式環境的 overlay 長這樣：
+
+```text
+deploy/
+├── base/
+│   ├── kustomization.yaml      # resources: [deployment.yaml, service.yaml]
+│   ├── deployment.yaml         # 容器的 image 寫 api，由 overlay 換成真正的位址
+│   └── service.yaml
+└── overlays/
+    ├── staging/kustomization.yaml
+    └── production/kustomization.yaml
+```
+
+```yaml
+# deploy/overlays/production/kustomization.yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: shop-production
+resources:
+  - ../../base
+images:
+  - name: api                               # 對應 base 裡的 image: api
+    newName: ghcr.io/my-org/shop-api
+    digest: sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+configMapGenerator:
+  - name: api-config                        # 產生的名稱會帶內容雜湊，引用處自動跟著改
+    literals:
+      - LOG_LEVEL=Warning
+patches:
+  - target: { kind: Deployment, name: api }
+    patch: |
+      - op: replace                         # base 已經寫了 replicas 才能用 replace
+        path: /spec/replicas
+        value: 4
+```
+
+```bash
+kubectl kustomize deploy/overlays/production       # 只印出結果，不套用
+kubectl diff -k deploy/overlays/production         # 和叢集現況比對
+kubectl apply -k deploy/overlays/production
+```
+
+`configMapGenerator` 順便解掉上一節「改 ConfigMap 不會更新環境變數」的問題：內容一變名稱就變，Deployment 的 Pod 範本跟著變，自動觸發滾動更新，誰來執行最後那行 `apply`，是 Pipeline 還是叢集裡的 Argo CD，見 [GitOps 部署](/posts/gitops-deployment/)
 
 ## How：排錯工具箱
 
@@ -868,10 +941,11 @@ rm -f ~/.kube/k3s-lab.yaml && unset KUBECONFIG
 
 ## 重點整理
 
-- **架構與維運**：正式環境的 Control Plane 至少 3 節點，etcd 用 SSD 並定期備份、定期演練還原，記住「所有元件都透過 API Server 與 Watch 溝通」，排錯時就知道該看哪個元件的日誌
+- **架構與維運**：先確認真的需要 K8s，需要時優先選託管，自建的正式環境 Control Plane 至少 3 節點，etcd 用 SSD 並定期備份、定期演練還原，記住「所有元件都透過 API Server 與 Watch 溝通」，排錯時就知道該看哪個元件的日誌
 - **工作負載**：每個容器都設 requests 與記憶體 limits，三種 Probe 各司其職，處理好 SIGTERM 與 preStop，無狀態用 Deployment、有狀態用 StatefulSet 或專用 Operator、節點代理用 DaemonSet、批次用 Job 與 CronJob
+- **多環境**：自家服務用 Kustomize 的 base 與 overlay，安裝第三方軟體用 Helm，映像檔版本改在 Git 裡，不要在叢集上直接改
 - **網路與安全**：每個 Namespace 從 default-deny NetworkPolicy 開始並確認 CNI 真的會執行，新專案的流量入口優先評估 Gateway API，Secret 視為敏感資料，多可用區的 StorageClass 用 `WaitForFirstConsumer`，重要資料用 `Retain`
 
-參考：[Kubernetes Components](https://kubernetes.io/docs/concepts/overview/components/)、[Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/)、[Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/)、[Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/)、[Gateway API](https://gateway-api.sigs.k8s.io/)、[k3s Documentation](https://docs.k3s.io/)
+參考：[Kubernetes Components](https://kubernetes.io/docs/concepts/overview/components/)、[Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/)、[Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/)、[Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/)、[Gateway API](https://gateway-api.sigs.k8s.io/)、[Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/)、[k3s Documentation](https://docs.k3s.io/)
 
-叢集手動點出來的東西，下一步要變成可重現的程式碼，[下一篇](/posts/terraform-ansible-iac/)談 Terraform 與 Ansible
+服務跑起來之後，接著要面對流量變動、節點維護與版本升級，[下一篇](/posts/kubernetes-day-2/)談 Kubernetes 的日常維運

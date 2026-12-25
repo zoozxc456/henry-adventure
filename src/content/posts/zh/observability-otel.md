@@ -1,11 +1,11 @@
 ---
 title: 可觀測性三要素實戰：Prometheus、Loki 與 OpenTelemetry 分散式追蹤
-description: "系統出事時，能多快回答哪裡壞了、為什麼壞：從 RED 與 USE 與 SLO 挑指標，Prometheus 的 Pull 模型與 PromQL 與 Alertmanager，ELK 與 Loki 的日誌取捨與 Grafana Alloy，到 OpenTelemetry 的 Trace Context 與 Collector 與 Sampling，用 trace_id 把三種訊號串起來，並附 .NET 埋點範例與完整 Lab"
+description: "系統出事時，能多快回答哪裡壞了、為什麼壞：從 RED 與 USE 與 SLO 挑指標，Prometheus 的 Pull 模型與 PromQL 與 Alertmanager，ELK 與 Loki 的日誌取捨與 Grafana Alloy，到 OpenTelemetry 的 Trace Context 與 Collector 與 Sampling，用 trace_id 把三種訊號串起來，並回答錯誤預算燃燒率告警怎麼寫、.NET 怎麼加業務指標、既有的 Serilog 要不要換、該自架還是用託管，附完整 Lab"
 pubDate: 2026-11-06
 tags: [observability, opentelemetry, prometheus, devops]
 series: architect-handbook
 draft: true
-seriesOrder: 12
+seriesOrder: 17
 ---
 
 使用者說「結帳要 3 秒」，請求穿過 Gateway、訂單、庫存、付款、PostgreSQL、Kafka，每個服務的平均延遲看起來都正常，Henry 第一次遇到這種案子時只有一堆各自為政的 log，查了一下午才發現是付款服務偶爾卡 2.6 秒，那之後才認真把可觀測性當成架構的一部分，不是上線後才補的東西
@@ -105,7 +105,7 @@ up == 0
 
 **Recording Rule 與 Alerting Rule**
 
-Recording Rule 把昂貴的查詢預先算好存成新指標，命名慣例是 `level:metric:operations`，Alerting Rule 的條件要持續成立 `for` 指定的時間才觸發，避免瞬間抖動造成誤報：
+Recording Rule 把昂貴的查詢預先算好存成新指標，命名慣例是 `level:metric:operations`，Alerting Rule 則在條件成立時送出告警，前面說好的告警要看錯誤預算的燃燒速度，寫成規則長這樣（SLO 為 30 天 99.9%，錯誤預算 0.1%）：
 
 ```yaml
 groups:
@@ -114,17 +114,77 @@ groups:
       - record: route:http_request_duration_seconds:p95_5m
         expr: histogram_quantile(0.95, sum by (le, route) (rate(http_request_duration_seconds_bucket[5m])))
 
-      - alert: HighErrorRate
+  - name: orders-api-slo
+    rules:
+      # 同一條算式，算五個時間窗的錯誤率
+      - record: job:http_requests:error_ratio_5m
         expr: |
-          sum(rate(http_requests_total{status=~"5.."}[5m]))
-            / sum(rate(http_requests_total[5m])) > 0.05
-        for: 5m
+          sum by (job) (rate(http_requests_total{status=~"5.."}[5m]))
+            / sum by (job) (rate(http_requests_total[5m]))
+      - record: job:http_requests:error_ratio_30m
+        expr: |
+          sum by (job) (rate(http_requests_total{status=~"5.."}[30m]))
+            / sum by (job) (rate(http_requests_total[30m]))
+      - record: job:http_requests:error_ratio_1h
+        expr: |
+          sum by (job) (rate(http_requests_total{status=~"5.."}[1h]))
+            / sum by (job) (rate(http_requests_total[1h]))
+      - record: job:http_requests:error_ratio_6h
+        expr: |
+          sum by (job) (rate(http_requests_total{status=~"5.."}[6h]))
+            / sum by (job) (rate(http_requests_total[6h]))
+      - record: job:http_requests:error_ratio_3d
+        expr: |
+          sum by (job) (rate(http_requests_total{status=~"5.."}[3d]))
+            / sum by (job) (rate(http_requests_total[3d]))
+
+      # 快燒：馬上叫人，門檻是「燃燒率 × 錯誤預算」
+      - alert: ErrorBudgetFastBurn
+        expr: |
+          (
+            job:http_requests:error_ratio_1h > (14.4 * 0.001)
+            and job:http_requests:error_ratio_5m > (14.4 * 0.001)
+          )
+          or
+          (
+            job:http_requests:error_ratio_6h > (6 * 0.001)
+            and job:http_requests:error_ratio_30m > (6 * 0.001)
+          )
         labels:
           severity: critical
         annotations:
-          summary: "Error rate above 5% for 5 minutes"
-          runbook_url: "https://wiki.example.com/runbooks/high-error-rate"
+          summary: "{{ $labels.job }} is burning its error budget too fast"
+          runbook_url: "https://wiki.example.com/runbooks/error-budget-burn"
+
+      # 慢燒：開單，上班時間處理
+      - alert: ErrorBudgetSlowBurn
+        expr: |
+          job:http_requests:error_ratio_3d > (1 * 0.001)
+          and job:http_requests:error_ratio_6h > (1 * 0.001)
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} will miss its SLO at the current error rate"
 ```
+
+**燃燒率**是「目前錯誤率 ÷ 錯誤預算」，等於 1 代表剛好在 30 天用完，等於 14.4 代表一小時就燒掉整個月的 2%（14.4 × 1 小時 ÷ 720 小時），三組時間窗與門檻取自 [Google SRE Workbook](https://sre.google/workbook/alerting-on-slos/) 的建議值：
+
+| 長時間窗 | 短時間窗 | 燃燒率 | 觸發時已用掉的預算 | 動作 |
+| --- | --- | --- | --- | --- |
+| 1 小時 | 5 分鐘 | 14.4 | 2% | 叫人 |
+| 6 小時 | 30 分鐘 | 6 | 5% | 叫人 |
+| 3 天 | 6 小時 | 1 | 10% | 開單 |
+
+長時間窗確認「真的燒掉了有意義的量」，短時間窗確認「現在還在燒」，問題修好後幾分鐘告警就會解除，所以不需要再加 `for`，和「錯誤率超過 5% 持續 5 分鐘」這種固定門檻相比（假設流量穩定、錯誤率維持不變）：
+
+| 錯誤率從 0 升到 | 燃燒率 | 預算多久用完 | 固定門檻 5% | 燃燒率規則 |
+| --- | --- | --- | --- | --- |
+| 100% | 1000 | 43 分鐘 | 5 分鐘多 | 約 1 分鐘叫人 |
+| 5% | 50 | 14.4 小時 | 剛好壓在門檻，不一定會響 | 約 17 分鐘叫人 |
+| 1% | 10 | 3 天 | 永遠不響 | 約 3.6 小時叫人 |
+| 0.2% | 2 | 15 天 | 永遠不響 | 約 36 小時開單 |
+
+兩個前提要先確認：3 天的時間窗需要 Prometheus 保留至少 3 天的資料，而且流量要夠，一小時只有 100 個請求的服務，失敗一筆就是 1% 錯誤率、燃燒率 10，這種服務要合併幾個相關服務一起算、補固定頻率的合成請求，或放寬 SLO，SLO 換成 99.5% 時，把所有 `0.001` 改成 `0.005` 即可，燃燒率的倍數不用動
 
 **Alertmanager：分組、抑制與路由**
 
@@ -345,6 +405,86 @@ public class OrderService(NpgsqlDataSource db, ILogger<OrderService> logger)
 }
 ```
 
+**自訂業務指標：IMeterFactory**
+
+自動埋點只知道「HTTP 回了 200」，不知道「付款被拒」，後者在很多系統裡一樣回 200，要看結帳成功率就得自己加指標，.NET 用內建的 `System.Diagnostics.Metrics`，`IMeterFactory` 由主機自動註冊：
+
+```cs
+public sealed class CheckoutMetrics
+{
+    public const string MeterName = "Orders.Checkout";
+
+    private readonly Counter<long> _attempts;
+    private readonly Histogram<double> _duration;
+
+    public CheckoutMetrics(IMeterFactory factory)
+    {
+        var meter = factory.Create(MeterName);          // Meter 的生命週期由 factory 管，不要自己 Dispose
+        _attempts = meter.CreateCounter<long>("orders.checkout.attempts", unit: "{checkout}");
+        _duration = meter.CreateHistogram<double>("orders.checkout.duration", unit: "s",
+            advice: new InstrumentAdvice<double>
+            {
+                HistogramBucketBoundaries = [0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10]
+            });
+    }
+
+    public void Record(string outcome, TimeSpan elapsed)
+    {
+        // 標籤值只能是固定幾種：success、payment_declined、error
+        var tag = new KeyValuePair<string, object?>("outcome", outcome);
+        _attempts.Add(1, tag);
+        _duration.Record(elapsed.TotalSeconds, tag);
+    }
+}
+```
+
+```cs
+builder.Services.AddSingleton<CheckoutMetrics>();
+
+// 接在前面的 WithMetrics 裡，漏掉這行不會報錯，只是什麼都收不到
+.WithMetrics(m => m
+    .AddAspNetCoreInstrumentation()
+    .AddMeter(CheckoutMetrics.MeterName)
+    .AddOtlpExporter());
+```
+
+用 .NET 10 送出 3 筆成功、1 筆付款被拒，SDK 匯出的內容是：
+
+```txt
+orders.checkout.attempts [{checkout}] outcome=success = 3
+orders.checkout.attempts [{checkout}] outcome=payment_declined = 1
+orders.checkout.duration [s] outcome=success count=3 sum=1.22
+orders.checkout.duration [s] outcome=payment_declined count=1 sum=0.2
+```
+
+轉成 Prometheus 預設的命名後是 `orders_checkout_attempts_total` 與 `orders_checkout_duration_seconds`，結帳成功率就能直接拿來畫圖與告警：
+
+```txt
+sum(rate(orders_checkout_attempts_total{outcome="success"}[5m]))
+  / sum(rate(orders_checkout_attempts_total[5m]))
+```
+
+標籤值一樣要守低基數原則，`outcome` 只放固定幾種結果，訂單編號與錯誤訊息放在 Span 或日誌
+
+**已經有 Serilog 怎麼辦**
+
+不必為了 OTel 重寫日誌，但**輸出路徑只能留一條**，兩條都開會收到重複的日誌，照現況選：
+
+| 現況 | 做法 |
+| --- | --- |
+| Serilog 寫 stdout，已有代理收集 | 維持現狀，格式改成 JSON，不要再加 OTel 的日誌 Provider |
+| 想改走 OTLP，保留 Serilog 的設定 | `AddSerilog(..., writeToProviders: true)` 加上前面的 `AddOpenTelemetry`，並拿掉 Serilog 的輸出端 |
+| 新專案 | 只用 `ILogger` 加 OTel Provider |
+
+```cs
+// Serilog.AspNetCore，第一種做法：JSON 寫到 stdout，@tr 與 @sp 就是 trace_id 與 span_id
+builder.Services.AddSerilog(lc => lc
+    .Enrich.FromLogContext()
+    .WriteTo.Console(new RenderedCompactJsonFormatter()));
+```
+
+這裡有個不會報錯的坑：`AddSerilog()` 預設會接管整個日誌工廠，前面寫的 `builder.Logging.AddOpenTelemetry` 一筆都收不到，實測（Serilog.AspNetCore 10.0）送 4 個請求，OTel 端收到 0 筆，加上 `writeToProviders: true` 才是 4 筆，程式裡用 `ILogger<T>` 寫的呼叫都不必改，另外第一種做法的欄位叫 `@tr` 不叫 `trace_id`，Grafana 的 Derived Fields 要跟著改
+
 **Context Propagation：W3C Trace Context**
 
 服務之間透過 HTTP 標頭傳遞 Trace Context，下游服務才能把自己的 Span 接在正確的父 Span 下面：
@@ -387,7 +527,7 @@ SDK 端常用 `ParentBased(TraceIdRatioBased(0.1))`：Root 依比例取樣，下
 | 傳遞格式 | W3C Trace Context（透過 OTel） | B3 為主 |
 | 適合情境 | 新專案、以 OpenTelemetry 為標準的團隊 | 既有 Zipkin 生態、需要極輕量的部署 |
 
-其他常見選擇是 Grafana Tempo（只依 trace_id 索引、使用物件儲存，與 Loki 同樣走低成本路線），以及各家商用 APM，只要程式端使用 OTel，切換後端只需要改 Collector 的 exporter
+其他常見選擇是 Grafana Tempo（只依 trace_id 索引、使用物件儲存，與 Loki 同樣走低成本路線），以及各家商用 APM，只要程式端使用 OTel，切換後端只需要改 Collector 的 exporter，該自架還是買託管見下方[自架還是託管](#when自架還是託管)
 
 ## How：三要素串聯
 
@@ -399,7 +539,24 @@ SDK 端常用 `ParentBased(TraceIdRatioBased(0.1))`：Root 依比例取樣，下
 | Traces 到 Logs | Grafana 的 Trace to Logs 設定：用 Span 的服務名稱與 trace_id，自動產生 Loki 查詢 |
 | Logs 到 Traces | Loki 資料來源的 **Derived Fields**：用正規表達式從日誌抽出 trace_id，轉成可點擊的 Jaeger 或 Tempo 連結 |
 
-**前提只有一個：每一行日誌都要帶 trace_id**，OTel 的各語言 SDK 都提供把目前 Span Context 注入日誌的方法，這是整個可觀測性平台最值得投資的一步，而且 .NET 這邊幾乎是白送的，只要日誌走 `Microsoft.Extensions.Logging` 加 OTel 的 Logging Provider
+**前提只有一個：每一行日誌都要帶 trace_id**，OTel 的各語言 SDK 都提供把目前 Span Context 注入日誌的方法，這是整個可觀測性平台最值得投資的一步，而且 .NET 這邊幾乎是白送的，只要日誌走 `Microsoft.Extensions.Logging` 加 OTel 的 Logging Provider，或是用前面的 Serilog JSON 格式
+
+## When：自架還是託管
+
+前面介紹的元件全部自己架起來，等於多養一套要備份、擴容、升級的分散式系統，先用四個問題決定值不值得：
+
+| 考量 | 自架（Prometheus、Loki、Tempo） | 託管（雲端內建或商用 APM） |
+| --- | --- | --- |
+| 每日日誌量 | 付儲存與機器的錢，量大時單位成本低 | 多半依寫入量計費，量越大越貴 |
+| 維運人力 | 要有人升級、擴容，半夜壞掉也要修 | 不用顧後端，但要有人控管用量 |
+| 保留期 | 自己決定，加儲存空間就好 | 依方案，長期保留通常另外計費 |
+| 鎖定程度 | 低，資料在自己手上 | 儀表板、告警規則與查詢語法搬不走 |
+
+先把日誌量算出來再談價錢：假設每秒 100 個請求、每個請求 5 行、每行 500 bytes，一天就是 21.6 GB，拿這個數字乘上託管方案的單價，再和自架要花的機器與人力比
+
+怎麼選：沒有人專職顧平台就先用託管，服務跑在哪朵雲就先看那朵雲內建的，日誌量大到帳單超過自架的機器加人力，或規定資料不能離開自己的網路，才改成自架，兩邊也可以混用，指標量小又常查，留在自架的 Prometheus，量最大的日誌另外決定
+
+不論選哪一邊，**程式端都只用 OTel，資料先送到自己的 Collector**，換後端就只改 exporter，搬不走的只剩儀表板與告警，三大雲現在都能直接接收 OTLP 或提供 OTel 套件（[Google Cloud](https://cloud.google.com/stackdriver/docs/otlp/overview)、[Azure Monitor](https://learn.microsoft.com/azure/azure-monitor/app/opentelemetry-enable)、[CloudWatch](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-OpenTelemetry-Sections.html)，2026 年 12 月查證），送出去之前，在 Collector 先濾掉敏感欄位與沒人看的 DEBUG 日誌，也是最直接的省錢方法
 
 ## Lab：用 Docker Compose 打造完整可觀測性平台
 
@@ -730,7 +887,7 @@ cd ~ && rm -rf ~/o11y-lab
 
 **技能**
 
-- 為 Lab 中的 orders-api 定義一個「99% 請求在 500ms 內完成」的 SLO，寫出對應的 SLI PromQL，並計算 30 天的錯誤預算
+- 為 Lab 中的 orders-api 定義一個「99% 請求在 500ms 內完成」的 SLO，寫出對應的 SLI PromQL，計算 30 天的錯誤預算，並寫出快燒與慢燒兩條告警規則
 - 在 Collector 加上 `tail_sampling` processor，設定「保留所有錯誤 Trace、延遲超過 1 秒的 Trace、其他 10%」，並驗證 Jaeger 中 Trace 數量的變化
 
 **情境**
@@ -739,11 +896,11 @@ cd ~ && rm -rf ~/o11y-lab
 
 ## 重點整理
 
-- **指標**：以 RED 與 USE 為骨架挑指標，用 SLO 與錯誤預算驅動告警，告警只針對影響使用者的症狀，嚴守 Label 低基數原則，延遲一律用 Histogram 並看 P95 與 P99
+- **指標**：以 RED 與 USE 為骨架挑指標，用 SLO 與錯誤預算驅動告警，以快燒加慢燒的多時間窗規則取代固定門檻，自動埋點之外補上結帳成功率這類業務指標，嚴守 Label 低基數原則，延遲一律用 Histogram 並看 P95 與 P99
 - **日誌**：全面結構化 JSON，每行都帶 `trace_id`，Loki 的 Labels 只放低基數的維度，新部署直接用 Grafana Alloy，還在用 Promtail 的盡快遷移
 - **追蹤**：以 OpenTelemetry 作為唯一的埋點標準，透過 Collector 解耦應用程式與後端，先用自動埋點快速覆蓋，再在關鍵業務路徑補手動 Span，確保訊息佇列與所有中介層都會傳遞 Context
-- **平台**：儀表板、告警規則、Collector 設定全部放進 Git，可觀測性平台本身也要被監控：Prometheus 的抓取失敗、Loki 的寫入錯誤、Collector 的丟棄量都應有告警
+- **平台**：沒有人專職維運就先用託管，程式端維持 OTel 加 Collector，之後才換得動，儀表板、告警規則、Collector 設定全部放進 Git，可觀測性平台本身也要被監控：Prometheus 的抓取失敗、Loki 的寫入錯誤、Collector 的丟棄量都應有告警
 
-參考：[Prometheus Documentation](https://prometheus.io/docs/introduction/overview/)、[Grafana Loki](https://grafana.com/docs/loki/latest/)、[Grafana Alloy](https://grafana.com/docs/alloy/latest/)、[OpenTelemetry](https://opentelemetry.io/docs/)、[W3C Trace Context](https://www.w3.org/TR/trace-context/)、[Jaeger](https://www.jaegertracing.io/docs/)、[Google SRE Book：Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/)
+參考：[Prometheus Documentation](https://prometheus.io/docs/introduction/overview/)、[Grafana Loki](https://grafana.com/docs/loki/latest/)、[Grafana Alloy](https://grafana.com/docs/alloy/latest/)、[OpenTelemetry](https://opentelemetry.io/docs/)、[W3C Trace Context](https://www.w3.org/TR/trace-context/)、[Jaeger](https://www.jaegertracing.io/docs/)、[Google SRE Book：Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/)、[Google SRE Workbook：Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/)、[.NET 建立指標](https://learn.microsoft.com/dotnet/core/diagnostics/metrics-instrumentation)
 
-看得見之後，還要守得住，[下一篇](/posts/security-oauth-vault/)談系統與網路安全
+看得見之後，還要守得住，[下一篇](/posts/security-oauth-vault/)從登入與授權開始

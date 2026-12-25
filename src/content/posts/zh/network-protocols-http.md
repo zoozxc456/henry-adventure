@@ -1,6 +1,6 @@
 ---
 title: 網路基石與通訊協定：OSI、TLS 握手到 HTTP/3
-description: "一個 HTTPS 請求怎麼穿越網路？這篇從 OSI 與 TCP/IP 分層、TCP 連線生命週期、NAT 與 Port 轉發講起，拆解 TLS 1.3 握手和憑證信任鏈，再比較 HTTP/1.1、HTTP/2、HTTP/3 怎麼一步步解決隊頭阻塞"
+description: "一個 HTTPS 請求怎麼穿越網路？這篇從 OSI 與 TCP/IP 分層、TCP 連線生命週期、NAT 與 Port 轉發講起，拆解 TLS 1.3 握手和憑證信任鏈，再比較 HTTP/1.1、HTTP/2、HTTP/3 怎麼一步步解決隊頭阻塞，也回答 SSE 和 WebSocket 怎麼選、Nginx 後面的 SignalR 為什麼連不上或 60 秒就斷"
 pubDate: 2026-11-06
 tags: [network, http, tls, nginx]
 series: architect-handbook
@@ -116,8 +116,6 @@ sudo conntrack -L | head        # 要裝 conntrack 套件
 
 > `MASQUERADE` 會把來源 IP 換成閘道的 IP，後端的日誌、限流和 IP 白名單看到的全是同一個位址，後端的預設閘道如果本來就是這台，回程自然會經過，最後那條就不要加，才留得住真實來源 IP
 
-Ubuntu 24.04 的 `iptables` 底層其實是 nftables（iptables-nft），上面的語法照樣能用，新專案也可以直接學 `nft`
-
 **Docker Port Mapping 的真相**
 
 `docker run -p 8080:80 nginx` 做的事，就是在 `nat` 表的 `DOCKER` chain 加一條 DNAT，把主機 8080 轉給容器的 80，K8s 的 NodePort（kube-proxy 的 iptables / IPVS 模式）也是同一個原理
@@ -179,7 +177,9 @@ Content-Length: 512
 | 503 | Service Unavailable | 過載、維護中、沒有可用 upstream |
 | 504 | Gateway Timeout | 後端超過 `proxy_read_timeout` |
 
-HTTP 是無狀態的，每個請求彼此獨立，狀態靠 Cookie、Session 或 JWT 帶著走（JWT 在 [系統與網路安全](/posts/security-oauth-vault/) 細講），無狀態對水平擴展非常友善，服務不存狀態就能任意增減機器
+304 背後的 `Cache-Control` 與 `ETag` 怎麼搭配，見[前端快取與 CDN](/posts/frontend-caching-cdn/)，用 curl 打得通、瀏覽器卻說被 CORS 擋下，見[跨來源請求與 CORS](/posts/fetch-cors/)
+
+HTTP 是無狀態的，每個請求彼此獨立，狀態靠 Cookie、Session 或 JWT 帶著走（JWT 在[登入與授權](/posts/security-oauth-vault/)細講），無狀態對水平擴展非常友善，服務不存狀態就能任意增減機器
 
 ## How：TLS 握手與憑證信任鏈
 
@@ -241,8 +241,7 @@ HTTP 是無狀態的，每個請求彼此獨立，狀態靠 Cookie、Session 或
 
 **HTTP/1.1：應用層隊頭阻塞**
 
-- **一問一答**：Keep-Alive 預設開啟，但同一條連線上的請求必須依序完成
-- **Pipelining 沒救到**：理論上能連發，但回應仍要依序返回，前一個慢後面全卡住，實務上瀏覽器幾乎都停用
+- **一問一答**：Keep-Alive 預設開啟，但同一條連線上的請求必須依序完成，前一個慢後面全卡住
 - **補救方式**：瀏覽器對同一網域開 6 條左右的連線，衍生出 Domain Sharding、CSS Sprite、合併檔案這些「優化技巧」
 
 **HTTP/2：二進位分幀與多工**
@@ -250,8 +249,6 @@ HTTP 是無狀態的，每個請求彼此獨立，狀態靠 Cookie、Session 或
 - **Binary Framing**：訊息切成 Frame，每個 Frame 標上所屬的 Stream ID
 - **多工**：單一 TCP 連線上交錯傳多個請求與回應，解決應用層的隊頭阻塞
 - **HPACK**：靜態表 + 動態表 + Huffman 編碼壓縮標頭，重複的 Cookie、User-Agent 不用每次重送
-- **優先權**：RFC 7540 的優先權樹已在 RFC 9113 棄用，改由 RFC 9218 的 Extensible Priorities 取代
-- **Server Push**：主流瀏覽器已移除，改用 `103 Early Hints` 提示預載
 
 > HTTP/2 沒有消滅隊頭阻塞，只是把它從應用層推到傳輸層，所有 Stream 共用一條 TCP，掉一個封包，TCP 為了保證順序會暫停交付後面所有資料，所有 Stream 一起等重傳，在高掉包的行動網路上，HTTP/2 有時反而比開多條連線的 HTTP/1.1 慢
 
@@ -295,6 +292,27 @@ HTTP 是無狀態的，每個請求彼此獨立，狀態靠 Cookie、Session 或
 - **淘汰舊優化**：Domain Sharding、大量合併檔案在 HTTP/2 下反而降低快取效率和多工效益
 
 Kestrel 本身也支援 HTTP/3（依賴 MsQuic，各平台與 .NET 版本的支援狀況請查官方文件），實務上讓 Nginx 或 CDN 在入口處理 HTTP/3，後端維持單純的 HTTP/1.1 或 HTTP/2
+
+**伺服器要主動推資料時：長連線**
+
+訂單狀態、聊天、處理進度這類需求，一問一答的 HTTP 不夠用：
+
+| 做法 | 方向 | 底層 | 適合 | 代價 |
+| --- | --- | --- | --- | --- |
+| 短輪詢 | 客戶端定時問 | 一般 HTTP | 慢幾十秒也沒關係的更新 | 大部分請求是白問 |
+| SSE | 伺服器到客戶端 | 不結束的 HTTP 回應 | 通知、進度、逐字輸出 | 單向、只有文字，HTTP/1.1 下佔用瀏覽器約 6 條的連線額度 |
+| WebSocket | 雙向 | 從 HTTP/1.1 升級的 TCP 連線 | 聊天、協作編輯 | 代理要特別設定，斷線重連與補資料要自己處理 |
+| gRPC streaming | 雙向 | HTTP/2 | 服務對服務 | 瀏覽器不能直接用 |
+
+從上往下選，輪詢夠用就不要換，只有伺服器要推就用 SSE，瀏覽器的 `EventSource` 會自動重連，.NET 10 有 `TypedResults.ServerSentEvents`，客戶端也要頻繁送資料才用 WebSocket，ASP.NET Core 的 SignalR 會先試 WebSocket，不行再退回 SSE 和長輪詢，所以代理設錯時功能看起來正常，只是一直用比較差的方式連
+
+長連線經過代理有三個地方會出事，下面 Lab 5 的設定都處理了：
+
+- **升級標頭沒傳過去**：`Upgrade` 和 `Connection` 只對單一段連線有效，Nginx 不會自動轉給後端，少了它們，後端收到的只是普通 GET，WebSocket 握手失敗
+- **閒置被切斷**：Nginx 的 `proxy_read_timeout` 預設 60 秒，後端這段時間沒送任何資料就斷線，SignalR 每 15 秒送一次心跳所以撐得住，ASP.NET Core 原生 WebSocket 的 `KeepAliveInterval` 預設是 2 分鐘，會被切掉，實測閒置的連線在第 60 秒斷開，客戶端收到 1006
+- **回應被緩衝**：SSE 靠一小段一小段送，實測 Nginx 對 `text/event-stream` 開了 gzip 時，每秒一則的訊息會全部攢到最後才一次出現，關掉 `proxy_buffering` 就恢復即時
+
+外面還有雲端負載平衡器的話，它有自己的逾時，例如 GCP 的外部應用程式負載平衡器，後端服務逾時預設 30 秒，閒置的 WebSocket 會照這個時間被關掉（[官方說明](https://docs.cloud.google.com/load-balancing/docs/https/request-distribution)），後端有多台時，SignalR 還需要黏著連線（Nginx 用 `ip_hash`）和 Redis backplane，不然協商和後續請求會落在不同機器，見[官方的擴展說明](https://learn.microsoft.com/aspnet/core/signalr/scale)
 
 ## Lab：拆解一個 HTTPS 請求
 
@@ -383,11 +401,47 @@ curl -sI "$URL" | grep -i alt-svc     # 是否宣告支援 HTTP/3
 
 `--http3` 要 curl 編譯時有開 HTTP/3，用 `curl -V` 看 `Features` 有沒有 `HTTP3`，沒有的話改用瀏覽器 DevTools 的 Network 面板看 Protocol 欄位，`h3` 就是 HTTP/3
 
-**Lab 5：Nginx HTTPS + HTTP/2 + HTTP/3**
+**Lab 5：Nginx HTTPS + HTTP/2 + HTTP/3 + WebSocket**
+
+下面的設定會引用憑證檔，檔案不存在 `nginx -t` 就直接失敗，所以要先拿到憑證，網域已經指到這台、80 Port 從外面連得到之後，先只放 80 的 server：
+
+```nginx
+# /etc/nginx/conf.d/app.conf（第一階段）
+server {
+    listen 80;
+    listen [::]:80;
+    server_name app.example.com;
+
+    location /.well-known/acme-challenge/ { root /var/www/acme; }
+    location / { return 301 https://$host$request_uri; }
+}
+```
+
+```bash
+sudo snap install --classic certbot && sudo ln -s /snap/bin/certbot /usr/local/bin/certbot
+sudo mkdir -p /var/www/acme && sudo nginx -t && sudo systemctl reload nginx
+
+# 先演練，通過了再拿掉 --dry-run 跑一次，避免設定錯誤把正式環境的次數用完
+sudo certbot certonly --webroot -w /var/www/acme -d app.example.com \
+  --deploy-hook 'systemctl reload nginx' --dry-run
+
+systemctl list-timers | grep certbot     # 自動續期的排程，snap 版會自己裝好
+sudo certbot renew --dry-run             # 驗證續期真的會過
+```
+
+`--deploy-hook` 會記在續期設定裡，換好新憑證就重新載入 Nginx，少了它，檔案更新了，Nginx 還是拿著舊憑證直到過期，內網主機或萬用字元憑證沒辦法用 80 Port 驗證，要改走 DNS-01，兩種方式的比較，以及多台主機與 K8s 的憑證管理，見[憑證自動化](/posts/cert-automation/)
+
+拿到憑證後換成完整設定，80 的 server 要留著，續期還會用到：
 
 ```nginx
 # /etc/nginx/conf.d/app.conf
 # 需要 Nginx 1.25.1 以上並內建 http_v3_module
+
+# 有 Upgrade 標頭就升級，沒有就清空 Connection 重用連線
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      "";
+}
 
 upstream app_backend {
     server 127.0.0.1:8080;
@@ -398,7 +452,9 @@ server {
     listen 80;
     listen [::]:80;
     server_name app.example.com;
-    return 301 https://$host$request_uri;
+
+    location /.well-known/acme-challenge/ { root /var/www/acme; }
+    location / { return 301 https://$host$request_uri; }
 }
 
 server {
@@ -423,24 +479,40 @@ server {
     add_header Alt-Svc 'h3=":443"; ma=86400' always;
     add_header Strict-Transport-Security "max-age=63072000" always;
 
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+
     location / {
         proxy_pass http://app_backend;
-        proxy_http_version 1.1;
-        proxy_set_header Connection "";
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # 長連線：SignalR、WebSocket、SSE，只放寬這個路徑
+    location /hubs/ {
+        proxy_pass http://app_backend;
+        proxy_read_timeout 1h;
+        proxy_buffering off;
     }
 }
 ```
 
 ```bash
 sudo nginx -t && sudo systemctl reload nginx
-sudo ufw allow 443/udp                     # QUIC 走 UDP，雲端 Security Group 也要放行
+sudo ufw allow 443/udp                     # QUIC 走 UDP，雲端防火牆規則也要放行
 sudo ss -tulpn | grep ':443'               # tcp 和 udp 的 443 都要看到
 curl -sI https://app.example.com | grep -i -E '^HTTP|alt-svc'
+
+# 模擬 WebSocket 握手，要看到 101 Switching Protocols，400 代表升級標頭沒傳到後端
+curl -s -i -N --http1.1 --max-time 3 https://app.example.com/hubs/orders \
+  -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+  -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' | head -1
 ```
+
+`proxy_set_header` 有個容易漏掉的規則：`location` 裡只要寫了任何一行，上層的就全部不繼承，所以這裡統一放在 `server`，要在某個 `location` 加標頭就得整組重寫，另外 `proxy_read_timeout` 只對 `/hubs/` 放寬，全站都設一小時的話，卡住的一般請求也會佔著連線一小時
 
 > 版本注意：Ubuntu 24.04 官方套件庫的 Nginx 是 1.24，不支援 `http2 on;`（要寫成 `listen 443 ssl http2;`），也沒有 HTTP/3 模組，要 HTTP/3 請改用 nginx.org 官方套件庫的 stable 版，另外 HSTS 一送出，瀏覽器在 `max-age` 期間會對這個網域強制走 HTTPS，確認全站都支援再開，這份設定沒加 `includeSubDomains`，不影響子網域，要加之前先確認所有子網域也都支援
 
@@ -461,14 +533,15 @@ curl -sI https://app.example.com | grep -i -E '^HTTP|alt-svc'
 
 **情境**
 
+- SignalR 在本機正常，上了 Nginx 之後瀏覽器開發者工具裡看不到 WebSocket，改用長輪詢在連，列出要檢查的設定與驗證指令
 - 使用者回報「公司內網打得開，從外面打不開」，依 OSI 由下而上列出排查步驟和每一層的指令（提示：Split-Brain DNS、防火牆的 NAT 規則、TLS 的 SNI）
 
 ## 重點整理
 
 - **網路模型**：用分層思維排錯，先看 L3 通不通（`ping`、`mtr`）、L4 Port 有沒有開（`ss`、`nc`），最後才看 L7（`curl`），Port 轉發的本質是 NAT，暴露服務前確認綁定位址與防火牆實際路徑，特別是 Docker
 - **HTTPS**：TLS 1.2 以上、優先 1.3，`ssl_certificate` 一律用 fullchain，自動續期加到期監控是基本配備
-- **HTTP**：對外同時開 HTTP/2 和 HTTP/3，保留 HTTP/2 當退路，到後端用 HTTP/1.1 Keep-Alive 連線池
+- **HTTP**：對外同時開 HTTP/2 和 HTTP/3，保留 HTTP/2 當退路，到後端用 HTTP/1.1 Keep-Alive 連線池，長連線要另外設定升級標頭、逾時和緩衝
 
 參考：[RFC 9110](https://www.rfc-editor.org/rfc/rfc9110)、[RFC 9113](https://www.rfc-editor.org/rfc/rfc9113)、[RFC 9114](https://www.rfc-editor.org/rfc/rfc9114)、[RFC 9000 QUIC](https://www.rfc-editor.org/rfc/rfc9000)、[RFC 8446 TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446)、[Mozilla SSL Configuration Generator](https://ssl-config.mozilla.org/)
 
-網路的部分到這裡結束，[下一篇](/posts/docker-containerization/)進入容器化，從 Docker 的 Namespace 與 Cgroups 開始
+協定看完了，[下一篇](/posts/cloud-network-basics/)看這些封包在雲端的 VPC 裡怎麼走：CIDR 怎麼規劃、子網、NAT 閘道與防火牆規則
